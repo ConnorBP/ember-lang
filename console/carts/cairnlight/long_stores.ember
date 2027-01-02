@@ -131,8 +131,9 @@ fn st_take(lo: i64, hi: i64, x: i64, y: i64, z: i64, s: i64) -> i64 {       // .
 // ---- crates ----
 // the entry of one's own crate at a cell (it is taken into the hands), or -1: none of one's own, or no hand free
 fn st_crate(x: i64, y: i64, z: i64) -> i64 {
-    let c: i64 = st_find(0, ST_BD, x, y, z);
+    let c: i64 = st_find(0, ST_BD, x, y, z); let w: i64 = wk_find(K_CRATE, x, y, z);
     if (c >= 0) { return c; }
+    if (w >= 0) { return wk_home(w); }          // (the belts had it: long_belts.ember)
     let t: i64 = st_at(K_CRATE, x, y, z);
     if (t == 0) { return 0 - 1; }
     let u: i64 = st_take(0, ST_BD, x, y, z, 4);
@@ -143,6 +144,7 @@ fn st_own(x: i64, y: i64, z: i64) -> bool { return st_find(0, ST_BD, x, y, z) >=
 fn st_used(x: i64, y: i64, z: i64) -> i64 {           // how many of its slots hold something
     let c: i64 = st_find(0, ST_BD, x, y, z);
     if (c >= 0) { return st_count(g_cr_n[c * 16 .. c * 16 + 16]); }
+    let w: i64 = wk_find(K_CRATE, x, y, z); if (w >= 0) { return cs_count(w, 0); }
     let t: i64 = st_at(K_CRATE, x, y, z); let mut n: i64 = 0;
     if (t != 0) { for (let mut k: i64 = 0; k < 16; k += 1) { if (((thing_get(t, 4 + (k >> 2)) >> ((k & 3) * 16 + 8)) & 127) != 0) { n += 1; } } }
     return n;
@@ -159,6 +161,7 @@ fn st_crate_gone(x: i64, y: i64, z: i64) {           // its block was broken; it
     let c: i64 = st_find(0, ST_BD, x, y, z); let t: i64 = st_at(K_CRATE, x, y, z);
     if (c < 0 && t == 0) { return; }          // (a cache nobody has opened: it gives now what it holds, long_fires.ember lf_dug)
     st_gx = x; st_gy = y; st_gz = z;
+    let w: i64 = wk_find(K_CRATE, x, y, z); if (w >= 0) { wk_s[w] = 0; return; }
     if (c >= 0) { if (st_s[c] != 4) { st_touch(c); return; } st_free(c); }          // (the land may still hold what was in it: it goes when the block that knows better is safe)
     if (t != 0) { if (st_empty(t)) { thing_del(t); } else { st_orph = true; } }
 }
@@ -192,7 +195,7 @@ fn st_orphans() {
     let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 300, K_CRATE);
     for (let mut i: i64 = 0; i < n; i += 1) {
         let t: i64 = thing_nth(i); let a: i64 = thing_get(t, 4); let v: i64 = st_where(t); let x: i64 = st_hx; let y: i64 = st_hy; let z: i64 = st_hz;
-        if (((a & ST_M) == 0 && v == B_CRATE) || v < 0 || st_find(0, ST_BD, x, y, z) >= 0) { continue; }
+        if (((a & ST_M) == 0 && v == B_CRATE) || v < 0 || st_find(0, ST_BD, x, y, z) >= 0 || wk_find(K_CRATE, x, y, z) >= 0) { continue; }
         if (v == B_CRATE) { thing_set(t, 4, a & ~ST_M); continue; }
         if (st_empty(t)) { thing_del(t); return; }
         let c: i64 = st_crate(x, y, z);
@@ -213,6 +216,7 @@ fn st_bcell(x: i64, y: i64, z: i64) -> i64 {
     return NONE;
 }
 fn st_bundle(x: i64, y: i64, z: i64) -> i64 {          // the bundle of the land at a cell, taken into the hands: its entry, or -1
+    let h: i64 = st_find(ST_BD, ST_F, x, y, z); if (h >= 0) { return h; }          // (in hand already: what the land still holds of it is old. The list of those near you (st_nx) may be four ticks behind)
     let u: i64 = st_take(ST_BD, ST_F, x, y, z, 4);
     if (u < 0) { return u; }
     let n: i64 = thing_near(x, z, 0, K_BUNDLE); let b: i64 = (u - ST_BD) * 48; st_nf = true;
@@ -442,7 +446,7 @@ fn st_kilns() {
         let t: i64 = thing_nth(i); let c: i64 = thing_get(t, 6);
         if (c == 0) { continue; }
         let v: i64 = st_where(t);
-        if ((v != B_KILN && v != B_KILN_LIT) || ((c >> 16) <= g_time && inv_room(c & 255))) { if (st_find(ST_F, ST_N, st_hx, st_hy, st_hz) < 0) { st_lit_take(st_hx, st_hy, st_hz); return; } }
+        if ((v != B_KILN && v != B_KILN_LIT) || ((c >> 16) <= g_time && inv_room(c & 255) && !be_spouted(st_hx, st_hy, st_hz))) { if (st_find(ST_F, ST_N, st_hx, st_hy, st_hz) < 0) { st_lit_take(st_hx, st_hy, st_hz); return; } }
     }
 }
 fn st_wing(i: i64) -> i64 {          // the light creature i flies at: looked for anew now and then, not at every step
@@ -533,9 +537,11 @@ fn st_lay(id: i64, n: i64, x: i64, y: i64, z: i64) -> bool {
 }
 // the block is about to be written: what the files of the land hold is left out of it
 fn st_before_save() {
+    wk_before_save();
     for (let mut u: i64 = 0; u < ST_N; u += 1) { if (st_s[u] == 6 && st_on(u) && u != g_bag_crate) { st_s[u] = 5; st_q[u] = 0; } }
 }
 fn st_after_save(n: i64) {          // n: its number, 0: it was refused
+    wk_after_save(n);
     for (let mut u: i64 = 0; u < ST_N; u += 1) {
         if (st_s[u] == 5 && st_q[u] == 0) { st_q[u] = n; if (n == 0) { st_s[u] = 6; } }
         if (st_s[u] == 0 && n > 0) { st_s[u] = 1; st_q[u] = n; }

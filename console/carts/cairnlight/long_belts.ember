@@ -1,0 +1,567 @@
+// THE LONG LAND, package ll-belts: belts (48 to 51, one number for each way they run: + q, 0 +z, 1 +x, 2 -z, 3 -x) and spouts (52). plan_LONG_LAND.md 5.5. Hangs in the game through long_hooks.ember.
+// A belt is a cube like any ground. What lies on it lies in the cell OVER it and goes to the cell over the next belt in 24 ticks (2.5 blocks a second), round corners, and up or down by one block. A crate, a kiln or a
+// spout ahead (in that cell, or beside the belt itself) takes it in; where nothing takes it, it stands, and so does what is behind it. A spout pours out of the crate or the kiln beside it onto the belts beside it.
+//
+// WHERE THE GOODS ARE KEPT, and why none is ever lost or doubled. Everything that is at work is in ONE file with the satchel: the game's own block. That is the rule of long_stores.ember, and this is its other half: the
+// things IN WORK (wk_..), entries like those of "the hands", with the same steps (wk_s: 0 changed, 1 in the block wk_q that is on its way, 2 that block is safe, 3 in the land, 6 in the land's file, 5 left out of the
+// block wk_q, 4 a copy of what the land holds). An entry is a thing of the land with its four words:
+//   30 a crate the belts fill or empty (its words as in the land: 16 stacks of 16 bits)
+//   50 a tray: up to eight goods that lie in one piece of land (16 x 16 blocks), two in a word; its place is the piece's corner, its y the number of the tray
+//   54 what a kiln was given by a belt and has not used yet (the words of a crate)
+// Belts change entries and never the land. So a stack that goes from a crate onto a belt, over the border of two region files and into another crate moves within one block, and a battery that dies shows either all of a
+// move or none of it. An entry goes into the land when the block that holds it is safe, and out of the block when the land's file holds it: one write that fails, or a damaged region, keeps it in the block. Nothing asks for
+// a save while the belts run; only who walks away from them does, once (wk_visit).
+// A crate is in work or in the player's hand, never both: opening it takes it over (wk_home), and a belt that wants it again takes it back once it is shut (wk_crate). While it is open the belts at it stand.
+// Belts run within 56 blocks. What is farther, or asleep, lies still and waits; nothing is caught up.
+
+const B_BELT: i64 = 48; const B_SPOUT: i64 = 52;
+const K_GOODS: i64 = 50; const K_SPOUT: i64 = 53; const K_STOKE: i64 = 54;
+const WK_N: i64 = 128;
+const WK_RUN: i64 = 56; const WK_OUT: i64 = 76;          // belts run within 56 blocks; from 76 on an entry goes into the land (what the last running belt pushes into has come to rest before that)
+const BE_TAG: i64 = 0x544C4542;          // "BELT"
+const BE_T: i64 = 80;                    // pictures: 80 to 83 the tops, 84 a belt's side, 85 and 86 the spout
+const BE_GO: i64 = 24;                   // ticks a block
+const BE_V: i64 = 171;                   // the same for a body, 1/4096 block a tick
+const BE_LOAD: i64 = 15; const BE_POUR: i64 = 72;          // so many of a thing a spout pours out at once, and how often: the goods lie three blocks apart (at most twelve are drawn, so a dozen lines show theirs)
+const GD_ALL: i64 = 0x3FFFFFFF;          // a good: what (8 bits), how many (6), bit 14 a loose block (sand that fell on the belt), its cell in the piece x, z (4 each), y (7)
+const GD_LOOSE: i64 = 16384;
+
+global wk_k: i64[128]; global wk_x: i64[128]; global wk_y: i64[128]; global wk_z: i64[128]; global wk_w: i64[512]; global wk_s: i64[128]; global wk_q: i64[128];
+global wk_c: i64[128]; global wk_h: i64[256];          // the entries of a piece of land hang in a chain: the first + 1, the next + 1
+global wk_n: i64 = 0; global wk_i: i64 = 0;
+global gd_k: i64[1024]; global gd_t: i64[1024]; global gd_f: i64[1024]; global gd_b: i64[1024];          // the good i (entry * 8 + its number): its cell as one number (0: none), the tick at which it is in its cell and goes on, from where it comes (0: it lies there), how long it waited last
+global gd_c: i64[1024]; global gd_h: i64[1024]; global gd_n: i64[1024]; global gd_w: i64[64];          // goods by their cells: chains, as for the entries; and by the tick (of 64) at which they go on: so a tick looks only at those whose time has come (gd_n: the next + 1, -1 in none)
+global be_wt: i64 = 0;                   // until this tick something may stand behind what goes on
+global sp_x: i64[64]; global sp_y: i64[64]; global sp_z: i64[64]; global sp_n: i64 = 0; global sp_r: i64 = 0;
+global dr_i: i64[12]; global dr_d: i64[12]; global dr_t: i64[12]; global dr_n: i64 = 0; global dr_y: i64 = 0;          // the goods that are drawn, the nearest first; picture | size << 16
+global be_x: i64 = 0; global be_y: i64 = 0; global be_z: i64 = 0; global be_lt: i64 = 0; global be_ear: i64 = 99;          // the belt laid last, and while the button stays down the ticks to the next; how far the nearest belt is that one hears
+
+fn is_belt(v: i64) -> bool { return v >= B_BELT && v < B_SPOUT; }
+
+// ---- entries ----
+fn wk_hash(x: i64, z: i64) -> i64 { return ((x >> 4) & 15) | (z & 240); }
+fn wk_find(k: i64, x: i64, y: i64, z: i64) -> i64 {
+    let mut e = wk_h[wk_hash(x, z)] - 1;
+    while (e >= 0 && (wk_x[e] != x || wk_z[e] != z || wk_y[e] != y || wk_k[e] != k)) { e = wk_c[e] - 1; }
+    return e;
+}
+fn wk_take(k: i64, x: i64, y: i64, z: i64) -> i64 { return wk_n > 84 && vox_unsaved(x, z) > ST_SICK ? 0 - 1 : wk_make(k, x, y, z); }          // a new one, empty; -1: none (land that cannot be stored never gets more than two in three)
+fn wk_make(k: i64, x: i64, y: i64, z: i64) -> i64 {
+    if (wk_n >= WK_N) { return 0 - 1; }
+    let mut e = 0; while (wk_k[e] != 0) { e += 1; }
+    let h = wk_hash(x, z); wk_c[e] = wk_h[h]; wk_h[h] = e + 1; wk_n += 1;
+    wk_k[e] = k; wk_x[e] = x; wk_y[e] = y; wk_z[e] = z; wk_s[e] = 0; wk_q[e] = g_play_t;
+    for (let mut j = 0; j < 4; j += 1) { wk_w[e * 4 + j] = 0; }
+    return e;
+}
+fn wk_free(e: i64) {
+    for (let mut i = e * 8; i < e * 8 + 8; i += 1) { if (gd_k[i] != 0) { gd_cut(i); gd_off(i); } }
+    let h = wk_hash(wk_x[e], wk_z[e]); wk_k[e] = 0; wk_n -= 1;
+    if (wk_h[h] == e + 1) { wk_h[h] = wk_c[e]; return; }
+    let mut p = wk_h[h] - 1; while (wk_c[p] != e + 1) { p = wk_c[p] - 1; }
+    wk_c[p] = wk_c[e];
+}
+fn wk_copy(e: i64, t: i64) -> i64 { if (e >= 0) { for (let mut j = 0; j < 4; j += 1) { wk_w[e * 4 + j] = thing_get(t, 4 + j) & (j == 0 && wk_k[e] != K_GOODS ? ~ST_M : 0 - 1); } gd_all(e, 4); } return e; }
+fn wk_empty(e: i64) -> bool { return (wk_w[e * 4] | wk_w[e * 4 + 1] | wk_w[e * 4 + 2] | wk_w[e * 4 + 3]) == 0; }
+fn wk_off(e: i64) -> i64 { return max(abs(wk_x[e] + 8 - (g_px >> 8)), abs(wk_z[e] + 8 - (g_pz >> 8))); }
+// one's own crate at a cell, for the belts: in work, or taken back from the hand, or from the land. -1: none of one's own, or it is open
+fn wk_crate(x: i64, y: i64, z: i64) -> i64 {
+    let e = wk_find(K_CRATE, x, y, z); if (e < 0) { return wk_fetch(x, y, z); }
+    if (wk_s[e] == 4) { wk_q[e] = g_play_t; }
+    return e;
+}
+fn wk_fetch(x: i64, y: i64, z: i64) -> i64 {
+    let c = st_find(0, ST_BD, x, y, z);
+    if (c >= 0) {
+        if (c == g_bag_crate || (((st_mg >> c) & 1) == 0 && st_s[c] < 6)) { return 0 - 1; }          // (open; or an entry of an old save that has not met its thing yet)
+        let e = wk_take(K_CRATE, x, y, z); if (e < 0) { return e; }
+        for (let mut j = 0; j < 4; j += 1) { wk_w[e * 4 + j] = st_pack(g_cr_id[..], g_cr_n[..], c * 16 + j * 4); }
+        wk_s[e] = st_s[c]; wk_q[e] = st_q[c]; st_free(c);
+        return e;
+    }
+    let t = st_at(K_CRATE, x, y, z);
+    return t == 0 ? 0 - 1 : wk_copy(wk_take(K_CRATE, x, y, z), t);
+}
+fn wk_home(e: i64) -> i64 {          // ... and the other way: into the player's hand (-1: none is free)
+    let u = st_take(0, ST_BD, wk_x[e], wk_y[e], wk_z[e], 4);
+    if (u < 0) { return u; }
+    for (let mut j = 0; j < 4; j += 1) { st_unpack(wk_w[e * 4 + j], g_cr_id[..], g_cr_n[..], u * 16 + j * 4); }
+    st_s[u] = wk_s[e]; st_q[u] = wk_q[e]; wk_free(e);
+    return u;
+}
+fn wk_apply(e: i64) -> bool {          // into the land; false: not now, or it holds no more things
+    let k = wk_k[e]; let x = wk_x[e]; let y = wk_y[e]; let z = wk_z[e]; let none = wk_empty(e);
+    if (!st_cover(x, z)) { return false; }
+    let v = k == K_GOODS ? 0 : vox_get(x, y, z); let stands = k == K_CRATE ? v == B_CRATE : be_kiln_is(v);
+    if (k != K_GOODS && !stands && !none) { if (k == K_CRATE) { wk_home(e); } else { be_spill(e); } return false; }          // (its block is gone: what it held comes out as a bundle)
+    let mut t = st_at(k, x, y, z);
+    if (none && !(k == K_CRATE && stands)) { if (t != 0) { thing_del(t); } return true; }
+    if (t == 0) { t = thing_put(k, x, y, z, 0, 0, 0, 0); }
+    if (t == 0) { return false; }
+    for (let mut j = 0; j < 4; j += 1) { thing_set(t, 4 + j, wk_w[e * 4 + j]); }
+    return true;
+}
+fn wk_visit(e: i64) {          // one step on its way, as st_visit
+    let k = wk_k[e]; let d = wk_off(e); if (k == K_STOKE && d < WK_RUN) { be_stoke(e); }
+    let s = wk_s[e];          // (read after the kiln took what it uses: an entry it changed just now begins again at 0, and no step below may write over that)
+    if (s == 4) { if (d > WK_OUT || (k == K_CRATE ? g_play_t - wk_q[e] > 900 : wk_empty(e))) { wk_free(e); } return; }
+    if (s < 2 && d > WK_OUT && d < 200 && (g_sv_state & 1) == 0) { save_soon(); }
+    let safe = wk_q[e] > 0 && blob_info(bslot(), 2) >= wk_q[e];
+    if (s == 5 && safe) { wk_s[e] = 4; wk_q[e] = g_play_t; return; }
+    if (s == 3 && vox_unsaved(wk_x[e], wk_z[e]) <= g_play_t - wk_q[e]) { wk_s[e] = 6; }
+    if (s == 1 && safe) { wk_s[e] = 2; }
+    if (wk_s[e] == 2 && wk_apply(e)) { wk_s[e] = 3; wk_q[e] = g_play_t; }
+}
+fn wk_turn() { wk_i = (wk_i + 1) & (WK_N - 1); if (wk_k[wk_i] != 0) { if (wk_s[wk_i] > 0 || wk_k[wk_i] == K_STOKE || wk_off(wk_i) > WK_OUT) { wk_visit(wk_i); } } }          // the next one (what was changed, near you, waits for the next save)
+fn wk_before_save() { for (let mut e = 0; e < WK_N; e += 1) { if (wk_s[e] == 6 && wk_k[e] != 0) { wk_s[e] = 5; wk_q[e] = 0; } } }
+fn wk_after_save(n: i64) {
+    for (let mut e = 0; e < WK_N; e += 1) {
+        if (wk_s[e] == 5 && wk_q[e] == 0) { wk_q[e] = n; if (n == 0) { wk_s[e] = 6; } }
+        if (wk_s[e] == 0 && n > 0) { wk_s[e] = 1; wk_q[e] = n; }
+    }
+}
+
+// ---- stacks in the words of a crate: the k-th of sixteen, what | how many << 8 ----
+fn cs_at(e: i64, k: i64) -> i64 { return (wk_w[e * 4 + (k >> 2)] >> ((k & 3) * 16)) & 32767; }
+fn cs_set(e: i64, k: i64, v: i64) { let j = e * 4 + (k >> 2); let sh = (k & 3) * 16; wk_w[j] = (wk_w[j] & ~(65535 << sh)) | ((v < 256 ? 0 : v) << sh); wk_s[e] = 0; }
+fn cs_take(e: i64, most: i64) -> i64 {          // up to `most` of the first stack
+    for (let mut k = 0; k < 16; k += 1) { let v = cs_at(e, k); if (v != 0) { let n = min(v >> 8, most) << 8; cs_set(e, k, v - n); return (v & 255) | n; } }
+    return 0;
+}
+fn cs_put(e: i64, id: i64, n: i64) -> i64 {          // (n: a stack at most) returns what found no room
+    let mut left = n; let mut hole = 0 - 1;
+    for (let mut k = 0; k < 16 && left > 0; k += 1) {
+        let v = cs_at(e, k); let t = min(left, STACK - (v >> 8));
+        if (v == 0) { if (hole < 0) { hole = k; } } else if ((v & 255) == id && t > 0) { left -= t; cs_set(e, k, v + (t << 8)); }
+    }
+    if (left == 0 || hole < 0) { return left; }
+    cs_set(e, hole, id | (left << 8));
+    return 0;
+}
+fn cs_count(e: i64, id: i64) -> i64 { let mut n = 0; for (let mut k = 0; k < 16; k += 1) { let v = cs_at(e, k); if (id == 0 ? v != 0 : (v & 255) == id) { n += id == 0 ? 1 : v >> 8; } } return n; }          // how many of a thing; 0: how many stacks
+
+// ---- goods ----
+fn gd_get(i: i64) -> i64 { return (wk_w[i >> 1] >> ((i & 1) * 30)) & GD_ALL; }
+fn gd_key(x: i64, y: i64, z: i64) -> i64 { return ((x & 0xFFFFFFF) << 35) | ((z & 0xFFFFFFF) << 7) | y; }
+fn gd_hash(k: i64) -> i64 { return ((k >> 35) * 37 + (k >> 7) * 5 + k) & 1023; }
+fn gd_kx(k: i64) -> i64 { return (k << 1) >> 36; }
+fn gd_kz(k: i64) -> i64 { return (k << 29) >> 36; }
+fn gd_link(i: i64, k: i64) { let h = gd_hash(k); gd_k[i] = k; gd_c[i] = gd_h[h]; gd_h[h] = i + 1; }
+fn gd_cut(i: i64) {
+    let h = gd_hash(gd_k[i]); gd_k[i] = 0;
+    if (gd_h[h] == i + 1) { gd_h[h] = gd_c[i]; return; }
+    let mut p = gd_h[h] - 1; while (gd_c[p] != i + 1) { p = gd_c[p] - 1; }
+    gd_c[p] = gd_c[i];
+}
+fn gd_at(i: i64, t0: i64) { let t = max(t0, g_play_t + 1); gd_t[i] = t; gd_n[i] = gd_w[t & 63]; gd_w[t & 63] = i + 1; }          // its next time (in less than 64 ticks)
+fn gd_off(i: i64) {
+    let t = gd_t[i] & 63; let n = gd_n[i]; gd_n[i] = 0 - 1; if (n < 0) { return; }
+    if (gd_w[t] == i + 1) { gd_w[t] = n; return; }
+    let mut p = gd_w[t] - 1; while (p >= 0 && gd_n[p] != i + 1) { p = gd_n[p] - 1; }
+    if (p >= 0) { gd_n[p] = n; }
+}
+fn gd_find(x: i64, y: i64, z: i64) -> i64 {          // the good that lies in a cell (or is on its way there), or -1
+    let k = gd_key(x, y, z); let mut i = gd_h[gd_hash(k)] - 1; while (i >= 0 && gd_k[i] != k) { i = gd_c[i] - 1; }
+    return i;
+}
+fn gd_set(i: i64, v: i64) { let sh = (i & 1) * 30; wk_w[i >> 1] = (wk_w[i >> 1] & ~(GD_ALL << sh)) | (v << sh); wk_s[i >> 3] = 0; }
+fn gd_del(i: i64) { gd_set(i, 0); gd_cut(i); gd_off(i); }
+fn gd_left(i: i64, v: i64, n: i64) { if (n == 0) { gd_del(i); } else { gd_set(i, (v & ~0x3F00) | (n << 8)); } }
+// it comes to lie in a cell at a tick; f: from where, for the picture (dx + 1, dy + 1, dz + 1 with two bits each; 0: it lies there, 64: on the ground)
+fn gd_put(i: i64, what: i64, x: i64, y: i64, z: i64, f: i64, t: i64) { gd_set(i, (what & 32767) | (((x & 15) | ((z & 15) << 4) | (y << 8)) << 15)); gd_link(i, gd_key(x, y, z)); gd_at(i, t); gd_f[i] = f; gd_b[i] = 0; dr_swap(i, 0 - 1); }
+fn dr_swap(i: i64, j: i64) { for (let mut k = 0; k < dr_n; k += 1) { if (dr_i[k] == i) { dr_i[k] = j; } } }          // (the picture of a good that is somewhere else now)
+fn gd_all(e: i64, s: i64) { for (let mut i = e * 8; i < e * 8 + 8 && wk_k[e] == K_GOODS; i += 1) { let v = gd_get(i); if (v != 0) { gd_put(i, v, wk_x[e] + ((v >> 15) & 15), v >> 23, wk_z[e] + ((v >> 19) & 15), 0, 0); } } wk_s[e] = s; }          // (an entry came into work at the step s: the goods of a tray find their cells first, for gd_put calls it changed)
+fn gd_new(x: i64, y: i64, z: i64) -> i64 {          // a free place for a good of this cell's piece, or -1
+    let px = x - (x & 15); let pz = z - (z & 15);
+    for (let mut k = 0; k < 32; k += 1) {
+        let mut e = wk_find(K_GOODS, px, k, pz);
+        if (e < 0) { if (st_at(K_GOODS, px, k, pz) != 0) { continue; } e = st_cover(px, pz) ? wk_take(K_GOODS, px, k, pz) : e; if (e < 0) { return e; } }          // (a piece's blocks are there some ticks before its things: until it has them all one cannot say that there is no tray)
+        for (let mut i = e * 8; i < e * 8 + 8; i += 1) { if (gd_k[i] == 0) { return i; } }
+    }
+    return 0 - 1;
+}
+fn be_add(x: i64, y: i64, z: i64, what: i64) -> bool {          // false: something lies there, or there is no place for it
+    let i = gd_find(x, y, z) >= 0 ? 0 - 1 : gd_new(x, y, z);
+    if (i >= 0) { gd_put(i, what, x, y, z, 0, g_play_t); }
+    return i >= 0;
+}
+fn gd_go(i: i64, x: i64, y: i64, z: i64, f: i64) -> bool {          // the good i, whose time it is, goes into another cell
+    let k = gd_key(x, y, z); let h = gd_hash(k); let mut j = gd_h[h] - 1; while (j >= 0 && gd_k[j] != k) { j = gd_c[j] - 1; }
+    if (j >= 0) { return false; }
+    let t = (gd_b[i] == 0 ? gd_t[i] : g_play_t) + BE_GO;
+    if (((k ^ gd_k[i]) & ~0x78000007FF) != 0) { return gd_over(i, x, y, z, f, t); }
+    let sh = (i & 1) * 30 + 15; gd_cut(i); wk_w[i >> 1] = (wk_w[i >> 1] & ~(32767 << sh)) | (((x & 15) | ((z & 15) << 4) | (y << 8)) << sh); wk_s[i >> 3] = 0;
+    gd_k[i] = k; gd_c[i] = gd_h[h]; gd_h[h] = i + 1; gd_f[i] = f; gd_b[i] = 0; gd_at(i, t);
+    return true;
+}
+fn gd_over(i: i64, x: i64, y: i64, z: i64, f: i64, t: i64) -> bool {          // ... of another piece of land
+    let j = gd_new(x, y, z); if (j < 0) { return false; }
+    let v = gd_get(i); gd_del(i); gd_put(j, v, x, y, z, f, t); dr_swap(i, j);
+    return true;
+}
+fn be_kiln_is(v: i64) -> bool { return v == B_KILN || v == B_KILN_LIT; }
+fn be_takes(v: i64) -> bool { return v == B_CRATE || v == B_SPOUT || be_kiln_is(v); }
+// one good whose time has come (gd_w): the next belt on the same height first, for that is what most of them meet
+fn gd_step(i: i64) {
+    let c = gd_k[i]; let x = gd_kx(c); let y = c & 127; let z = gd_kz(c); let u = vox_get(x, y - 1, z); let q = u - B_BELT;
+    if (!is_belt(u) || abs(x - (g_px >> 8)) > WK_RUN || abs(z - (g_pz >> 8)) > WK_RUN) { be_wait(i, x, y, z, u, false); return; }
+    let nx = x + TK_DX[q]; let nz = z + TK_DZ[q]; let b = vox_get(nx, y - 1, nz); let plain = is_belt(b) && vox_get(nx, y, nz) == B_AIR;
+    if (plain ? b == B_BELT + ((q + 2) & 3) || !gd_go(i, nx, y, nz, 21 - TK_DX[q] - TK_DZ[q] * 16) : !be_on(i, x, y, z, q, b)) { be_wait(i, x, y, z, u, true); }
+    else if (be_wt > g_play_t) { be_next(x, y, z, q); }
+}
+fn be_wait(i: i64, x: i64, y: i64, z: i64, u: i64, on: bool) {          // it stands, or lies on the ground, or its belt does not run
+    if (u < 0 || is_belt(u) && !on) { gd_at(i, g_play_t + 40); return; }
+    if (on ? be_lift(i, x, y, z) : be_off(i, x, y, z)) { return; }
+    gd_b[i] = min(40, gd_b[i] * 2 + 4); gd_at(i, g_play_t + gd_b[i]); gd_f[i] = on ? 0 : 64; be_wt = g_play_t + 64;
+}
+fn be_next(x: i64, y: i64, z: i64, q: i64) {          // a cell is free: what stood behind it goes on at once, and sand that came to lie there is a good now
+    let j = gd_find(x - TK_DX[q], y, z - TK_DZ[q]); if (j >= 0 && gd_b[j] != 0 && gd_t[j] > g_play_t) { gd_off(j); gd_at(j, 0); }
+    if (vox_get(x, y, z) != B_AIR) { fall_check(x, y, z); }
+}
+fn be_on(i: i64, x: i64, y: i64, z: i64, q: i64, b: i64) -> bool {          // b: what is beside the belt
+    let dx = TK_DX[q]; let dz = TK_DZ[q]; let nx = x + dx; let nz = z + dz; let a = vox_get(nx, y, nz); let back = B_BELT + ((q + 2) & 3); let f = 21 - dx - dz * 16;
+    if (be_takes(a)) { return be_give(i, nx, y, nz, a); }
+    if (is_belt(a)) { return a != back && tk_open(vox_get(nx, y + 1, nz)) && tk_open(vox_get(x, y + 1, z)) && gd_go(i, nx, y + 1, nz, f - 4); }          // one up
+    if (!tk_open(a)) { return false; }
+    if (is_belt(b)) { return b != back && gd_go(i, nx, y, nz, f); }
+    return be_takes(b) ? be_give(i, nx, y - 1, nz, b) : be_end(i, nx, y, nz, tk_open(b) ? vox_get(nx, y - 2, nz) : 0, back, f + 4);
+}
+fn be_end(i: i64, x: i64, y: i64, z: i64, b: i64, back: i64, f: i64) -> bool {          // no belt ahead: one down, or the end, where loose sand pours off
+    if (is_belt(b)) { return b != back && gd_go(i, x, y - 1, z, f); }
+    let v = gd_get(i); if ((v & GD_LOOSE) == 0 || cell_hits_body(x, y, z) || creature_in_cell(x, y, z)) { return false; }
+    gd_del(i); vox_set(x, y, z, v & 255); fall_check(x, y, z);
+    return true;
+}
+fn be_lift(i: i64, x: i64, y: i64, z: i64) -> bool {          // a block came over it: up out of it
+    if (tk_open(vox_get(x, y, z))) { return false; }
+    let mut n = y + 1; while (n < y + 12 && !tk_open(vox_get(x, n, z))) { n += 1; }
+    return n < y + 12 && gd_go(i, x, n, z, 0);
+}
+fn be_off(i: i64, x: i64, y: i64, z: i64) -> bool {          // no belt under it: it falls, and lies on the ground
+    let mut n = y; while (n > 1 && vox_get(x, n - 1, z) == B_AIR && gd_find(x, n - 1, z) < 0) { n -= 1; }
+    if (n < y) { return gd_go(i, x, n, z, 64); }
+    fall_check(x, y - 1, z);
+    return be_lift(i, x, y, z);
+}
+fn be_give(i: i64, x: i64, y: i64, z: i64, b: i64) -> bool {
+    let v = gd_get(i); let n = (v >> 8) & 63; let left = b == B_SPOUT ? sp_in(x, y, z, v & 255, n) : be_into(x, y, z, b, v & 255, n);
+    if (left < n) { gd_left(i, v, left); }
+    return left == 0;
+}
+// n of a thing into a crate or a kiln; returns what it does not take
+fn be_into(x: i64, y: i64, z: i64, b: i64, id: i64, n: i64) -> i64 {
+    if (b != B_CRATE) { return be_kiln(x, y, z, id, n); }
+    let e = wk_crate(x, y, z); return e < 0 ? n : cs_put(e, id, n);
+}
+
+// ---- spouts ----
+// where a spout pours to: the cell over a belt beside it that does not run into it, and that is free (false: none); sp_i: the place among the goods, sp_f: from where, for the picture
+global sp_cx: i64 = 0; global sp_cy: i64 = 0; global sp_cz: i64 = 0; global sp_f: i64 = 0; global sp_i: i64 = 0;
+fn sp_out(x: i64, y: i64, z: i64) -> bool {
+    for (let mut k = 0; k < 4; k += 1) { let d = (k + sp_r) & 3; let a = vox_get(x + TK_DX[d], y, z + TK_DZ[d]); if (is_belt(a == B_AIR ? vox_get(x + TK_DX[d], y - 1, z + TK_DZ[d]) : a) && sp_to(x + TK_DX[d], y, z + TK_DZ[d], d, is_belt(a) ? 1 : 0)) { sp_r = d + 1; return true; } }
+    return false;
+}
+fn sp_to(x: i64, y: i64, z: i64, d: i64, up: i64) -> bool {
+    if (vox_get(x, y - 1 + up, z) == B_BELT + ((d + 2) & 3) || (up == 1 && !tk_open(vox_get(x, y + 1, z))) || gd_find(x, y + up, z) >= 0) { return false; }
+    sp_cx = x; sp_cy = y + up; sp_cz = z; sp_f = 21 - TK_DX[d] - TK_DZ[d] * 16 - up * 4; sp_i = gd_new(x, y + up, z);
+    return sp_i >= 0;
+}
+fn sp_pour(what: i64) { gd_put(sp_i, what, sp_cx, sp_cy, sp_cz, sp_f, g_play_t + BE_GO); }
+// a belt runs into a spout: into the crates and kilns beside it, else on to the next belt
+fn sp_in(x: i64, y: i64, z: i64, id: i64, n: i64) -> i64 {
+    let mut left = n;
+    for (let mut d = 0; d < 4 && left > 0; d += 1) { let sx = x + TK_DX[d]; let sz = z + TK_DZ[d]; let b = vox_get(sx, y, sz); if (b != B_SPOUT && be_takes(b)) { left = be_into(sx, y, sz, b, id, left); } }
+    if (left > 0 && sp_out(x, y, z)) { sp_pour(id | (left << 8)); return 0; }
+    return left;
+}
+fn sp_step(i: i64) {
+    let x = sp_x[i]; let y = sp_y[i]; let z = sp_z[i]; let v = vox_get(x, y, z);
+    if (v != B_SPOUT) { if (v >= 0) { be_gone(x, y, z); } return; }
+    if (wk_n > WK_N - 8 || !sp_out(x, y, z)) { return; }          // (the place is sure before anything is taken out)
+    for (let mut d = 0; d < 5; d += 1) {
+        let sx = d < 4 ? x + TK_DX[d] : x; let sz = d < 4 ? z + TK_DZ[d] : z; let sy = d < 4 ? y : y + 1; let b = vox_get(sx, sy, sz); let mut w = 0;
+        if (b == B_CRATE) { let e = wk_crate(sx, sy, sz); if (e >= 0) { w = cs_take(e, BE_LOAD); } }
+        else if (be_kiln_is(b)) { w = be_baked(sx, sy, sz); }
+        if (w != 0) { sp_pour(w); return; }
+    }
+}
+fn be_gone(x: i64, y: i64, z: i64) { let t = st_at(K_SPOUT, x, y, z); if (t != 0) { thing_del(t); } }
+fn be_spouted(x: i64, y: i64, z: i64) -> bool { for (let mut d = 0; d < 4; d += 1) { if (vox_get(x + sdx(d), y, z + sdz(d)) == B_SPOUT) { return true; } } return vox_get(x, y - 1, z) == B_SPOUT; }          // (its work is the spout's, not handed to you)
+
+// ---- kilns ----
+fn be_baked(x: i64, y: i64, z: i64) -> i64 {          // what a kiln has finished, as much as a spout pours
+    let mut f = st_find(ST_F, ST_N, x, y, z) - ST_F;
+    if (f < 0) {
+        let t = st_at(K_LIT, x, y, z); let c = t != 0 ? thing_get(t, 6) : 0;
+        if (c == 0 || (c >> 16) > g_time) { return 0; }
+        f = st_lit_take(x, y, z); if (f < 0) { return 0; }
+    }
+    if (g_f_a[f] == 0 || g_time < g_f_c[f]) { return 0; }
+    let n = min(BE_LOAD, g_f_b[f]); let w = g_f_a[f] | (n << 8);
+    g_f_b[f] -= n; if (g_f_b[f] == 0) { g_f_a[f] = 0; } f_changed(f); g_stat_made += n;
+    return w;
+}
+fn be_can(e: i64, r: i64) -> bool { return e >= 0 && cs_count(e, rec(r, 3)) >= rec(r, 4) && cs_count(e, rec(r, 5)) >= rec(r, 6); }          // (one ore alone: the other is 0, and none of it)
+// how many stacks of a thing a kiln takes: one; but while what belongs to it is missing 15, all a crate can hold before the first of the other kind, for that one stands behind it on the same belt
+fn be_room(e: i64, id: i64) -> i64 {
+    let mut n = fuel_of(id) > 0 ? 1 : 0;
+    for (let mut r = 0; r < NREC; r += 1) { if (rec(r, 2) == 3 && (rec(r, 3) == id || rec(r, 5) == id)) { if (be_can(e, r)) { return 1; } n = 15; } }
+    return n;
+}
+// a belt gives a kiln what it bakes and what it burns; what it has not used is a thing of its own beside the kiln's work
+fn be_kiln(x: i64, y: i64, z: i64, id: i64, n: i64) -> i64 {
+    let mut e = wk_find(K_STOKE, x, y, z); if (be_room(e, id) == 0) { return n; }
+    if (e < 0 && st_cover(x, z)) { let t = st_at(K_STOKE, x, y, z); e = wk_take(K_STOKE, x, y, z); if (t != 0) { wk_copy(e, t); } }
+    let m = e < 0 ? 0 : min(n, be_room(e, id) * STACK - cs_count(e, id));
+    return n - m + cs_put(e, id, m);          // (m below 1: cs_put gives it back)
+}
+fn cs_use(e: i64, id: i64, n: i64) { let mut left = n; for (let mut k = 0; k < 16 && left > 0; k += 1) { let v = cs_at(e, k); if ((v & 255) == id) { let t = min(left, v >> 8); left -= t; cs_set(e, k, v - (t << 8)); } } }          // (so many are there, perhaps in several stacks)
+fn be_stoke(e: i64) {          // the kiln uses it: it burns on, and begins the next work
+    if (wk_empty(e)) { return; }
+    let x = wk_x[e]; let y = wk_y[e]; let z = wk_z[e]; let v = vox_get(x, y, z);
+    if (v >= 0 && !be_kiln_is(v)) { be_spill(e); }
+    let f = v == B_KILN_LIT ? f_find(x, y, z) : 0 - 1; if (f < 0 || g_f_t[f] <= g_time) { return; }          // (its fire is out, only the block does not know yet: the hours one slept are not fed)
+    for (let mut k = 0; k < 16 && g_f_t[f] - g_time < 900; k += 1) { let id = cs_at(e, k) & 255; if (fuel_of(id) > 0) { cs_use(e, id, 1); g_f_t[f] += fuel_of(id); f_changed(f); } }
+    for (let mut r = 0; r < NREC && g_f_a[f] == 0; r += 1) {
+        if (rec(r, 2) == 3 && be_can(e, r)) {
+            cs_use(e, rec(r, 3), rec(r, 4)); cs_use(e, rec(r, 5), rec(r, 6));
+            g_f_a[f] = rec(r, 0); g_f_b[f] = rec(r, 1); g_f_c[f] = g_time + KILN_TICKS; f_changed(f);
+        }
+    }
+}
+fn be_spill(e: i64) { let mut w = cs_take(e, STACK); while (w != 0) { lk_put_bundle(w & 255, w >> 8, wk_x[e], wk_y[e], wk_z[e]); w = cs_take(e, STACK); } }
+
+// ---- what rides ----
+// a body that stands on a belt goes with it (v: the belt): a second step of its own, so that its speed stays its own
+fn be_ride(b: i64, v: i64) {
+    if (body_get(b, 7) == 0) { return; }
+    let q = v - B_BELT; let x = body_get(b, 3); let y = body_get(b, 4); let z = body_get(b, 5);
+    body_vel(b, sdx(q) * BE_V, y, sdz(q) * BE_V); body_step(b); body_vel(b, x, y, z);
+}
+// loose sand on a belt is a good from now on
+fn be_sand(x: i64, y: i64, z: i64, id: i64) -> bool {
+    if (g_world != 3 || !is_belt(vox_get(x, y - 1, z))) { return false; }
+    if (!be_add(x, y, z, id | 256 | GD_LOOSE)) { be_wt = g_play_t + 64; return false; }
+    vox_set(x, y, z, B_AIR); let mut n = y + 1; while (n < y + 12 && vox_get(x, n, z) == B_AIR) { n += 1; }
+    fall_go(x, n, z);          // (and what hangs over it comes down)
+    return true;
+}
+// a heap that lies on a belt (the item i) and does not fly to you
+fn be_heap(i: i64) { if (body_get(16 + i, 7) != 0 && be_add(g_it_x[i] >> 8, (g_it_y[i] + 20) >> 8, g_it_z[i] >> 8, g_it_id[i] | (g_it_n[i] << 8))) { g_it_id[i] = 0; } }
+// a bundle on a belt gives its stacks to it, one after the other
+fn be_bundle(x: i64, y: i64, z: i64, b0: i64) {
+    if (!is_belt(vox_get(x, y - 1, z)) || gd_find(x, y, z) >= 0 || gd_new(x, y, z) < 0) { return; }
+    let b = b0 >= 0 ? b0 : (st_hands(ST_BD, ST_F) > 1 ? st_bundle(x, y, z) - ST_BD : 0 - 1); if (b < 0) { return; }
+    let mut q = b * 48; while (q < b * 48 + 48 && g_bd_n[q] == 0) { q += 1; }
+    if (q < b * 48 + 48) { be_add(x, y, z, g_bd_id[q] | (g_bd_n[q] << 8)); g_bd_n[q] = 0; g_bd_id[q] = 0; st_touch(ST_BD + b); }
+    if (st_count(g_bd_n[b * 48 .. b * 48 + 48]) == 0) { g_bd_on[b] = 2; st_place(x, y, z, 0, 0 - 1, 0); st_nf = true; }
+}
+fn be_bundles() {
+    for (let mut b = 0; b < NBD; b += 1) { if (g_bd_on[b] == 1) { be_bundle(g_bd_x[b], g_bd_y[b], g_bd_z[b], b); } }
+    for (let mut j = 0; j < st_nn; j += 1) { be_bundle(st_nx[j], st_ny[j], st_nz[j], 0 - 1); }
+}
+
+// ---- the tick ----
+// what woke near you comes into work: trays and what kilns were given; and where the spouts are
+fn be_scan() {
+    let bx = g_px >> 8; let bz = g_pz >> 8;
+    for (let mut k = K_GOODS; k <= K_STOKE; k += K_STOKE - K_GOODS) {
+        let n = thing_near(bx, bz, 92, k);
+        for (let mut i = 0; i < n; i += 1) {
+            let t = thing_nth(i); let x = thing_get(t, 1); let y = thing_get(t, 2); let z = thing_get(t, 3);
+            if (max(abs(x + 8 - bx), abs(z + 8 - bz)) <= WK_RUN && wk_find(k, x, y, z) < 0) { wk_copy(wk_take(k, x, y, z), t); }
+        }
+    }
+    sp_n = min(thing_near(bx, bz, WK_RUN, K_SPOUT), 64);
+    for (let mut i = 0; i < sp_n; i += 1) { let t = thing_nth(i); sp_x[i] = thing_get(t, 1); sp_y[i] = thing_get(t, 2); sp_z[i] = thing_get(t, 3); }
+}
+// the twelve nearest goods before you are drawn; one that lies on the ground beside you is picked up (from a belt you take it with USE)
+fn be_near() {
+    dr_y = g_yaw16; let far = dr_n == 12 ? min(30, 12 + (isqrt(dr_d[11]) >> 8)) : 30; let s = isin(g_yaw16 >> 4); let c = icos(g_yaw16 >> 4); dr_n = 0; dr_d[11] = 6000 * 6000;          // (where there are many, only the trays near enough to hold a nearer one)
+    for (let mut e = 0; e < WK_N; e += 1) { if (wk_k[e] == K_GOODS) { if (wk_off(e) < far) { be_seen(e, s, c); } } }
+    for (let mut k = 0; k < dr_n; k += 1) { let v = gd_get(dr_i[k]); dr_t[k] = (64 + side_tex(v & 255)) | ((v & GD_LOOSE) != 0 ? 220 << 16 : 96 << 16); }
+}
+fn be_seen(e: i64, s: i64, c: i64) { for (let mut i = e * 8; i < e * 8 + 8; i += 1) { if (gd_k[i] != 0) { be_look(i, gd_k[i], s, c); } } }
+fn be_look(i: i64, k: i64, s: i64, c: i64) {
+    let dx = gd_kx(k) * 256 + 128 - g_px; let dz = gd_kz(k) * 256 + 128 - g_pz; let d = dx * dx + dz * dz;
+    if (d < dr_d[11] && abs(dx * c - dz * s) < dx * s + dz * c + (768 << 14)) { be_see(i, d, (k & 127) * 256 - g_py); }
+}
+fn be_see(i: i64, d: i64, dy: i64) {
+    if (gd_f[i] == 64 && d < 200 * 200 && dy > 0 - 300 && dy < 400 && be_grab(i, gd_get(i))) { return; }
+    let mut n = min(dr_n, 11); while (n > 0 && dr_d[n - 1] > d) { dr_d[n] = dr_d[n - 1]; dr_i[n] = dr_i[n - 1]; n -= 1; }
+    dr_d[n] = d; dr_i[n] = i; dr_n = min(dr_n + 1, 12);
+}
+fn be_grab(i: i64, v: i64) -> bool {          // into the satchel: true when all of it went
+    let n = (v >> 8) & 63; let left = inv_add_n(v & 255, n);
+    if (left < n) { gd_left(i, v, left); sfx_pickup(); hint_found(v & 255); }
+    return left == 0;
+}
+// slats that click, every second one lower, from the nearest belt within four blocks; quietly
+fn be_hear() {
+    let x = g_px >> 8; let y = (g_py >> 8) - 1; let z = g_pz >> 8; be_ear = 99;
+    for (let mut dx = 0 - 4; dx <= 4; dx += 1) { for (let mut dz = 0 - 4; dz <= 4; dz += 1) { if (is_belt(vox_get(x + dx, y, z + dz)) || is_belt(vox_get(x + dx, y + 1, z + dz))) { be_ear = min(be_ear, max(abs(dx), abs(dz))); } } }
+}
+fn be_tick() {
+    let t = g_play_t; if (be_lt > 0) { be_lt -= 1; }
+    if ((t & 3) == 1) { be_seldom(t); }
+    if (wk_n == 0 && sp_n == 0) { return; }
+    wk_turn(); if ((t & 1) != 0) { wk_turn(); wk_turn(); }
+    let mut i = gd_w[t & 63] - 1; gd_w[t & 63] = 0;
+    while (i >= 0) { let n = gd_n[i] - 1; gd_n[i] = 0 - 1; gd_step(i); i = n; }
+    for (let mut k = t % BE_POUR; k < sp_n; k += BE_POUR) { sp_step(k); }
+}
+fn be_seldom(t: i64) {          // every fourth tick
+    if ((t & 31) == 5) { be_scan(); let h = g_inv_n[g_sel] > 0 ? g_inv_id[g_sel] : 0; if (h == B_BELT) { hint_show(H_BELT); } else if (h == B_SPOUT) { hint_show(H_SPOUT); } }
+    if (t % 48 == 9) { be_hear(); }
+    if (be_ear < 5 && t % 12 == 9) { voice(4, be_ear < 2 ? 2 : 1); tone((t % 24) == 9 ? 210 : 170, 130, 16); }
+    if (t % 20 == 1 || ((g_yaw16 - dr_y + 4096) & 65535) > 8192) { be_near(); }          // (or when you have turned)
+    if (t % BE_GO == 13) { be_bundles(); }
+}
+
+// ---- laying: a belt in the hand goes into the ground one points at, and runs the way one looks. As long as the button stays down the line goes on toward what one points at: walking, or standing and looking farther ----
+fn be_soft(v: i64) -> bool { return tk_soft(v) && v != B_STONE && v != B_LEAF && v != B_RLEAF && v != B_ASHROOT && v != B_WOOD; }
+fn be_set(x: i64, y: i64, z: i64, q: i64) -> bool {
+    wd_form(WD_BELTS);
+    vox_set(x, y, z, B_BELT + q); if (vox_get(x, y + 1, z) == B_REEDS) { vox_set(x, y + 1, z, B_AIR); }
+    g_inv_n[g_sel] -= 1; if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
+    g_n_placed += 1; g_place_acts += 1; g_stat_used += 1; g_lp_id = 0; be_x = x; be_y = y; be_z = z;
+    sfx_place(); fall_check(x, y + 1, z);
+    return true;
+}
+fn be_lay(on: bool) -> bool {
+    let q = look_q(); let c = hit_cell(); let far = is_none(c); if (far && !on) { return false; }
+    let x = far ? (g_px >> 8) + 3 * sdx(q) : px_of(c); let y = py_of(c); let z = far ? (g_pz >> 8) + 3 * sdz(q) : pz_of(c);          // (nothing in reach: three blocks ahead of you)
+    if (!on) {
+        let v = vox_get(x, y, z);
+        if (is_belt(v)) { be_x = x; be_y = y; be_z = z; if (v != B_BELT + q) { vox_set(x, y, z, B_BELT + q); sfx_place(); } return true; }          // one that lies there turns
+        if (g_face == 3 && be_soft(v) && tk_open(vox_get(x, y + 1, z))) { return be_set(x, y, z, q); }
+        let t = place_target(); return !is_none(t) && be_set(px_of(t), py_of(t), pz_of(t), q);
+    }
+    if ((x - be_x) * sdx(q) + (z - be_z) * sdz(q) < 1) { return true; }
+    let nx = be_x + sdx(q); let nz = be_z + sdz(q); let mut ny = be_y + 1; let level = vox_get(nx, be_y, nz);
+    if (!be_soft(vox_get(nx, ny, nz))) { ny = level == B_AIR && be_soft(vox_get(nx, be_y - 1, nz)) ? be_y - 1 : be_y; }          // one up, one down, else level: in the ground, or on a floor that is none
+    if (!(be_soft(vox_get(nx, ny, nz)) || (level == B_AIR && !cell_hits_body(nx, ny, nz))) || !tk_open(vox_get(nx, ny + 1, nz))) { return true; }
+    if (is_belt(vox_get(be_x, be_y, be_z))) { vox_set(be_x, be_y, be_z, B_BELT + q); }          // (a corner: the last one leads to this one)
+    return be_set(nx, ny, nz, q);
+}
+// the button that places, with a belt in the hand; false: it is not ours
+fn be_button(held: bool, pressed: bool) -> bool {
+    if (g_world != 3 || g_inv_n[g_sel] <= 0 || g_inv_id[g_sel] != B_BELT) { return false; }
+    if (pressed) { be_lt = !g_force_place && do_use_target() ? 0 : (be_lay(false) ? 14 : 0); }
+    else if (held && be_lt > 0 && be_lt < 11) { be_lt = be_lay(true) ? 13 : 0; }
+    else if (!held) { be_lt = 0; }
+    return true;
+}
+
+// ---- the hooks ----
+fn be_new() {
+    for (let mut e = 0; e < WK_N; e += 1) { wk_k[e] = 0; wk_s[e] = 0; }
+    for (let mut h = 0; h < 1024; h += 1) { gd_h[h] = 0; gd_k[h] = 0; gd_n[h] = 0 - 1; wk_h[h & 255] = 0; gd_w[h & 63] = 0; }
+    wk_n = 0; sp_n = 0; dr_n = 0; be_lt = 0;
+}
+fn be_aim(id: i64, x: i64, y: i64, z: i64) -> i64 {          // the good on the belt one points at, or -1 (with a belt in the hand one lays)
+    if (!is_belt(id) || ll_busy() || (g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_BELT)) { return 0 - 1; }
+    let i = gd_find(x, y + 1, z); return i >= 0 ? i : gd_find(x + sdx(id - B_BELT), y + 1, z + sdz(id - B_BELT));
+}
+fn be_use(id: i64, x: i64, y: i64, z: i64) -> bool {          // USE takes it off
+    let i = be_aim(id, x, y, z); if (i < 0) { return false; }
+    if (!be_grab(i, gd_get(i))) { say(M_FULL); }
+    return true;
+}
+fn be_draw() {
+    for (let mut n = 0; n < dr_n; n += 1) {
+        let i = dr_i[n]; let k = i < 0 ? 0 : gd_k[i]; if (k == 0) { continue; }
+        let f = gd_f[i]; let r = f == 0 || f == 64 ? 0 : clamp(gd_t[i] - g_play_t, 0, BE_GO) * 32; let s = dr_t[n] >> 16; let mut y = (k & 127) * 256 + 16;          // (r: what is left of its way, in 96ths of a block for each axis)
+        if (r == 0) { vox_at(gd_kx(k) * 256 + 128, y, gd_kz(k) * 256 + 128); }
+        else {
+            let up = ((f >> 2) & 3) - 1; if (up != 0) { y += up < 0 ? 0 - max(0, r - 384) * 2 / 3 : min(r, 384) * 2 / 3; }          // (a step is climbed in the first half of it, and gone down in the second)
+            vox_at(gd_kx(k) * 256 + 128 + ((f & 3) - 1) * r / 3, y, gd_kz(k) * 256 + 128 + (((f >> 4) & 3) - 1) * r / 3);
+        }
+        vox_spr(dr_t[n] & 65535, s, s, 0);
+    }
+}
+fn be_save(a: u8[], at: i64) -> i64 {
+    let mut p = at + 2;
+    for (let mut e = 0; e < WK_N; e += 1) {
+        if (wk_k[e] == 0 || wk_s[e] == 4 || wk_s[e] == 5) { continue; }          // (the land's file holds it)
+        put32(a, p, wk_k[e]); put32(a, p + 1, wk_x[e]); put32(a, p + 2, wk_y[e]); put32(a, p + 3, wk_z[e]);
+        for (let mut j = 0; j < 4; j += 1) { let w = wk_w[e * 4 + j]; put32(a, p + 4 + 2 * j, w & 0xFFFFFFFF); put32(a, p + 5 + 2 * j, (w >> 32) & 0xFFFFFFFF); }
+        p += 12;
+    }
+    if (p == at + 2) { return at; }
+    put32(a, at, BE_TAG); put32(a, at + 1, p - at - 2);
+    return p;
+}
+fn be_load_save(a: u8[], at: i64, end: i64) {
+    let s = sec_find(a, at, end, BE_TAG); let n = sec_len(a, s);
+    for (let mut p = s + 2; p + 12 <= s + 2 + n; p += 12) {
+        let e = wk_make(get32(a, p), get32(a, p + 1), clamp(get32(a, p + 2), 0, 126), get32(a, p + 3)); if (e < 0) { return; }
+        for (let mut j = 0; j < 4; j += 1) { wk_w[e * 4 + j] = (get32(a, p + 4 + 2 * j) & 0xFFFFFFFF) | (get32(a, p + 5 + 2 * j) << 32); }
+        wk_q[e] = 0; gd_all(e, g_ld_ver == 4 ? 2 : 0);
+    }
+}
+
+// ---- the pictures: slats across the way with a mark that points along it, between two rails; the shape "slides toward side q" with a texel every three ticks, the speed at which things ride ----
+fn be_load() {
+    let art: u8[] = r"""
+63333336
+63d33d36
+633dd336
+61111116
+63333336
+63333336
+63333336
+61111116
+66666666
+33313331
+3d313331
+33d13331
+33d13331
+3d313331
+33313331
+66666666
+61111116
+63333336
+63333336
+63333336
+61111116
+633dd336
+63d33d36
+63333336
+66666666
+13331333
+133313d3
+13331d33
+13331d33
+133313d3
+13331333
+66666666
+66666666
+16111611
+86558655
+85118511
+86558655
+88188818
+81888188
+88818881
+bbbbbbbb
+b666666b
+b611116b
+b610016b
+b610016b
+b611116b
+b666666b
+bbbbbbbb
+bbbbbbbb
+b6bbbb6b
+bb6666bb
+bb6556bb
+bb6556bb
+bb6666bb
+b6bbbb6b
+bbbbbbbb
+""";          // (rows of one colour are lines to vox_skin, which keeps two of them far away: one rail on a side, no more. Seven pictures of eight rows, one under the other: the way +z, +x, -z, -x, the side of a belt, the side and the top of a spout)
+    for (let mut n = 0; n < 7; n += 1) { let a = len(art) - 504 + n * 72; vox_tex(art[a .. a + 71], BE_T + n); }
+    for (let mut q = 0; q < 4; q += 1) { vox_block(B_BELT + q, BE_T + 4, BE_T + q, BF_SLIDE + q * 256 + (3 << 16)); }
+    vox_block(B_SPOUT, BE_T + 5, BE_T + 6, 0);
+}

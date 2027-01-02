@@ -125,7 +125,7 @@ const I_SEED_K: i64 = 144;     // rimekale seed
 const I_SKYIRON: i64 = 145;
 const I_KALE: i64 = 146;       // a cooked-free meal: rimekale, eaten raw
 const I_LAST: i64 = 146;
-fn row_of(id: i64) -> i64 { return is_thing(id) ? id - 80 : id; }
+fn row_of(id: i64) -> i64 { return is_thing(id) ? id - 80 : (id >= 48 && id <= 66 ? 999 : id); }          // (999: a block of these numbers has no row)
 // the other directions and states of the shaped blocks (kin() says which thing they are)
 const B_STAIRS_1: i64 = 67;      // stairs rising to side 1, 2, 3
 const B_DOOR_1: i64 = 70;        // a closed door on side 1, 2, 3

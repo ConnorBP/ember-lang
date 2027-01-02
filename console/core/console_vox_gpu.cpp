@@ -583,8 +583,8 @@ int skin(int id, int side, int x, int y, int z, float u, float v, float far, con
     const bool cross = side == kSideCross, wall = side == 1 || side == 2, loose = cross || (kind & kKindLoose) != 0;
     float ku, kv; skin_wide(side, d, far, focal, calm, x, y, z, &ku, &kv);
     int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
-    if (side == 0 && flags_slide(state().blk[id].flags)) {   // the top picture slides toward a side by the clock, a texel every kSlideTicks frames: the PLACE it is read at moves (block and texel), so at every
-        const int q = flags_slide_side(state().blk[id].flags), sl = q < 2 ? frame / kSlideTicks : -(frame / kSlideTicks);   // distance the whole pattern of the ground moves as one piece (the size of a texel stays the place's own)
+    if (side == 0 && flags_slide(state().blk[id].flags)) {   // the top picture slides toward a side by the clock, a texel every `slide` frames: the PLACE it is read at moves (block and texel), so at every
+        const int q = flags_slide_side(state().blk[id].flags), go = frame / state().blk[id].slide, sl = q < 2 ? go : -go;   // distance the whole pattern of the ground moves as one piece (the size of a texel stays the place's own)
         int& at = (q & 1) != 0 ? uu : vv; int& block = (q & 1) != 0 ? x : z;
         const int p = at - sl; at = p & 7; block = int(uint32_t(block) + uint32_t(p >> 3));
     }
@@ -628,6 +628,7 @@ void look_pack(uint8_t* out) {
         out[size_t(162) * kLookW + id] = uint8_t(tex_of(id, 0));
         out[size_t(163) * kLookW + id] = uint8_t(block_flags(id));
         out[size_t(kLookFx) * kLookW + id] = uint8_t((flags_slide(S.blk[id].flags) ? 1 | flags_slide_side(S.blk[id].flags) << 1 : 0) | (flags_glowtex(S.blk[id].flags) ? 8 : 0) | (flags_clear(S.blk[id].flags) ? 16 | (flags_look(S.blk[id].flags) == kShapeClearIce ? 32 : 0) : 0));
+        out[size_t(kLookSlide) * kLookW + id] = S.blk[id].slide;
         const Shape& sh = shape_of(S.blk[id].flags);
         for (int k = 0; k < 6 && sh.n; ++k) {
             const ShapeBox& b = sh.box[k / 3];

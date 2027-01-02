@@ -4230,3 +4230,15 @@ Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are thing
 - **Costs:** an ordinary day of 150 finished runs and 600 looks takes about 430 of 1,000 writes and 340 of 1,000 lists.
 
 Open points: `TODO.md`, "The Market's server and its store".
+
+## Cairnlight: Belts (2027-01-01)
+Belts and spouts in the Long Land (`feat/ll-belts`, wave 5, the owner's wish): a crate, a spout, a line of belts, another crate, and it works by itself while one does something else near by. A kiln in between makes bronze of copper, tin and boards.
+- **The rule of the stores, the other half:** what rests lies in the land, what moves lies in the game's own block. A stack that goes from crate to crate over the border of two region files moves inside one file. So there is no moment at which a battery that dies finds half of it, and no save is needed because something moved.
+- **Lesson about the easy way:** changing the crates in the land at once looked right, for both crates are in one region file most of the time. It breaks where the player joins in: what one takes out of a crate goes into the block, and the block can be newer than a region whose write failed. The state one takes from must be in the file one writes to.
+- **Lesson about what was read before:** a review found two ways in which goods doubled, and random play had seen neither. A kiln that used some of its copper marked its entry as changed, and the step of that entry, read two lines before, was then written over the mark. And a list of bundles, at most four ticks old, still named one that had just been taken up. Read after everything that can change it, and ask for the thing that is in hand before the land. Random play finds what it plays: kilns that are fed, lit, dug and slept beside are now in it, and the first long run of it found a third fault: "there is none" is no answer while a piece of land is still waking.
+- **Lesson about costs:** the first version looked at every good on every belt every fourth tick and cost 33,000 units a tick with 32 lines. Now a good is looked at when its time has come (a wheel of 64 ticks) and its cell is found by its number: 9,400, where 6,000 was the aim. A branch nobody takes costs its units all the same, so the seldom things moved into functions of their own.
+- **Lesson about the picture:** the slats must go exactly as fast as what rides on them, or one sees it at once. The speed became a number of the console's block flags and not a second picture of the game.
+- **Lesson about the night:** a moat of belts does not stop what walks faster than a belt. It makes the cold ones slow, and whoever does nothing behind it is struck all the same.
+- **Next:** cords, plates, pulls, the lift and the bells, for which 53 to 60 are free.
+
+Open points: `TODO.md`, "Cairnlight: belts and spouts".

@@ -939,6 +939,21 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
         ok(off * 1000 <= 3 * 23040 * 3, std::string("slide: the chip's sliding pictures equal the processor's at three ticks, calm ") + calm + " (" + std::to_string(off) + " px differ)");
         ok(moved > 200, std::string("slide control: the pictures move with the clock, calm ") + calm + " (" + std::to_string(moved) + " px change between the ticks)");
       }
+      // the speed (flags bits 16..19, ticks a texel; none: 12): with 3 the picture of tick t is the usual one of tick 4 t, on the chip and on the processor, at every distance. Control: at the same tick the two differ
+      for (const char* calm : {"1.2", "9.0"}) {
+        const std::string m = repl(repl(src, "const MODE: i64 = 0;", "const MODE: i64 = 1;"), "const CALM: f32 = 1.2;", std::string("const CALM: f32 = ") + calm + ";");
+        std::string f = m; for (const char* q : {"36 * 256)", "37 * 256)", "38 * 256)", "39 * 256)", "41 * 256)"}) f = repl(f, q, std::string(q).substr(0, 8) + " + (3 << 16))");
+        long off = 0, slow = 0, same = 0;
+        for (int t : {40, 53}) {
+          ec_vox_gpu_reset(); const std::vector<uint8_t> G = picture(sg, 1, f, t, err), C = picture(sg, 0, f, t, err), U = picture(sg, 0, m, t * 4, err), N = picture(sg, 0, m, t, err);
+          ok(G.size() == 23040 && C.size() == 23040 && U.size() == 23040 && N.size() == 23040, std::string("slide speed: drawn both ways (") + err + ")");
+          for (size_t i = 0; i < std::min({G.size(), C.size(), U.size(), N.size()}); ++i) { off += G[i] != C[i]; slow += C[i] != U[i]; same += C[i] != N[i]; }
+        }
+        std::printf("SLIDE speed 3, calm %s: chip against processor %ld px, against the usual speed at four times the tick %ld px, at the same tick %ld px\n", calm, off, slow, same);
+        ok(off * 1000 <= 2 * 23040 * 3, std::string("slide speed: the chip's picture equals the processor's, calm ") + calm + " (" + std::to_string(off) + " px differ)");
+        ok(slow == 0, std::string("slide speed: three ticks a texel is the usual picture of a tick four times as late, calm ") + calm + " (" + std::to_string(slow) + " px differ)");
+        ok(same > 200, std::string("slide speed control: at the same tick it is another picture, calm ") + calm + " (" + std::to_string(same) + " px differ)");
+      }
     }
     // control: the processor at another calm than the chip is seen by the comparison
     {

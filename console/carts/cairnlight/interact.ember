@@ -42,6 +42,7 @@ fn items_tick() {
             g_it_x[i] = body_get(bi, 0);
             g_it_y[i] = body_get(bi, 1);
             g_it_z[i] = body_get(bi, 2);
+            if (is_belt(body_get(bi, 6)) && (g_it_hold[i] > 0 || d2 >= 1536 * 1536 || !inv_room(g_it_id[i]))) { be_heap(i); continue; }          // (what you let go of over a belt rides on it)
             if (g_it_hold[i] == 0 && ex * ex + ez * ez < 170 * 170 && ey > 0 - 60 && ey < 340 && g_it_t[i] >= 12) {
                 let left: i64 = inv_add_n(g_it_id[i], g_it_n[i]);
                 if (left < g_it_n[i]) { sfx_pickup(); hint_found(g_it_id[i]); }
@@ -84,7 +85,12 @@ fn free_cell(x: i64, y: i64, z: i64) -> bool {
 fn fall_check(x: i64, y: i64, z: i64) {
     if (y < 2 || y > g_wy - 5) { return; }
     let id: i64 = vox_get(x, y, z);
-    if (!falls(id) || !free_cell(x, y - 1, z)) { return; }
+    if (falls(id) && !be_sand(x, y, z, id)) { fall_go(x, y, z); }
+}
+// ... and a belt is not under it (be_sand asks this for what hangs over the sand it took: two functions, because one that calls itself by way of another is not compiled for the browser)
+fn fall_go(x: i64, y: i64, z: i64) {
+    let id: i64 = vox_get(x, y, z);
+    if (y < 2 || y > g_wy - 5 || !falls(id) || !free_cell(x, y - 1, z)) { return; }
     for (let mut f: i64 = 0; f < 8; f += 1) {
         if (g_fl_id[f] == 0) {
             g_fl_id[f] = id;
@@ -106,7 +112,7 @@ fn fall_land(f: i64) {
     if (free_cell(x, y, z) && !cell_hits_body(x, y, z)) {
         vox_set(x, y, z, id);
         g_fl_n += 1;
-        fall_check(x, y + 1, z);
+        fall_check(x, y, z); fall_check(x, y + 1, z);
     } else {
         let slot: i64 = item_free();
         if (slot >= 0) {
@@ -359,6 +365,7 @@ fn drop_selected(all: bool) {
 
 fn place_tick(held: bool, pressed: bool) {
     if (g_place_t > 0) { g_place_t -= 1; }
+    if (be_button(held, pressed)) { return; }
     if (pressed) { if (place_or_use()) { g_place_t = 16; } else { g_place_t = 0; } }
     else if (held && g_place_t == 0) { if (place_block()) { g_place_t = 10; } }
     if (!held) { g_place_t = 0; }

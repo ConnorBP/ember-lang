@@ -193,7 +193,7 @@ fn player_tick() {
     body_vel(PB, vx, vy, vz);
     curtains_open();
     let py0: i64 = g_py;
-    let r: i64 = body_step(PB);
+    let r: i64 = body_step(PB); let on: i64 = body_get(PB, 6); if (is_belt(on) && be_lt == 0) { be_ride(PB, on); }          // (who lays a line is not carried along by it)
     curtains_close(false);
     g_px = body_get(PB, 0);
     g_py = body_get(PB, 1);

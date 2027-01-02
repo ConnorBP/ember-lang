@@ -69,7 +69,7 @@ wave_part() {
     wave2_cairnlight_play|wave2_cairnlight_survive|wave2_cairnlight_wide) echo 4/8 ;;
     wave2_cairnlight_hashes|wave2_cairnlight_long|wave2_cairnlight_fires|wave3_vox_wall) echo 5/8 ;;
     wave2_cairnlight_first|wave2_cairnlight_flame|wave2_cairnlight_night) echo 6/8 ;;
-    wave2_cairnlight_boat|wave2_cairnlight_caves|wave2_cairnlight_awake) echo 7/8 ;;
+    wave2_cairnlight_boat|wave2_cairnlight_caves|wave2_cairnlight_awake|wave2_cairnlight_belts) echo 7/8 ;;
     wave3_romis_castle|wave4_romis_sweeps|wave2_cairnlight_stores) echo 8/8 ;;
     *) echo none ;;
   esac
@@ -852,6 +852,22 @@ wave2_cairnlight_stores() {
   return "$sub_rc"
 }
 
+wave2_cairnlight_belts() {
+  local sub_rc=0 t_cl=$SECONDS n pids=() safe="limits,asleep,border,programs" kilns="kilns,bundles"
+  # belts and spouts: words, laying, riding, lines, sand, wreck, what finds no room, no save because a belt runs, units (1); what is refused, land that sleeps, the border of two region files with a battery that dies
+  # at every moment and writes that fail, older programs (2); random play, every item counted (3); kilns fed by belts, and belts laid under bundles (4). Four processes side by side
+  BELTS_SKIP="$safe,$kilns,random" node "$ROOT/console/tests/cairnlight_belts_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_belts_1.log" 2>&1 & pids+=($!)
+  BELTS_ONLY="$safe" node "$ROOT/console/tests/cairnlight_belts_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_belts_2.log" 2>&1 & pids+=($!)
+  BELTS_ONLY=random node "$ROOT/console/tests/cairnlight_belts_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_belts_3.log" 2>&1 & pids+=($!)
+  BELTS_ONLY="$kilns" node "$ROOT/console/tests/cairnlight_belts_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_belts_4.log" 2>&1 & pids+=($!)
+  for n in 1 2 3 4; do
+    wait "${pids[$((n - 1))]}" || { show_log 40 "$LOGDIR/cairnlight_belts_$n.log"; echo "::error::cairnlight_belts_test ($n of 4) failed"; sub_rc=1; }
+    grep -q '^cairnlight_belts_test: PASS' "$LOGDIR/cairnlight_belts_$n.log" || { show_log 20 "$LOGDIR/cairnlight_belts_$n.log"; echo "::error::cairnlight_belts_test ($n of 4) printed no PASS line"; sub_rc=1; }
+  done
+  echo "== cairnlight_belts_test: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
 deploy_quick_tests() {
   local sub_rc=0 t module
   for t in pwa_site_test pwa_install_test embed_test one_version_test shell_spec_test my_carts_test cart_store_test cart_share_test cart_market_test market_words_test market_auth_admin_test market_community_test market_ai_review_test leaderboard_test market_audit_test market_robust_test market_boards_test market_store_test docs_ui_test; do
@@ -874,7 +890,7 @@ run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pi
 run_wave wave3_glasskey_hall
 # CAIRNLIGHT's long scenarios, side by side
 run_wave wave2_cairnlight_play wave2_cairnlight_survive wave2_cairnlight_wide wave2_cairnlight_hashes wave2_cairnlight_long
-run_wave wave2_cairnlight_first wave2_cairnlight_fires wave2_cairnlight_boat wave2_cairnlight_caves wave2_cairnlight_awake wave2_cairnlight_flame wave2_cairnlight_night wave2_cairnlight_stores
+run_wave wave2_cairnlight_first wave2_cairnlight_fires wave2_cairnlight_boat wave2_cairnlight_caves wave2_cairnlight_awake wave2_cairnlight_flame wave2_cairnlight_night wave2_cairnlight_stores wave2_cairnlight_belts
 run_wave wave3_vox_wall   # measures time, so it runs alone
 run_wave wave3_romis_castle
 # a fourth wave: the Castle's room sweeps run many processes at once, so nothing else shares the machine with them

@@ -285,7 +285,8 @@ vox_block(id, side, top, flags)     // block 1..127; flags: 1 liquid, 2 glow, 4 
                                     // bits 4..7 emit (0..15), bits 8..13 shape (0 cube, 1 cross,
                                     // 2 loose, 4/5 low/high slab, 8..11 stairs, 12..15 closed panel,
                                     // 16..19 open leaf/ladder, 20 post; looks of a cube: 32 only glowing
-                                    // colours glow, 36..39 the top picture slides, 40..43 both)
+                                    // colours glow, 36..39 the top picture slides, 40..43 both);
+                                    // n * 65536: a sliding picture's ticks a texel, 1..15 (none: 12)
 // Editing & querying
 vox_get(x, y, z) -> i64
 vox_set(x, y, z, id) -> i64

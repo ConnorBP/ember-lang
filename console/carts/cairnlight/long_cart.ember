@@ -170,6 +170,7 @@ fn ct_world(x: i64, y: i64, z: i64, ei: i64, eo: i64, al: i64) {
     if (di == 0 && t < 96) { ct_op = (ct_op * (96 + t)) / 192; }
     if (dn == 0 && t > 160) { ct_op = (ct_op * (352 - t)) / 192; }
 }
+fn ct_there(id: i64, a: i64) { ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535); }          // (a cart, its word a)
 // the turn that places a body: heading, tilt and lean; a cart that goes backwards shows its front to where it came from
 fn ct_turn4(back: bool, lean: i64) -> i64 { return ((ct_oh + (back ? 2048 : 0)) & 4095) + 65536 * (back ? 0 - ct_op : ct_op) + 4294967296 * lean; }
 // the same a distance (1/65,536 block) back along the track: ct_ox ... as above; false when the track ends there (the wagon then stands where it ends)
@@ -235,7 +236,7 @@ fn ct_reach() -> i64 {
     for (let mut i: i64 = 0; i < n && i < 8; i += 1) {
         let id: i64 = thing_nth(i);
         let a: i64 = thing_get(id, 4);
-        ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
+        ct_there(id, a);
         let dx: i64 = ct_ox - g_px; let dz: i64 = ct_oz - g_pz;
         if (abs(ct_oy - g_py) > 600) { continue; }
         if (picky) { let s: i64 = isin(g_yaw16 >> 4); let c: i64 = icos(g_yaw16 >> 4); let f: i64 = (dx * s + dz * c) >> 14; if (f <= 0 || abs((dx * c - dz * s) >> 14) > f / 2) { continue; } }
@@ -297,7 +298,7 @@ fn ct_creatures(id: i64) {
     let v: i64 = thing_get(id, 5);
     if (v < 300) { return; }
     let a: i64 = thing_get(id, 4);
-    ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
+    ct_there(id, a);
     for (let mut i: i64 = 0; i < NC; i += 1) {
         if (c_k[i] == 0 || c_flash[i] > 0) { continue; }
         let dx: i64 = c_x(i) - ct_ox; let dz: i64 = c_z(i) - ct_oz;
@@ -481,7 +482,7 @@ fn ct_strike(held: bool) -> bool {
 fn ct_push(id: i64) {
     let a: i64 = thing_get(id, 4);
     if (((a >> 20) & 1) != 0 || abs(thing_get(id, 1) - (g_px >> 8)) > 3 || abs(thing_get(id, 3) - (g_pz >> 8)) > 3) { return; }          // (nobody stands near it)
-    ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
+    ct_there(id, a);
     let dx: i64 = ct_ox - g_px; let dz: i64 = ct_oz - g_pz;
     if (abs(ct_oy - g_py) > 700 || dx * dx + dz * dz > 400 * 400) { return; }
     let eo: i64 = (a >> 16) & 3;
@@ -522,7 +523,7 @@ fn ct_tick() {
     if (ct_dark && m > 0) {
         let id: i64 = ct_on ? ct_id : ct_ids[0]; let a: i64 = thing_get(id, 4);
         if (thing_get(id, 0) == CT_KIND && (a & (1 << 21)) == 0) {
-            ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
+            ct_there(id, a);
             let h: i64 = ct_front_yaw(((a >> 23) & 1) != 0) >> 4;
             let far: i64 = ct_on ? 420 : 260;
             lamp_moving(ct_ox + ((isin(h) * far) >> 14), ct_oy + 200, ct_oz + ((icos(h) * far) >> 14), ct_on ? 14 : 9, ct_on ? 14 : 10);

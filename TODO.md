@@ -2138,3 +2138,22 @@ How records are kept and what a request costs: `docs/guide/40-console/12-cart-ma
 - [ ] For a minute after a new version another place may have the new list and the old text of a cart: the check of the text refuses it and the player tries again. A key for each text would end that.
 - [ ] `tools/market/server.cjs` and the Functions still hold publishing and the admin pages twice; the rules are shared, the steps are not.
 - [ ] `auth_publish_ui.js` still offers a free author name; the server writes the handle. The page could show the handle and not ask.
+
+## Cairnlight: belts and spouts (2027-01-01, `feat/ll-belts`)
+What the player gets, how the goods are kept safe, costs and older programs: `docs/planning/plan_LONG_LAND.md`, 5.5; the code: `console/carts/cairnlight/long_belts.ember`, its head first.
+- [x] Belts (48 to 51) go into the ground one points at and run the way one looks; the line goes on while the button is held, round corners, up and down by a block. They carry you, creatures, what you drop, bundles and loose sand at 2.5 blocks a second.
+- [x] Spouts (52) pour out of crates and finished kilns; a belt fills crates, kilns and spouts. A kiln fed by belts burns on and goes on baking by itself, also when sixty COPPER come before the first TIN on the same belt.
+- [x] Whatever is at work lies in the game's own block beside the satchel (section `BELT`): nothing is lost or doubled, also over the border of two region files, when writes fail, when the land sleeps, when the battery dies. No save is asked for because a belt runs.
+- [x] The console gives a sliding picture a speed: `vox_block` flags + n x 65,536, one texel in n ticks, the chip and the processor's twin alike; 12 as before without it.
+- [x] A world with its first belt or spout is a land 2xx: the game of the day before shows it and does not play it. A world without belts keeps its number.
+- [x] `console/tests/cairnlight_belts_test.cjs`, in the web gate beside the stores test, plays at NORMAL and HARSH: 30 random runs with 680 kills, kilns among the lines, every item counted, none lost or doubled; 33 controls.
+- [x] Found on the way, older than belts: `cairnlight_stores_test` counted a bundle twice that fell while it made its tour (seed 20270101, round 52 of the long form; the game was right). It makes the tour again now.
+- [x] Repaired after a review (2027-01-01): a kiln fed by a belt got back what it had used when its entry was just on its way into the land or out of the block; a bundle was taken up twice when a belt was laid under it in the wrong four of 24 ticks; a spout alone did not mark the world. Random play with kilns in it then found a third: goods that came into a piece of land in the few ticks in which its things are not awake yet began a tray over the one that lay there, and its goods were lost. The same pattern was looked for in both files; a tray that came from the land counted as changed at once (nothing lost, one save too many): repaired, too.
+- [x] On the handheld (2027-01-01): 32 lines with 76 goods cost half a millisecond of a tick while one walks (4.59 to 5.13 ms), less at night and while saving; the numbers are in the plan, 5.5.
+- [x] 32 lines with goods cost about 9,400 units a tick (the middle); 6,000 was the aim. Accepted. If it ever matters: goods that stand could be one entry a line, not one a good.
+- [x] Seen in reading: USE on one's own crate in the few ticks in which its land wakes would pay out like a cache nobody has opened (`ll_crate_use`). Looked at again (2027-01-01): it does not happen in play. One may walk only when 64 blocks round the eye are ready (`LL_READY`), and USE reaches a few; only a land that takes longer than 20 seconds to come lets one wake before that.
+- [ ] A kiln takes one stack of a fuel: where more than a stack of each ore comes before the first fuel on the same belt, the fuel waits behind it. Fuel first in the crate, or a belt of its own.
+- [ ] A bundle on a belt gives up its stacks one by one; the mark that leads to what one lost ends where one fell.
+- [ ] The slats run on under goods that stand: a belt has no number for standing still.
+- [ ] `vox_draw` (no graphics chip) shows a sliding picture at rest, as it always did.
+- [ ] The old belt works (wave 6) are to be the place where one meets the first belt; until then it is the recipe and one line of help.

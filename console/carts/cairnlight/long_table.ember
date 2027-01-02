@@ -4,34 +4,14 @@
 const LT_FIRST: i64 = 98;
 const LT_LAST: i64 = 127;
 
-fn lt_has(id: i64) -> bool { return id >= LT_FIRST && id <= LT_LAST; }
+fn lt_has(id: i64) -> bool { return (id >= LT_FIRST && id <= LT_LAST) || (id >= B_BELT && id <= B_SPOUT); }
 // the picture of a new block that lies about as a heap (long_blocks.ember: the pictures stand in the order of the ids); those of later waves have none yet
-fn lt_tex(id: i64) -> i64 { if (id == B_CART) { return T_LL + 30; } if (lt_is_track(id)) { return T_LL + TK_T_SIDE; } return id <= B_POT ? T_LL + id - LT_FIRST : (id == B_SHINE ? T_LL + 34 : T_KEEL); }
+fn lt_tex(id: i64) -> i64 { if (id <= B_SPOUT) { return BE_T + (id == B_SPOUT ? 5 : 1); } if (id == B_CART) { return T_LL + 30; } if (lt_is_track(id)) { return T_LL + TK_T_SIDE; } return id <= B_POT ? T_LL + id - LT_FIRST : (id == B_SHINE ? T_LL + 34 : T_KEEL); }
 fn lt_is_track(id: i64) -> bool { return id >= B_TRACK && id <= TK_STOP; }
-fn lt_hard(id: i64) -> i64 {
-    if (id == B_RLEAF) { return 12; }
-    if (id == B_ASH) { return 18; }
-    if (id == B_CLINKER) { return 160; }
-    if (id == B_CRUST) { return 40; }
-    if (id == B_ROAD) { return 60; }
-    if (id == B_ROOF) { return 40; }
-    if (id == B_THATCH) { return 12; }
-    if (id == B_PLASTER) { return 50; }
-    if (id == B_WIN_DARK || id == B_WIN_LIT) { return 20; }
-    if (id == B_KEG || id == B_BLAZE) { return 30; }
-    if (id == B_BOARD) { return 40; }
-    if (id == B_BELL) { return 60; }
-    if (id == B_SHINE) { return 8; }
-    if (lt_is_track(id)) { return 30; }
-    if (id == B_CART) { return 60; }
-    return 0;           // SLAG, the pot (taken with USE) and the light door's stone cannot be dug by hand
-}
-fn lt_tool(id: i64) -> i64 {
-    if (id == B_ASH) { return 1; }
-    if (id == B_ROOF || id == B_BOARD) { return 2; }
-    if (id == B_RLEAF || id == B_THATCH || id == B_WIN_DARK || id == B_WIN_LIT || id == B_KEG || id == B_BLAZE || id == B_SHINE) { return 4; }
-    return 0;
-}
+// by id from 98 on: ticks by hand (0, cannot be dug by hand: SLAG, the pot, which is taken with USE, the light door's stone), and the tool as a figure
+const LT_HARD: i64[30] = [12, 18, 160, 0, 40, 60, 40, 12, 50, 20, 20, 0, 30, 30, 40, 60, 8, 0, 30, 30, 30, 30, 30, 30, 30, 30, 30, 0, 0, 60];
+fn lt_hard(id: i64) -> i64 { return id < LT_FIRST ? 30 : LT_HARD[id - LT_FIRST]; }
+fn lt_tool(id: i64) -> i64 { let t: u8[] = "410000240440442040000000000000"; return id < LT_FIRST ? 2 : (t[id - LT_FIRST] as i64) - 48; }
 // what a broken block leaves: itself, but a lit window leaves the dark one, a blaze and the ember pot nothing, and every piece of track the first
 fn lt_drop(id: i64) -> i64 {
     if (id == B_WIN_LIT) { return B_WIN_DARK; }
@@ -40,6 +20,6 @@ fn lt_drop(id: i64) -> i64 {
     return id;
 }
 fn lt_name(id: i64) -> i64 {
-    if (id < B_RLEAF) { return text(""); }          // (a row for each number from 98 on)
+    if (id < B_RLEAF) { return text(id == B_SPOUT ? "SPOUT" : (id < B_SPOUT ? "BELT" : "")); }          // (a row for each number from 98 on)
     return fw_pad("RED LEAF||||||ASH|||||||||||CLINKER|||||||SLAG||||||||||SALT CRUST||||ROADSTONE|||||SHINGLES||||||THATCH||||||||PLASTER|||||||WINDOW||||||||WINDOW||||||||POT|||||||||||KEG|||||||||||BURNING LEAVESORDER BOARD|||BELL||||||||||SHINE MOSS||||LIGHT DOOR||||TRACK|||||||||TRACK|||||||||TRACK|||||||||TRACK|||||||||TRACK|||||||||TRACK|||||||||POINT|||||||||POINT|||||||||STOP||||||||||||||||||||||||||||||||||||||CART||||||||||", 14, id - B_RLEAF);
 }

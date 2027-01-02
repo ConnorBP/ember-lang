@@ -9,7 +9,7 @@ namespace ember::console::vox {
 
 constexpr int kLookFx = 173;                // row 173: a block's look (shapes 32, 36 .. 43): bit 0 the picture on top slides, bits 1..2 toward which side, bit 3 only glowing texels are at full strength
 constexpr int kKindGlowTex = 128;           // block_flags: shape 32 or 40 + q, only the texels of glowing colours are at full strength
-constexpr int kSlideTicks = 12;             // the sliding picture moves one texel every this many frames
+constexpr int kLookSlide = 174;             // row 174: how many frames a sliding picture takes for a texel (console_vox.hpp Block::slide, never 0)
 constexpr int kLookW = 256, kLookH = 560;   // rows 0..159 a texture's 64 pixels, 160 its main colour, 161 a block's side texture, 162 its top texture,
                                             // 163 its kind (block_flags), 167 .. 172 the boxes of its shape (kLookBoxes), 164 and 166 the box of a texture's texels that are not clear (rows, columns: see State::texrows), 165 1 for a texture that was made;
                                             // for a cart that calls vox_skin: 176 .. 335 the smaller pictures of built things, 336 .. 495 the four sheets of loose stuff and plants, 496 .. 559 the large soft patches (see look_pack)

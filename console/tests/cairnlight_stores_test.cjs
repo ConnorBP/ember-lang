@@ -110,12 +110,13 @@ fn ts_ops(op: i64) {
     if (op == 621) { let was: i64 = g_time; g_time += load(51); tracen(was); }
 }
 `;
+let MORE = '';          // (another test's own commands, fn more_ops(op): setMore)
 function instrument(src) {
   let out = src;
   out = mutate(out, 'fn wd_back() { title_view(); }', 'fn wd_back() { cls(1); }');          // (the turning world of the title is dear on the interpreter, and no business of this test)
   out = mutate(out, 'fn draw_title() {\n    title_view();', 'fn draw_title() {\n    cls(1);');
   out = L.instrument(out, 3);
-  return mutate(out, '    cl_inner();\n    cl_check();', '    ts_ops(op);\n    cl_inner();\n    cl_check();') + ST_OPS;
+  return mutate(out, '    cl_inner();\n    cl_check();', '    ts_ops(op);\n' + (MORE ? '    more_ops(op);\n' : '') + '    cl_inner();\n    cl_check();') + ST_OPS + MORE;
 }
 
 // ---- the host: what a machine keeps. Every write takes its time; a kill loses what was on its way ----
@@ -223,7 +224,8 @@ async function numbersSection() {
     if (thing !== (id >= 128 && id <= 146)) bad.push('is_thing ' + id);
     if (thing && (pic.every((c) => c === pic[0]) || e[64] + 400 < 8 || e[69] === 1)) bad.push('picture, name or placeable ' + id);
     if (thing && e[67] !== 2 + id - 80) bad.push('texture ' + id);
-    if (id >= 48 && id <= 66 && pic.some((c) => c !== 0)) bad.push('48 to 66 still have a picture: ' + id);
+    if (id >= 53 && id <= 66 && pic.some((c) => c !== 0)) bad.push('53 to 66 still have a picture: ' + id);
+    if (id >= 48 && id <= 52 && (pic.every((c) => c === pic[0]) || thing || e[69] !== 1)) bad.push('a belt or the spout without a picture, or not to be placed: ' + id);
     old.push(e);
   }
   check(bad.length === 0, 'names, uses, pictures and is_thing for 1 to 147 (' + bad.slice(0, 5).join('; ') + ')');
@@ -277,7 +279,7 @@ async function basicsSection() {
   e = await cmd(s, 614, bx + 2, FLOOR + 1, bz + 2, 6); check(e[0] === 1 && e[1] === 1, 'it warms');
   await cmd(s, 6, 7); await cmd(s, 622, bx + 4, FLOOR + 1, bz + 4, K.B_HEARTH); await run(s, 70, 0); let h2 = await at616(s, 31, bx + 4, bz + 4); check(h2.w[2] === h.w[2] + 2400, 'fed, it burns 40 seconds longer (' + h.w[2] + ', ' + h2.w[2] + ')');
   await put(s, K.B_KILN, bx + 1, bz + 2); await cmd(s, 6, 7); e = await cmd(s, 612, bx + 1, FLOOR + 1, bz + 2); check(e[2] === K.B_KILN_LIT, 'a kiln is lit');
-  const rec = (out) => { const m = /const REC: i64\[351\] = \[([^\]]*)\]/.exec(CART)[1].split(',').map((x) => x.trim()); for (let q = 0; q < 39; q++) if (m[q * 9] === out) return q; return -1; };
+  const rec = (out) => { const m = /const REC: i64\[\d+\] = \[([^\]]*)\]/.exec(CART)[1].split(',').map((x) => x.trim()); for (let q = 0; q * 9 < m.length; q++) if (m[q * 9] === out) return q; return -1; };
   await go(s, bx, FLOOR + 1, bz);
   const clay0 = (await cmd(s, 14, 0, 0, 0, K.I_CLAY))[1];
   e = await cmd(s, 613, rec('B_BRICKS')); check(e[0] === 1 && (await cmd(s, 14, 0, 0, 0, K.I_CLAY))[1] === clay0 - 2, 'work is given to the kiln (' + JSON.stringify(e) + ')');
@@ -524,7 +526,7 @@ async function keptSection() {
 // ================================================================ thousands of actions, kills, and the books
 const COUNTED = () => [K.I_RESIN, K.I_TIN, K.I_COPPER, K.I_BRONZE, K.I_SILK, K.I_SHARD, K.I_DOWN, K.I_CHITIN, K.I_SKYIRON];          // (and clay with the bricks a kiln makes of it)
 const tallies = (t) => { const o = {}; for (const i of COUNTED()) o[i] = t[i] || 0; o[K.I_CLAY] = (t[K.I_CLAY] || 0) + (t[K.B_BRICKS] || 0); return o; };
-const recipe = (out) => { const m = /const REC: i64\[351\] = \[([^\]]*)\]/.exec(CART)[1].split(',').map((x) => x.trim()); for (let q = 0; q < 39; q++) if (m[q * 9] === out) return q; return -1; };
+const recipe = (out) => { const m = /const REC: i64\[\d+\] = \[([^\]]*)\]/.exec(CART)[1].split(',').map((x) => x.trim()); for (let q = 0; q * 9 < m.length; q++) if (m[q * 9] === out) return q; return -1; };
 async function randomRun(src, rounds, seed, o) {
   const R = rng(seed), stat = { acts: 0, kills: 0, ticks: 0, regions: 0, titles: 0, blasts: 0, deaths: 0, open: 0, fellOpen: 0, closed: 0, single: 0, noLand: 0, noBlock: 0, neither: 0, harsh: 0, worst: 0, full: 0 }, out = { bad: [], stat };
   WORST = { units: 0, op: 0 };
@@ -833,4 +835,4 @@ async function main() {
   else console.log('cairnlight_stores_test: PASS (' + checks + ' checks) in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
 }
 if (require.main === module) main().catch((e) => { console.log('FAIL exception ' + (e && e.stack || JSON.stringify(e))); console.log('cairnlight_stores_test: FAIL'); process.exitCode = 1; });
-else module.exports = { RS, L, M: () => M, setLevel: (n) => { LEVEL = n; }, mutate, rng, recipe, journey, nth, stretch, refused, randomRun, booksOf, fullOldWorld, books, landInto, listsInto, ANCIENT, hostOf, tallies, setKill: (n) => { KILL_IN = n; }, KILLED, K, CART, OLDGAME, FLOOR, Host, boot, older, run, tk, cmd, press, BTN, toPlay, untilMode, go, goOld, save, settle, kill, floor, give, put, fresh, listsOf, landOf, bodyOf, countHere, sum, same, show, LIFT, open: async () => { M = await L.openModule(MODULE); return M; } };      // (for a look at a real world, and for pictures)
+else module.exports = { RS, L, M: () => M, setLevel: (n) => { LEVEL = n; }, setMore: (text) => { MORE = text; }, mutate, rng, recipe, journey, nth, stretch, refused, randomRun, booksOf, fullOldWorld, books, landInto, listsInto, ANCIENT, hostOf, tallies, setKill: (n) => { KILL_IN = n; }, KILLED, K, CART, OLDGAME, FLOOR, Host, boot, older, run, tk, cmd, press, BTN, toPlay, untilMode, go, goOld, save, settle, kill, floor, give, put, fresh, listsOf, landOf, bodyOf, countHere, sum, same, show, LIFT, film, copyOf, hostFrom, bytesOf, open: async () => { M = await L.openModule(MODULE); return M; } };      // (for a look at a real world, and for pictures)

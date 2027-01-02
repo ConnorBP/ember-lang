@@ -67,12 +67,15 @@ fn wd_ver(i: i64) -> i64 { return wd_get(i, WF_VER) % WD_FORM; }
 fn wd_raise(i: i64, v: i64) {          // never back to an older land or an older way to keep the stores: of the list and the block the newer counts
     wd_put(i, WF_VER, max_i64(wd_get(i, WF_VER) / WD_FORM, clamp_i64(v, 1, 9999) / WD_FORM) * WD_FORM + max_i64(wd_ver(i), clamp_i64(v, 1, 9999) % WD_FORM));
 }
-// play is about to begin in a world that still has its stores in lists: true when the list of worlds has to be written first
-fn wd_stores() -> bool {
-    if (g_wd_state != 1 || wd_get(g_wd_cur, WF_VER) >= WD_FORM) { return false; }
-    wd_put(g_wd_cur, WF_VER, wd_get(g_wd_cur, WF_VER) + WD_FORM); wd_write();
+// 200: there are belts in it (long_belts.ember): goods on them are in a section of the block that the game of the hundred leaves out. So that game does not play it either.
+const WD_BELTS: i64 = 2;
+// play is about to begin in a world that still has its stores in lists (n 1), or the first belt is laid (2): true when the list of worlds has to be written first
+fn wd_form(n: i64) -> bool {
+    if (g_wd_state != 1 || wd_get(g_wd_cur, WF_VER) >= n * WD_FORM) { return false; }
+    wd_put(g_wd_cur, WF_VER, wd_ver(g_wd_cur) + n * WD_FORM); wd_write();
     return true;
 }
+fn wd_stores() -> bool { return wd_form(1); }
 fn wd_seed(i: i64) -> i64 { return wd_get(i, WF_SEED); }       // -1: not made yet (HOME that was never played)
 
 // ---- the checksum and the file ----
@@ -207,7 +210,7 @@ fn wd_scan() -> bool {
     return true;
 }
 // a world of a land this game does not know (it was made or grown by a newer one) is shown and never played: the land would be another one
-fn wd_known(i: i64) -> bool { return wd_ver(i) <= LL_NEWEST && wd_get(i, WF_VER) < 2 * WD_FORM; }
+fn wd_known(i: i64) -> bool { return wd_ver(i) <= LL_NEWEST && wd_get(i, WF_VER) < (WD_BELTS + 1) * WD_FORM; }
 // the world to begin with: the one played last
 fn wd_pick_last() {
     g_wd_cur = 0;
