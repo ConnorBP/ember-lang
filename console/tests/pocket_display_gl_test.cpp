@@ -52,6 +52,9 @@
 #include "shell_layout.hpp"
 #include "shell_raster.hpp"
 #include "../native/pocket_status.hpp"
+#if defined(__unix__) || defined(__APPLE__)
+#include "../../tools/test_tmp/tidy.h"
+#endif
 
 using namespace ember::display;
 
@@ -750,6 +753,55 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
       ok(right.init(rig.g, e2) && right.halo_compute_on() && !right.halo_compute_refused() && right.halo_compute_apart() >= 0 && right.halo_compute_apart() <= 4, "the right one is kept");
       wrong.destroy();
       right.destroy();
+      // a game that runs: the dispatch gets only the rows that changed, in two copies that take turns. Every picture against the passes, which get all of it
+      {
+        std::vector<uint8_t> fb, lp(rig.plane, rig.plane + kW * kH), a, b, before;
+        ok(load_frame(repo, frames.at(0), fb), "load " + frames.at(0));
+        uint32_t r = 7;
+        auto next = [&r](uint32_t n) { r = r * 1664525u + 1013904223u; return (r >> 12) % n; };
+        long long sent = 0, whole = 0;
+        int film_worst = 0, stale_seen = 0, films = 0;
+        rig.set_look(soft);
+        for (int i = 0; i < 60; ++i) {
+          const uint32_t k = next(10);
+          const int y0 = int(next(kH)), h = 1 + int(next(k < 7 ? 6 : 60)), x0 = int(next(kW - 20));
+          for (int y = y0; i && y < std::min(kH, y0 + h); ++y) for (int x = x0; x < x0 + 20; ++x) (k < 5 || i % 20 > 12 ? fb : lp)[size_t(y * kW + x)] = uint8_t(k < 5 || i % 20 > 12 ? 8 + next(8) : next(101));
+          DrawState st;
+          st.s = 4; st.level = i > 40 ? 60 : 100; st.plane = i % 20 <= 12;    // (the light plane goes and comes back)
+          rig.dg.set_halo_compute(false);
+          ok(render_composite(rig, st, fb.data(), st.plane ? lp.data() : nullptr, a), "film: readback (passes)");
+          rig.dg.set_halo_compute(true);
+          const long long b0 = gl::g_counts.bytes;
+          ok(render_composite(rig, st, fb.data(), st.plane ? lp.data() : nullptr, b), "film: readback (dispatch)");
+          if (i > 1) { sent += gl::g_counts.bytes - b0; whole += kW * kH * 4; }
+          int w = 0, stale = 0;
+          for (size_t j = 0; j < a.size(); ++j) { w = std::max(w, std::abs(int(a[j]) - int(b[j]))); if (!before.empty()) stale = std::max(stale, std::abs(int(a[j]) - int(before[j]))); }
+          film_worst = std::max(film_worst, w);
+          stale_seen += stale > 3;
+          before = b;
+          ++films;
+        }
+        std::printf("a film of %d pictures: at most %d beside the passes, %lld of %lld bytes sent\n", films, film_worst, sent, whole);
+        ok(film_worst <= 3, "a film drawn from the rows that changed is the film (" + std::to_string(film_worst) + ")");
+        ok(stale_seen > films / 2, "control: a picture that had stayed what it was would be seen (" + std::to_string(stale_seen) + " of " + std::to_string(films) + ")");
+        ok(sent * 2 < whole, "fewer than half of the bytes are sent");
+      }
+#if defined(__unix__) || defined(__APPLE__)
+      // a chip that tries the dispatch by itself (halo_trial_test has the mishaps): the trial's own calls on a real context, with a clock that counts draw calls, and the next start by its note
+      {
+        const std::string dir = tidy::mk("ember_halo_gl");
+        for (int start = 0; start < 2; ++start) {
+          DisplayGl dg;
+          std::string e3;
+          dg.test_halo_clock([] { return double(gl::g_counts.draws); });
+          const long long d0 = gl::g_counts.draws;
+          ok(dg.init(rig.g, e3) && dg.choose_halo(DisplayGl::HaloWay::Try, dir) && dg.halo_compute_on(), std::string(start ? "the next start takes it" : "a chip that tries the dispatch takes it") + ": " + dg.halo_why());
+          ok(rig.g.GetError() == gl::NO_ERROR_ && (gl::g_counts.draws == d0) == (start == 1), start ? "without a draw" : "after both ways were drawn, without a GL error");
+          dg.destroy();
+        }
+        tidy::done(0);
+      }
+#endif
     } else {
       std::printf("this context has no compute shaders: the passes were kept\n");
     }

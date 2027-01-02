@@ -658,6 +658,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 glp.set_program_dir(dir);   // (no build date in the key: an update that changes no text keeps the saved files)
             }
         }
+        glp.set_may_try(!opt.explicit_ticks);
         use_gl = glp.open("Ember Pocket", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, init_w, init_h, win_flags, stage, reason);
         if (use_gl) {
             int dw = 0, dh = 0;
@@ -835,6 +836,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         std::printf("DISPLAY gles2 renderer=%s version=%s rgb=%d%d%d highp=%d vsync=%d bloom=%d max_tex=%d\n", tok(gi.renderer).c_str(),
                     tok(gi.version).c_str(), glp.rgb[0], glp.rgb[1], glp.rgb[2], gi.highp ? 1 : 0, glp.vsync ? 1 : 0,
                     gi.bloom_ok ? 1 : 0, gi.max_tex);
+        std::printf("DISPLAY halo=%s%s%s%s\n", glp.dg.halo_compute_on() ? "dispatch" : glp.dg.halo_cpu() ? "processor" : "passes", glp.dg.halo_why().empty() ? "" : " (", glp.dg.halo_why().c_str(), glp.dg.halo_why().empty() ? "" : ")");
         std::fflush(stdout);
     }
 

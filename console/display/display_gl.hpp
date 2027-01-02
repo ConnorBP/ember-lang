@@ -33,13 +33,20 @@ namespace ember::display {
 // anything else (unset, "gpu", "compute", any other word) keeps it on the GPU: in passes, or in one dispatch where the host asks for that (set_halo_compute).
 inline bool halo_cpu_from_env(const char* e) { return e && std::strcmp(e, "cpu") == 0; }
 inline bool halo_cpu_default() { return halo_cpu_from_env(std::getenv("EMBER_HALO")); }
-// Where a host takes the halo in one compute dispatch (set_halo_compute) without being asked: only on the chip and driver it was measured and looked at on, a
-// Mali-G31 with the r13p0 driver. Another Mali (an older or newer driver, another core, the free driver that also names the chip) keeps the passes until its pictures
-// and its start were tried there: the comparison at the start sees a wrong halo for one picture, not a driver that stops in the compiler or is slower this way.
+// Where a host takes the halo in one compute dispatch without trying it first: the chip and driver it was measured and looked at on, a Mali-G31 with the r13p0 driver. Another Mali (an older
+// or newer driver, another core, the free driver that also names the chip) is tried once by the program itself (DisplayGl::choose_halo): the comparison sees a wrong halo, the clock a
+// slow one, and the note on the card a driver that stops in its compiler.
 // EMBER_HALO=compute asks for it on any chip, any other word (gpu, cpu) for none.
 inline bool halo_compute_wanted(const char* env, const std::string& renderer, const std::string& version) {
   if (env && *env) return std::strcmp(env, "compute") == 0;
   return renderer.find("Mali-G31") != std::string::npos && version.find(".r13p0-") != std::string::npos;
+}
+// May the program try the dispatch here? Not where a word was given (EMBER_HALO=try asks for a trial on any chip, also the known one), and not where the processor draws (nothing to win,
+// and the tests' pictures must not hang on a measured time).
+inline bool halo_trial_wanted(const char* env, const std::string& renderer) {
+  if (env && *env) return std::strcmp(env, "try") == 0;
+  for (const char* soft : {"llvmpipe", "softpipe", "swrast", "SwiftShader"}) if (renderer.find(soft) != std::string::npos) return false;
+  return true;
 }
 
 class DisplayGl : public Sink {
@@ -112,6 +119,14 @@ class DisplayGl : public Sink {
   // cheap. A context without compute shaders (under ES 3.1), one that will not build the program, or one whose dispatch does not draw what its passes draw (compared
   // once, on a made-up picture) keeps the passes: halo_compute_on() says which way it went.
   void set_halo_compute(bool on);
+  // The same decided by this chip itself, called once after init. Passes: no dispatch. Known: it was measured on this chip and driver (halo_compute_wanted): compared with the passes at the
+  // first start. Try: a chip nobody has tried. One start there tries it: the picture against the passes', then the time of both ways, and takes it only when it is the same picture and
+  // clearly faster. `dir`: the folder of the saved programs, where the answer is noted for this driver and these programs, so that every later start only reads it, and where "trying" stands
+  // while it goes on: a start that finds that (the driver hung, the program was ended) keeps the passes for good (halo_trial.hpp). No folder, no room: no trial. True: the dispatch draws.
+  enum class HaloWay { Passes, Known, Try };
+  bool choose_halo(HaloWay way, const std::string& dir);
+  const std::string& halo_why() const { return halo_why_; }                                    // why, in words for the log
+  void test_halo_clock(std::function<double()> ms) { halo_clock_ = std::move(ms); }            // tests: the trial's clock, in ms
   bool halo_compute_on() const { return halo_cs_ && cs_state_ > 0; }
   // The context has compute shaders, and the dispatch still is not used: its program was not built, a GL error, or the comparison at the start found it apart from
   // the passes (halo_compute_apart(): by how much of 255; -1 before any comparison). A test must not take that for a context without compute shaders.
@@ -181,11 +196,16 @@ class DisplayGl : public Sink {
   void cell_uniforms(const Prog& p, double level, double plane);
   void blur(const Target& src, const Target& dst, const BlurPass& b);
   void blit(unsigned tex, const float xf[4]);
-  bool make_halo_compute();
+  bool can_dispatch();
+  bool make_halo_compute(bool compare);
+  void made_up_picture(const std::function<void(const PassPlan&)>& f);
   int halo_compute_off();
+  void time_halo_ways(double& passes_ms, double& dispatch_ms);
+  void send_picture(const uint8_t* fb, const uint8_t* plane);
   void halo_compute(const PassPlan& pl, unsigned idx, unsigned lvl, bool cells);
   void cells_pass(const PassPlan& pl);
   void halo_passes(const PassPlan& pl);
+  void small_passes(const PassPlan& pl, unsigned idx, unsigned lvl, bool cells, bool halo = true);
   void passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows, bool hook = false);
   void draw_cpu(const DrawState& st, const uint8_t* fb, const uint8_t* plane);
   void draw_window();
@@ -218,6 +238,12 @@ class DisplayGl : public Sink {
   int cs_mode_ = -1, cs_glow_ = -1, cs_w1_ = -1, cs_w2_ = -1;
   unsigned cs_buf_ = 0, cs_halo_[2] = {}, cs_cells_[2] = {};   // the work buffer; what the dispatch writes, one pair for each of two frames
   int cs_at_ = 0;
+  struct PicTex { unsigned tex = 0; bool owed[144] = {}; };   // a copy of pic_words_ on the chip, 40 x 144 texels of four words, and the rows that changed since it was written
+  PicTex pics_[2];
+  int pic_at_ = 0;
+  std::vector<uint32_t> pic_words_;   // the picture in memory as the dispatch reads it (plane_words.hpp)
+  std::function<double()> halo_clock_;
+  std::string halo_why_;
   std::vector<uint32_t> cpu_cells_buf_, cpu_halo_buf_;
   bool force_bloom_ = false, lut_glow_ = false;   // the look has a lit entry
   int glow_mask_ = 0;        // which colours have one, a bit each

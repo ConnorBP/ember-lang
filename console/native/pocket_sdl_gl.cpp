@@ -3,6 +3,7 @@
 #include "pocket_sdl_gl.hpp"
 
 #include <cstdlib>
+#include <cstring>
 
 namespace ember::pocket {
 
@@ -93,9 +94,16 @@ bool GlPresenter::bring_up(std::string& stage, std::string& reason) {
     reason = err;
     return false;
   }
-  // The halo in one compute dispatch where it was measured (the Mali-G31 with its r13p0 driver, which takes half a millisecond of the processor for each of the seven
-  // small passes); elsewhere the passes. EMBER_HALO=compute or =gpu (the passes) says it for any chip.
-  dg.set_halo_compute(ember::display::halo_compute_wanted(std::getenv("EMBER_HALO"), dg.info().renderer, dg.info().version));
+  // The halo in one compute dispatch: on the Mali-G31 with its r13p0 driver, where it was measured; any other chip tries it once at its first start and notes the answer beside the
+  // saved programs (DisplayGl::choose_halo). EMBER_HALO=compute or =gpu (the passes) says it for any chip; =try asks for the trial.
+  {
+    const char* env = std::getenv("EMBER_HALO");
+    using Way = ember::display::DisplayGl::HaloWay;
+    const ember::display::DisplayGl::Info& chip = dg.info();
+    if (env && std::strcmp(env, "compute") == 0) dg.set_halo_compute(true);
+    else if (ember::display::halo_compute_wanted(env, chip.renderer, chip.version)) dg.choose_halo(Way::Known, program_dir_);
+    else if (ember::display::halo_trial_wanted(env, chip.renderer) && (may_try_ || env)) dg.choose_halo(Way::Try, program_dir_);
+  }
   ember::lt_event("gl_display_init");
   if (es_major >= 3) {
     std::string e2;
