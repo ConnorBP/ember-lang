@@ -233,6 +233,8 @@ html:not(.ph) .mk-at-home, html:not(.ph) .mk-empty, html:not(.ph) .tm-none { min
 }
 .gm-bare .link { padding: 0; }
 .dlg-market .gm-card { margin: 10px 0 0; }
+.dlg-market.dlg-ask { width: min(440px, 100%); }
+.auth-how { font-weight: 600; }
 .auth-provider-list { display: flex; flex-direction: column; gap: 8px; }
 .auth-provider-btn { min-height: 44px; }
 

@@ -5265,7 +5265,7 @@
       game: function () { const c = cartById(cartId); return { id: cartId, title: c ? c.title : cartId }; },
       bundle: function () { const p = currentProject(); return EP.CartBundle.bundle({ files: p.files, entry: p.entry }); },
       account: acc, refreshAccount: function () { return authUi.refreshAuth(); }, refreshMine: function () { return authUi.fetchMyCarts(); },
-      signIn: function () { authUi.openLoginModal('To publish, the Market has to know whose game it is. What you typed is kept.'); },
+      signIn: function () { authUi.openLoginModal('To publish, the Market has to know whose game it is. What you typed is kept.', true); },
       send: function (p) { return authUi.send(p); },
       picture: screenNow, bestPicture: bestPicture, playsBeside: function () { return !inApp() && window.innerWidth >= 980; }, errors: function () { return errCount; },
       kept: function () { return carts.filter(function (c) { return !c.user && !c.market; }).map(function (c) { return c.id; }); },

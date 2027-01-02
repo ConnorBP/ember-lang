@@ -507,6 +507,13 @@ await S.section('stranger', async () => {
       await press('.dlg-ask .tb-main', 'Look in the Market'); check(await wait("document.querySelector('.ep-mkt-list .gm-card')", 10000), T('and its button opens the Market')); await esc();
     }
     await fresh(w, h, phone, '?cart=hello'); await sleep(800); check((await said()) === '', T('control: a game that is there says nothing'));
+    // Sign in: first a small window that says what comes, and its button goes there and back again
+    if (phone) { await press('.ph-tab:nth-child(5)'); await wait("document.querySelector('.ph-menu.ph-open')", 3000); await sleep(300); }
+    await press('.auth-signin', 'Sign in'); await sleep(300);
+    { const t = await ev("(document.querySelector('.dlg-ask .auth-how') || {}).textContent || ''"), b = await ev("Array.prototype.map.call(document.querySelectorAll('.dlg-ask .auth-provider-btn'), function (x) { return x.textContent; }).join()");
+      check(/^You sign in with .+ and come back here\.$/.test(t) && /^Sign in with .+/.test(b) && (await ev('location.pathname')) === '/', T('Sign in says first what comes, with one button for each way in (' + t + ' | ' + b + ')')); await S.shot('sign_in_window_' + w); }
+    await press('.dlg-ask .auth-provider-btn'); await sleep(500); await loaded(); check(await wait("!!document.querySelector('.acc-name')", 10000) && (await ev('location.pathname')) === '/', T('its button signs in, and one is back on the page'));
+    await fresh(w, h, phone, '?cart=hello'); await sleep(500);
     // the publish page tells what the button does to somebody who is not signed in
     if (phone) { await press('.ph-tab:nth-child(5)'); await wait("document.querySelector('.ph-menu.ph-open')", 3000); }
     await press('#btnShare'); await wait("document.querySelector('.dlg-share #btnPublish')", 8000); await press('#btnPublish'); await publishOpen();
