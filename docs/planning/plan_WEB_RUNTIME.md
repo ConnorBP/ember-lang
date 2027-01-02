@@ -90,6 +90,7 @@ The staging puts script tags that stand directly one after the other into one fi
   - It works under the rules the page has: the public host sends no content security policy for it. One with `script-src` would have to allow inline scripts, as for the start script itself and the registration of the worker.
   - An embed on another site is the same page with the same rules. In a frame with `sandbox` and without `allow-same-origin` the browser refuses the page's requests to its own host; then it takes `ember_console.js`, as it did before, because the program itself is refused there too. The kit's `live` takes the start script out of the page and has always used `ember_console.js`.
   - An error in it still says its file and its line (`sourceURL`; `pwa_check`, section `halves`). A web page or an error in its place is not run: the page takes `ember_console.js`, and the log says why.
+- **First the layout, then `app.js`: tried, left out.** A small inline script forces the first layout and only then adds the tag of `app.js`. The browser then looks up its fonts before any script file is in the pool: about one look-up beside such a job per start instead of 42. It is more than the few lines it looks like. Every agent kit that is out there looks for the tag of `app.js` in the page and lets no inline script run, so its `live` would stop and ask for a newer kit. And the script that registers the worker would run before `app.js` has said what an embed is: in the trial an embed got the worker.
 - **Joining is only right for files that are closed in themselves.** The step reads every file and stops the staging with its name when it is not one function called at once with its strict mode inside (or one value for `window.NAME`), or asks for its own tag. Each part stands in a `try` of its own, so one that throws does not take the next ones with it, as before, and its error still reaches the console.
 - **Why under the name `app.js`:** the agent kits that are out there look for that tag in the page, and the page finds its own folder by it.
 
@@ -234,8 +235,25 @@ Measured again on 2027-01-02 with the rules of the public host, in turns on the 
 
 - **To look at once it is published:** that the host sends `ember_console.wasm` compressed. Cloudflare's documentation lists `application/wasm` among the types it compresses, and `_headers` says the type; were it sent as it is, a first visit would be slower than before, not faster. `curl -sI -H 'Accept-Encoding: br' .../ember_console.wasm` has to say `content-encoding: br` (or `zstd`).
 - **The browser's store is asked too late.** Opened when the page starts and not after the compile, its first answer would be there when Cairnlight is (10, "On the public site").
-- **The offline worker goes out when it has been measured with the page in one file** (5, "One file for the page"). With 46 scripts the first start after its install stood still for good in 1 of 20 to 30 starts on a busy machine (Chromium 135 on Linux; in Chrome 159 in none of 95), because the browser makes the compiled form of a script at once when a worker stores it.
+- **The offline worker goes out when every line of the list below holds.**
 - No number here comes from a real phone or from Safari. What a look at one is for: the second visit, and whether the first key press still stutters (the browser starts its sound then, 70 to 110 ms at a quarter to a sixth of the speed).
 - The stamp of the site is one for all scripts: after an update a returning player fetches the 330 KB of scripts and styles again, also when one line changed. Each could lie under digits of its own, like the program.
 - A game of the visitor's own is compiled from its text at every start: it is small, and its text is at hand before anything could be read from a cache.
 - The bench is run by hand; no gate judges by time. What guards the order of the start is `pwa_site_test`, `page_load_test` and `pwa_check` (sections `halves`, `made`, `clock`, `oneversion`, `missing`, `short`, `update`, `back`).
+
+### Before the offline worker goes out
+
+| What must be true | What checks it |
+|---|---|
+| A visitor of the public host gets it | the staging stops on a file which that host would redirect (`test_stage_console_site.sh`); `pwa_check` `register`, on a host with the same rules; after the go-live `live_worker_check.mjs` |
+| No start stands still | counted by hand, by turns with the page before; with the worker 46 script files stood still in 9 of 45 starts, two in 0 of 45 (5, "One file for the page") |
+| A first visit fetches no file twice, and nothing for the worker before the first picture | `pwa_check` `register`; red with a worker that fetches everything anew |
+| A return visit fetches the page and nothing else | `pwa_check` `register`; measured with Cairnlight: 3 KB |
+| Nobody stays on an old page | `pwa_check` `short` (three short visits after an update), `update`, `oneversion`; by hand with the worker of 2026-12-15: the new page at the first visit, the new worker in charge at the second |
+| A page never mixes two versions, and half an update changes nothing | `pwa_check` `oneversion`, `missing` |
+| A bad version can be taken back, also a worker that lets no page through | `pwa_check` `short`, `back` (control: without `sw.js` the page does not come back) |
+| The worker can be taken out as a whole | `pwa_check` `back`; `pwa_site_test` (a site without `sw.js` stops the build) |
+| No save is touched | `pwa_check` `back`; `blobs_check`, `regions_check` and `worlds_check` run on the staged page |
+| No worker in an embed, in a frame, in the kit's `live` | `pwa_check` `embed`, `live_check` |
+
+Not checked: Safari and Firefox, and a real phone.
