@@ -100,7 +100,7 @@
   }
   EPD.haloTable = haloTable;
   // Worked out in light and in one go, level 2 comes out a little brighter than halved, blurred and stretched as square roots, step by step, which is how the looks were made (ref.py): this takes
-  // the difference away (mean of all test pictures and looks; without it up to 325 pixels in ten million were 3 of 255 off, with it 3).
+  // the difference away (measured over the test pictures in two looks: then the mean difference is nought, and the largest the same 3 of 255).
   const LEVEL2 = 0.96;
   // the cell gap darkens the first device row and column of each cell; scaled so its mean cost equals the 6x cost
   // (11/36 of the cell) at every scale, off below 3x
