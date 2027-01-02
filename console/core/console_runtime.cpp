@@ -911,7 +911,9 @@ struct Runtime {
     int64_t last_tick_units = 0, max_tick_units = 0, last_setup_units = 0, flow_debt = 0;
     int last_rc = 0, kept = 0, added = 0, reset_n = 0, build_id = 0;
     bool entry_failed = false;
+    bool held = false;        // a cold start stands before its @entry: the host hands the big saves over first (runtime_hold_start, runtime_begin)
 };
+bool g_hold_start = false;
 Runtime g_rt;
 bool g_far_warned = false;   // the log has said that an @far call failed
 int64_t g_land_worst = 0;   // the most a land rule has cost since the cart started (so only a worse piece is named again)
@@ -1081,6 +1083,30 @@ bool shader_driver_runner(int drv_slot, int64_t* value, int64_t* used) {
     return !o.trapped;
 }
 
+// @entry of a program that was just installed. 0, or -2 when it trapped or declined to start.
+int run_entry() {
+    Runtime& R = g_rt;
+    Module& m = *R.mod;
+    R.held = false;
+    if (m.entry_slot < 0) return 0;
+    CallOutcome o = run_slot(m, m.entry_slot, R.setup_budget, "@entry");
+    R.last_setup_units = o.used;
+    if (o.trapped) {
+        R.entry_failed = true;
+        record_trap(o, 1);
+        return -2;
+    }
+    if (m.entry_returns_value && o.value <= 0) {
+        R.entry_failed = true;
+        R.status = kIdle;
+        append_record(R.diag, "warn", m.entry_loc.line, m.entry_loc.col,
+                      "@entry returned " + std::to_string((long long)o.value) +
+                          ": the program declined to start");
+        return -2;
+    }
+    return 0;
+}
+
 // Installs state after a successful compile (the "install" step of 2.13) and runs the entry or reload hook.
 // `cold` selects the cold-start branch. Returns the ec_load result code.
 int start_module(bool cold) {
@@ -1101,24 +1127,8 @@ int start_module(bool cold) {
     if (cold) {
         device_reset(device().host_seed);
         R.entry_failed = false;
-        if (m.entry_slot >= 0) {
-            CallOutcome o = run_slot(m, m.entry_slot, R.setup_budget, "@entry");
-            R.last_setup_units = o.used;
-            if (o.trapped) {
-                R.entry_failed = true;
-                record_trap(o, 1);
-                return -2;
-            }
-            if (m.entry_returns_value && o.value <= 0) {
-                R.entry_failed = true;
-                R.status = kIdle;
-                append_record(R.diag, "warn", m.entry_loc.line, m.entry_loc.col,
-                              "@entry returned " + std::to_string((long long)o.value) +
-                                  ": the program declined to start");
-                return -2;
-            }
-        }
-        return 0;
+        R.held = g_hold_start;
+        return R.held ? 0 : run_entry();
     }
     if (m.reload_slot >= 0) {
         CallOutcome o = run_slot(m, m.reload_slot, R.setup_budget, "@on_reload");
@@ -1166,7 +1176,7 @@ int runtime_load(const char* src, size_t len, int flags) {
         R.last_rc = -1;
         return -1;   // the old program, its state and status are untouched
     }
-    const bool cold = (flags & 1) != 0 || !R.mod || R.entry_failed;
+    const bool cold = (flags & 1) != 0 || !R.mod || R.entry_failed || R.held;
     if (!cold) {
         const MigrateStats st = migrate(*R.mod, *nm, R.diag);
         R.kept = st.kept;
@@ -1179,6 +1189,15 @@ int runtime_load(const char* src, size_t len, int flags) {
     const int rc = start_module(cold);
     R.last_rc = rc;
     return rc;
+}
+
+void runtime_hold_start(bool on) { g_hold_start = on; }
+
+int runtime_begin() {
+    Runtime& R = g_rt;
+    if (!R.held || !R.mod) return 0;
+    device_clear_audio();
+    return R.last_rc = run_entry();
 }
 
 bool runtime_validate_source(const char* src, size_t len) {
@@ -1290,6 +1309,7 @@ int runtime_tick(int buttons, const int axes[4]) {
     Runtime& R = g_rt;
     device_clear_audio();
     if (!R.mod) return 2;
+    if (R.held && runtime_begin() != 0) return R.status == kTrapped ? 1 : 2;   // (a host that forgot to: the game starts before its first tick)
     if (R.status == kTrapped) return 1;
     if (R.status == kIdle || R.mod->tick_slot < 0) return 2;
     device_begin_tick(uint32_t(buttons), axes);

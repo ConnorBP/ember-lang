@@ -1465,3 +1465,7 @@ Repeated text was not the trouble: a helper stands in the text once however ofte
 | Kiln Stack | 3,804 | 3,189 |
 | Prism Break | 3,042 | 2,332 |
 | `examples/voxel`, `examples/shaders/lagoon` | 13,328, 14,094 | 10,465, 8,113 |
+
+### 10.16 Names that meet (2027-01-01, `fix/core-round`)
+
+A name of the game stands in the chip's text as `e_` and the name, as the console's own do. Two functions `f` in two namespaces, a function `imod`, a local `lit`, a local `hero_x` beside the field `hero.x`: each of them met another name, and the driver refused the text or took the wrong thing. The writer now notes who has which name (functions with the types of their parameters, since GLSL tells those apart), compares them with one another and with what the console's part of the text declares outside its functions (`Writer::find_clashes`), and writes the shader once more with a mark (`_x` and eight digits made of the whole name) on those that met. Every other text is the same to the letter, so the pins stay and a handheld keeps its built programs. Names with a beginning of their own for the game were built first and taken back for that reason. Test: `console/tests/shaders/names.ember` on the chip and on the processor, and "names" in `shader_core_test`.

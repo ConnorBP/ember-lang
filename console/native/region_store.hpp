@@ -94,6 +94,15 @@ inline RegionRead region_read_best(const fs::path& base, int64_t world, int64_t 
     return r;
 }
 
+// Two places (save_format.hpp): `other` may hold regions of the same game. A region's number goes on over both places, so the higher one is the newer. While the game's folder cannot be
+// written, a world that is erased cannot be taken out of it: a marker beside the regions in the saves folder (<stem>.epr<world>_erased) says that the regions of that world in the other
+// place count no more, and they are taken out when the folder can be written again (region_settle_erased). The functions ..._places below are all a host needs.
+inline fs::path region_erased_marker(const fs::path& base, int64_t world) { fs::path p = base; p.replace_extension(region_stem(world) + "erased"); return p; }
+inline bool region_other_counts(const SavePlaces& p, int64_t world) {
+    std::error_code ec;
+    return !p.other.empty() && !(p.other_fixed && fs::exists(region_erased_marker(p.base, world), ec));
+}
+
 // The way bytes reach a file; tests replace it (a kill in the middle of a write, a store that is full).
 typedef std::function<bool(const fs::path&, const uint8_t*, size_t)> RegionWriter;
 inline bool region_default_writer(const fs::path& p, const uint8_t* d, size_t n) { return atomic_write_file(p, d, n); }
@@ -135,7 +144,8 @@ inline int64_t region_total_bytes(const fs::path& base) {
 
 // Writes the bytes over the older copy. Returns the core's status: 1 safe, 0 failed, 3 refused (damaged), 6 refused (the cart's total, `cap`, would be passed: a region that
 // is not stored yet is not stored, one that is stored may not grow past it; what is stored is never touched).
-inline int region_write(const fs::path& base, int64_t world, int64_t rx, int64_t rz, const std::vector<uint8_t>& data, const RegionWriter& w, int64_t cap = kRegTotalBytes) {
+// above: the number this region has in another place (0: none); the new one is higher than both.
+inline int region_write(const fs::path& base, int64_t world, int64_t rx, int64_t rz, const std::vector<uint8_t>& data, const RegionWriter& w, int64_t cap = kRegTotalBytes, uint32_t above = 0) {
     const RegionRead cur = region_read_best(base, world, rx, rz);
     if (cur.state == 4) return 3;   // never overwrite a damaged region
     char target = 'a';
@@ -146,7 +156,7 @@ inline int region_write(const fs::path& base, int64_t world, int64_t rx, int64_t
     int64_t replaced = 0;
     { std::error_code e; const uintmax_t sz = fs::is_regular_file(fs::symlink_status(tp, e)) && !e ? fs::file_size(tp, e) : 0; if (!e && sz > kRegHeadBytes) replaced = int64_t(sz - kRegHeadBytes); }
     if (int64_t(data.size()) > replaced && region_total_bytes(base) - replaced + int64_t(data.size()) > cap) return 6;
-    const uint32_t counter = cur.state == 2 ? cur.counter + 1 : 1;
+    const uint32_t counter = std::max(cur.state == 2 ? cur.counter : 0u, above) + 1;
     std::vector<uint8_t> file;
     region_encode(world, rx, rz, counter, data.data(), data.size(), file);
     return w(tp, file.data(), file.size()) ? 1 : 0;
@@ -236,6 +246,54 @@ inline bool region_list_worlds(const fs::path& base, std::vector<int64_t>* out) 
     return true;
 }
 
+typedef std::function<RegionRead(const fs::path&, int64_t, int64_t, int64_t)> RegionReader;
+inline RegionRead region_read_places(const SavePlaces& p, int64_t world, int64_t rx, int64_t rz, const RegionReader& reader = region_read_best) {
+    RegionRead r = reader(p.base, world, rx, rz);
+    if (!region_other_counts(p, world)) return r;
+    RegionRead o = reader(p.other, world, rx, rz);
+    return (o.state == 2 && (r.state != 2 || o.counter > r.counter)) || (r.state == 0 && o.state == 4) ? o : r;
+}
+inline int region_write_places(const SavePlaces& p, int64_t world, int64_t rx, int64_t rz, const std::vector<uint8_t>& data, const RegionWriter& w, int64_t cap = kRegTotalBytes) {
+    uint32_t above = 0;
+    if (region_other_counts(p, world)) { const RegionRead o = region_read_best(p.other, world, rx, rz); if (o.state == 2) above = o.counter; }
+    return region_write(p.base, world, rx, rz, data, w, cap, above);
+}
+inline bool region_erase_places(const SavePlaces& p, int64_t world) {
+    if (p.other.empty()) return region_erase_world(p.base, world);
+    if (!p.other_fixed) return region_erase_world(p.base, world) && region_erase_world(p.other, world);
+    const uint8_t one = 1;   // (the marker first: a program that ends here finds the regions of this place still there, or none)
+    return atomic_write_file(region_erased_marker(p.base, world), &one, 1) && region_erase_world(p.base, world);
+}
+inline bool region_list_places(const SavePlaces& p, std::vector<int64_t>* out) {
+    std::vector<int64_t> o;
+    if (!region_list_worlds(p.base, out)) return false;
+    if (p.other.empty() || !region_list_worlds(p.other, &o)) return true;
+    for (int64_t w : o) if (region_other_counts(p, w)) out->push_back(w);
+    std::sort(out->begin(), out->end());
+    out->erase(std::unique(out->begin(), out->end()), out->end());
+    if (out->size() > size_t(ember::console::vox::kWorldsMax)) out->resize(size_t(ember::console::vox::kWorldsMax));
+    return true;
+}
+// The game's folder can be written again: the worlds that were erased while it could not are taken out of it. p.other is the saves folder, which has the markers.
+inline void region_settle_erased(const SavePlaces& p) {
+    if (p.other.empty() || p.other_fixed) return;
+    fs::path probe = p.other;
+    probe.replace_extension(".epr");
+    const fs::path dir = probe.has_parent_path() ? probe.parent_path() : fs::path(".");
+    const std::string head = probe.filename().string(), tail = "_erased";
+    std::vector<int64_t> worlds;
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (name.size() <= head.size() + tail.size() || name.compare(0, head.size(), head) != 0 || name.compare(name.size() - tail.size(), tail.size(), tail) != 0) continue;
+        const std::string num = name.substr(head.size(), name.size() - head.size() - tail.size());
+        errno = 0;
+        const long long w = std::strtoll(num.c_str(), nullptr, 10);
+        if (errno == 0 && std::to_string(w) == num) worlds.push_back(int64_t(w));
+    }
+    for (int64_t w : worlds) if (region_erase_world(p.base, w)) { std::error_code e2; fs::remove(region_erased_marker(p.other, w), e2); }
+}
+
 // The host: one per process (owned by BlobHost).
 class RegionHost {
 public:
@@ -243,20 +301,23 @@ public:
 
     RegionWriter writer = region_default_writer;
     int64_t total_cap = kRegTotalBytes;   // (tests use a small one)
-    std::function<RegionRead(const fs::path&, int64_t, int64_t, int64_t)> reader = region_read_best;   // (tests replace it)
+    RegionReader reader = region_read_best;   // (tests replace it)
     std::function<int(int kind, int64_t rx, int64_t rz)> fault;   // tests: a status to answer instead of working (0 means: work)
 
-    void bind(const fs::path& base) {
+    void bind(const fs::path& base) { bind(SavePlaces{base, {}, false}); }
+    void bind(const SavePlaces& places, std::function<void()> note = nullptr) {   // note: called after each write (BlobHost::bind)
         wait_idle(8000);
         drain_done();
-        { std::lock_guard<std::mutex> lk(m_); base_ = base; }
-        ec_reg_attach(base.empty() ? 0 : 1);
+        region_settle_erased(places);
+        { std::lock_guard<std::mutex> lk(m_); at_ = places; note_ = std::move(note); }
+        ec_reg_attach(places.base.empty() ? 0 : 1);
     }
     void unbind() {
         wait_idle(8000);
         drain_done();
         std::lock_guard<std::mutex> lk(m_);
-        base_.clear();
+        at_ = SavePlaces();
+        note_ = nullptr;
         ec_reg_attach(0);
     }
     // After each tick: take what the core asks, report what the thread has finished.
@@ -271,7 +332,7 @@ public:
             j.rx = out[2]; j.rz = out[3]; j.counter = out[4];
             if (kind == 2) { const uint8_t* d = ec_reg_data(); if (d && out[5] > 0) j.data.assign(d, d + out[5]); }
             std::lock_guard<std::mutex> lk(m_);
-            j.base = base_;
+            j.at = at_; j.note = note_;
             q_.push_back(std::move(j));
             ++outstanding_;
             ensure_thread();
@@ -323,7 +384,7 @@ public:
     }
 
 private:
-    struct Job { int kind = 0; int64_t world = 0, rx = 0, rz = 0, counter = 0; std::vector<uint8_t> data; fs::path base; };
+    struct Job { int kind = 0; int64_t world = 0, rx = 0, rz = 0, counter = 0; std::vector<uint8_t> data; SavePlaces at; std::function<void()> note; };
     struct Done { int kind; int64_t world, rx, rz, counter; int status; std::vector<uint8_t> data; };
 
     void ensure_thread() {   // m_ held
@@ -343,19 +404,20 @@ private:
             }
             Done d{j.kind, j.world, j.rx, j.rz, j.counter, 0, {}};
             const int forced = fault ? fault(j.kind, j.rx, j.rz) : 0;
-            if (j.base.empty()) d.status = j.kind == 1 ? 3 : 0;
+            if (j.at.base.empty()) d.status = j.kind == 1 ? 3 : 0;
             else if (j.kind == 4) {   // the list of the worlds
                 std::vector<int64_t> ws;
-                d.status = region_list_worlds(j.base, &ws) ? 1 : 0;
+                d.status = region_list_places(j.at, &ws) ? 1 : 0;
                 for (int64_t w : ws) for (int b = 0; b < 8; ++b) d.data.push_back(uint8_t(uint64_t(w) >> (8 * b)));
             }
             else if (forced) d.status = forced;
             else if (j.kind == 1) {
-                RegionRead r = reader(j.base, j.world, j.rx, j.rz);
+                RegionRead r = region_read_places(j.at, j.world, j.rx, j.rz, reader);
                 d.status = r.state == 2 ? 1 : (r.state == 4 ? 2 : 0);
                 d.data = std::move(r.data);
-            } else if (j.kind == 2) d.status = region_write(j.base, j.world, j.rx, j.rz, j.data, writer, total_cap);
-            else d.status = region_erase_world(j.base, j.world) ? 1 : 0;
+            } else if (j.kind == 2) d.status = region_write_places(j.at, j.world, j.rx, j.rz, j.data, writer, total_cap);
+            else d.status = region_erase_places(j.at, j.world) ? 1 : 0;
+            if (j.note && d.status == 1 && (j.kind == 2 || j.kind == 3)) j.note();
             {
                 std::lock_guard<std::mutex> lk(m_);
                 done_.push_back(std::move(d));
@@ -379,7 +441,8 @@ private:
     std::thread th_;
     bool stop_ = false;
     int outstanding_ = 0;
-    fs::path base_;
+    SavePlaces at_;
+    std::function<void()> note_;
 };
 
 }  // namespace ember::linux_save

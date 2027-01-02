@@ -136,9 +136,9 @@ pal(c: i64, to: i64)                        // draw color c as color `to` (0..15
 palreset()                                  // restore identity palmap
 camera(x: i64, y: i64)                      // subtract (x, y) from draw coordinates
 backlight(level: i64)                       // screen backlight 0..100
-light(level: i64)                           // latch draw light 0..100 (255 = ambient; enables light plane)
+light(level: i64)                           // light of what is drawn next, 0..100 (-1 = follow the backlight again; the first call enables the light plane)
 palette(data: u8[]) -> i64                  // set 16-color cart palette (hex rows + optional *1..*6 glow / warmth)
-palette_fade(data: u8[], t: i64) -> i64     // blend from base palette toward target (t: 0..255)
+palette_fade(data: u8[], t: i64) -> i64     // blend from base palette toward target (t: 0..256, 256 = the target)
 palette_set(i: i64, rgb: i64)               // set single palette entry 0..15 (0xRRGGBB)
 palette_ui(slot: i64) -> i64                // query UI color index matching current palette
 ```
@@ -196,10 +196,39 @@ save(slot: i64, v: i64)                     // slot 0..63 (i32)
 load(slot: i64) -> i64
 trace(s: u8[])                              // log line (web Log panel / stderr)
 tracen(v: i64)                              // log integer
-leaving() -> i64                            // 1 when host is waiting to close cart (flush saves!)
-blob_save(data: u8[], slot: i64) -> i64     // slots 0..15, up to 128 KiB each
-blob_load(dst: u8[], slot: i64) -> i64
+leaving() -> i64                            // 1 while the host waits to close the cart: blob_save now (only slots this run has loaded, saved or found empty)
+blob_save(data: u8[], arg: i64) -> i64      // slots 0..15, up to 128 KiB each; arg = slot + 16 * length in bytes! length 0 empties the slot; returns the save's number, 0 refused
+blob_load(dst: u8[], slot: i64) -> i64      // the stored length, 0 none, minus the length if dst is too small; works in @entry, too
 blob_info(slot: i64, what: i64) -> i64      // states: 0 none, 1 writing, 2 stored, 3 failed, 4 damaged
+```
+
+A big save, whole (`blob_save` takes the length with the slot, in one number):
+```ember
+// @cart.title: Big Save
+global sv: u8[16];
+global gold: i64 = 0;
+
+fn store() {
+    for (k in 0..4) { sv[k] = ((gold >> (8 * k)) & 255) as u8; }
+    blob_save(sv[..], 0 + 16 * 16);             // slot 0, 16 bytes
+}
+fn restore() {
+    if (blob_load(sv[..], 0) != 16) { return; }   // nothing stored yet (0), or not ours
+    gold = 0;
+    for (k in 0..4) { gold |= (sv[k] as i64) << (8 * k); }
+}
+
+@entry
+fn boot() -> i64 { restore(); return 1; }       // (a game with a menu: in CONTINUE; NEW GAME over an old save calls store() once)
+
+@on_tick
+fn tick() {
+    if (btnp(4)) { gold += 1; }
+    if (frame() % 1800 == 0 || leaving() != 0) { store(); }   // every half minute, and when the console closes the game
+    cls(1); color(15); cursor(4, 4);
+    text("GOLD ");
+    num(gold);
+}
 ```
 
 ### Music & Dynamic Audio
@@ -260,7 +289,7 @@ fn tick() {
 - **Uniforms:** scalar globals read inside the shader automatically become uniforms (`f32`, `i64` clamped to 32-bit, `bool`).
 - **Shader builtins:** `lit`, `dither`, `frame`, `fract`, `mix`, `min`, `max`, `clamp`, `abs`, `sin`, `cos`, `tan`, `atan2`, `exp`, `log`, `pow`, `pget`, `before`, `before_light`, `hills`, `hills3`, `noise`, `perlin`, `hash`, `layers` (1..6), `bits`, `low_bit`, `fill` (tick only), `shade` (tick only).
 - **Sprites in front of shaders (`away`/`deep`):** call `away(dist)` before drawing a sprite over a shader region; the GPU compares sprite view depth (`1/256` block) against the shader's `deep()` output so sprites correctly occlude behind walls/terrain without reading depth back to CPU.
-- **Check GPU presence:** `gpu()` returns `1` when GPU shaders are active, `0` on CPU fallback.
+- **Check GPU presence:** `gpu()` returns `1` when GPU shaders are active, `0` on CPU fallback, `2` while a chip draws but the block world is still being sent to it (so ask `gpu() > 0`).
 - **Hard limits:**
   - Max `8` `shade` calls per frame (`kMaxShadeCalls = 8`)
   - Max `8,000 ns/px` cost limit (`600 ns/px` hint, suppressed for `vox` shaders)

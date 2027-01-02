@@ -202,6 +202,11 @@ EC_API int ec_tick(int buttons);
 EC_API int ec_tick_ex(int buttons, int lx, int ly, int rx, int ry);
 EC_API int ec_resume(void);
 EC_API int ec_reset(void);
+// A host that keeps big saves: with ec_hold_start(1) every cold start (ec_load, ec_reset: the result is 0) stands before the game's @entry. The host hands the stored saves over
+// (ec_blob_provide), attaches the regions (ec_reg_attach) and calls ec_begin(), which runs @entry: 0, or -2 when it trapped or declined to start, as ec_load gives it without the hold
+// (0 when nothing waits). So blob_load works in @entry. The first tick of a game that still waits begins it.
+EC_API void ec_hold_start(int on);
+EC_API int ec_begin(void);
 EC_API void ec_set_seed(int seed);
 EC_API void ec_set_limits(int tick_budget, int setup_budget, int max_depth);
 EC_API const char* ec_diag_ptr(void);
@@ -229,6 +234,7 @@ EC_API int ec_blob_counter(int slot);
 EC_API void ec_blob_taken(int slot);
 EC_API void ec_blob_done(int slot, int counter, int ok);
 EC_API int ec_blob_used(void);              // 1 once the cart has called blob_save
+EC_API int ec_blob_asks(void);              // 1 when a game that is being closed may be asked to save (ec_set_leaving, then ticks): it has saved in this run, blob_load has given it bytes, or nothing is stored for it
 // The regions of an endless block world (console_vox_region.hpp): the host calls ec_reg_attach(1) after loading a cart, then after each tick takes the core's requests with
 // ec_reg_next(int out[6]) (returns 0 none, 1 load, 2 write, 3 erase, 4 list the worlds; out: world low, world high, rx, rz, counter, length; a write's bytes are ec_reg_data()) and answers:
 // ec_reg_loaded (bytes first in ec_reg_buffer(); status 0 none stored, 1 stored, 2 damaged, 3 unreadable), ec_reg_written (1 safe, 0 failed, 2 store full, 3 refused: damaged, 4 another window writes this world, 5 no store in this browser),

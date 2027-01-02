@@ -4218,6 +4218,16 @@ Open points: `TODO.md`, "Room in the shader texts".
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
 
+## 2027-01-01: a stored save is kept from a game that never looked at it
+- **What the player gets:** closing a game in its menu never touches the save. A game that loads at its very start finds its save there. A card that could not be written for a while forgets nothing.
+- **For who writes games:** `blob_load` in `@entry`, names in shaders as one likes, and a skill for agents whose numbers are compared with the engine.
+- **The rule that carries it:** the console asks a game for what it holds only when it can know that the game holds something: it has loaded, it has saved, or there is nothing to lose. And it asks slot by slot, because a game may have loaded its settings and not its world.
+- **Lesson about a repair that reaches too far:** on 31 December every game that knows `blob_save` began to be asked, so that no first world is lost. The right question had been "is there something to lose?", and nobody had asked it.
+- **Lesson about two places:** the order of two saves was left to which place is read first. A number that goes on over both places, and a note of what follows what, need no clock.
+- **Lesson about names:** the first way gave every name of a game a beginning of its own. It was right, and every handheld would have built every shader again. Only what really meets is renamed now; all other texts are the same to the letter.
+
+Open points: `TODO.md`, "Saves of a game that is closed, and the console's other repairs".
+
 ## The Interpreter Gets Faster (2027-01-01)
 
 - **What is new:** A game in the browser costs a quarter of the time from its first moment, before its compiled version is ready; shared links and community games, which stay on the interpreter, keep that. A browser without WebAssembly, where most games needed 4 to 40 ms a tick, needs under 1 ms for nearly all of them.

@@ -14,17 +14,23 @@
 //   - Market-installed cart (<market>/carts/<slug>/cart.ember): sibling <market>/carts/<slug>/cart.epsav
 //   - Embedded built-in cart (no disk file): <saves_dir>/builtin/<cart_id>.epsav
 //   - Official signed Market update overriding a built-in cart: shares <saves_dir>/builtin/<cart_id>.epsav
+//   - A disk-backed game in a folder that cannot be written: <saves_dir>/<cart_id>.epsav. The save beside the game is read as well, and when the folder can be written again the one in
+//     the saves folder is (two places, below): what was played in between is never forgotten
 //   - Transparent read migration from legacy <saves_dir>/<cart_id>.sav (ember-pocket-saves v1 JSON)
 #pragma once
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <vector>
+
+#include "side_file.hpp"
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <fcntl.h>
@@ -202,7 +208,7 @@ inline bool atomic_write_file(const fs::path& dest, const uint8_t* data, size_t 
 
 #if defined(__unix__) || defined(__APPLE__)
     const std::string tmp_str = tmp.string();
-    const int fd = ::open(tmp_str.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    const int fd = open_side_file(tmp_str.c_str());
     if (fd < 0) return false;
 
     size_t written = 0;
@@ -398,11 +404,89 @@ inline SavePaths resolve_save_paths(const SaveTarget& target) {
     return out;
 }
 
-inline bool load_save_slots(const SaveTarget& target, int32_t* out_slots, int nslots) {
+// ---- Two places for the saves of a game on disk: beside the game, and in the saves folder while the game's own folder cannot be written ----
+// A card that is mounted read-only for a while: the game goes on from the save beside it and saves into the saves folder; once the card can be written again it saves beside the game.
+// So both places are read. Big saves and regions have numbers that go on over both places (blob_store.hpp, region_store.hpp): the higher one is the newer. The small save has none, and the
+// clock of a handheld is not to be trusted: a note in the saves folder (<cart_id>.from) says which game its saves belong to (two folders can hold games of one name) and which save beside
+// the game they go on from. While that one still lies there unchanged, the saves folder holds the newer one.
+inline bool has_two_places(const SaveTarget& t) {
+    return !t.script_path.empty() && !t.saves_dir.empty() && is_valid_cart_id(t.cart_id) && !(t.is_official_market && t.is_embedded_builtin) && !sibling_epsav_path(t.script_path).empty();
+}
+inline fs::path saves_folder_base(const SaveTarget& t) { return fs::path(t.saves_dir) / (t.cart_id + ".epsav"); }
+
+struct SaveNote { bool any = false; std::string game, follows; };
+inline fs::path save_note_path(const fs::path& base) { fs::path p = base; p.replace_extension(".from"); return p; }
+inline SaveNote read_save_note(const fs::path& base) {
+    SaveNote n;
+    std::vector<uint8_t> raw;
+    if (!read_bounded_bytes(save_note_path(base), raw, 8192)) return n;
+    const std::string t(raw.begin(), raw.end());
+    const size_t a = t.find('\n'), b = a == std::string::npos ? a : t.find('\n', a + 1);
+    if (b == std::string::npos || b + 1 != t.size()) return n;
+    n.any = true; n.game = t.substr(0, a); n.follows = t.substr(a + 1, b - a - 1);
+    return n;
+}
+inline bool write_save_note(const fs::path& base, const std::string& game, const std::string& follows) {
+    const std::string t = game + "\n" + follows + "\n";
+    return atomic_write_file(save_note_path(base), reinterpret_cast<const uint8_t*>(t.data()), t.size());
+}
+inline std::mutex& save_note_mutex() { static std::mutex m; return m; }   // (the stores' threads and the main thread write it)
+inline const char* const kFollowsNothing = "-";   // the small save in the saves folder is not the newer one (the one beside the game has gone on)
+inline std::string save_mark(const fs::path& epsav) {   // what lies there, as the note names it
+    std::error_code ec;
+    if (!fs::exists(epsav, ec)) return "none";
+    std::vector<uint8_t> raw;
+    if (!read_bounded_bytes(epsav, raw, kMaxBinarySaveBytes)) return "unreadable";
+    return std::to_string(crc32_update(0xFFFFFFFFu, raw.data(), raw.size()) ^ 0xFFFFFFFFu);
+}
+inline std::string game_path_of(const SaveTarget& t) {
+    std::error_code ec;
+    const fs::path p = fs::weakly_canonical(fs::path(t.script_path), ec);
+    return ec ? t.script_path : p.string();
+}
+// The place that is not written now and may hold newer saves of this very game, as a base; empty when there is none.
+inline fs::path other_save_base(const SaveTarget& t) {
+    if (!has_two_places(t)) return {};
+    if (!t.prefer_sibling) return sibling_epsav_path(t.script_path);
+    const SaveNote n = read_save_note(saves_folder_base(t));
+    return n.any && n.game == game_path_of(t) ? saves_folder_base(t) : fs::path();
+}
+struct SavePlaces { fs::path base, other; bool other_fixed = false; };   // base: where saves are written; other: see other_save_base; other_fixed: that place cannot be written
+inline SavePlaces save_places(const SaveTarget& t) { return SavePlaces{resolve_save_paths(t).primary, other_save_base(t), !t.prefer_sibling}; }
+// Saves of this game are being written into the saves folder: the note says whose they are. (A save that lies there without a note, from a version before the notes, counts as the newer one
+// as it did then.)
+inline void note_saves_folder(const SaveTarget& t) {
+    if (t.prefer_sibling || !has_two_places(t)) return;
+    std::lock_guard<std::mutex> lk(save_note_mutex());
+    const fs::path base = saves_folder_base(t);
+    const SaveNote n = read_save_note(base);
+    const std::string game = game_path_of(t);
+    if (n.any && n.game == game) return;
+    std::error_code ec;
+    write_save_note(base, game, !n.any && fs::exists(base, ec) ? save_mark(sibling_epsav_path(t.script_path)) : kFollowsNothing);
+}
+
+// from_other (may be null): the newer save was the one in the place that is not written now.
+inline bool load_save_slots(const SaveTarget& target, int32_t* out_slots, int nslots, bool* from_other = nullptr) {
+    if (from_other) *from_other = false;
     if (!out_slots || nslots <= 0) return false;
     for (int i = 0; i < nslots; ++i) out_slots[i] = 0;
 
     const SavePaths paths = resolve_save_paths(target);
+    if (const fs::path other = other_save_base(target); !other.empty()) {
+        std::vector<int32_t> o(size_t(nslots), 0);
+        if (read_epsav_file(other, o.data(), nslots)) {
+            const fs::path beside = sibling_epsav_path(target.script_path), folder = saves_folder_base(target);
+            const bool have = read_epsav_file(paths.primary, out_slots, nslots);
+            const SaveNote n = read_save_note(folder);
+            const bool folder_newer = n.any ? n.game == game_path_of(target) && n.follows == save_mark(beside) : true;
+            if (!have || folder_newer == target.prefer_sibling) {
+                std::copy(o.begin(), o.end(), out_slots);
+                if (from_other) *from_other = true;
+            }
+            return true;
+        }
+    }
     if (!paths.primary.empty() && read_epsav_file(paths.primary, out_slots, nslots)) {
         return true;
     }
@@ -419,7 +503,20 @@ inline bool save_save_slots(const SaveTarget& target, const int32_t* slots, int 
     if (!slots || nslots <= 0 || uint32_t(nslots) > kMaxSlots) return false;
     const SavePaths paths = resolve_save_paths(target);
     if (paths.primary.empty()) return false;
-    return write_epsav_file(paths.primary, slots, nslots);
+    if (!has_two_places(target)) return write_epsav_file(paths.primary, slots, nslots);
+    std::lock_guard<std::mutex> lk(save_note_mutex());
+    const fs::path folder = saves_folder_base(target);
+    std::error_code ec;
+    const bool first = !target.prefer_sibling && !fs::exists(folder, ec);
+    if (!first && !write_epsav_file(paths.primary, slots, nslots)) return false;
+    // the note, after the save (before the first one, which nothing speaks for yet): a program that ends between the two has lost this one save at most, and never takes one from long ago
+    // for the newest
+    const SaveNote n = read_save_note(folder);
+    const std::string game = game_path_of(target);
+    const bool mine = n.any && n.game == game;
+    const std::string follows = target.prefer_sibling ? std::string(kFollowsNothing) : save_mark(sibling_epsav_path(target.script_path));
+    if (target.prefer_sibling ? mine && n.follows != follows : !mine || n.follows != follows) write_save_note(folder, game, follows);
+    return !first || write_epsav_file(paths.primary, slots, nslots);
 }
 
 }  // namespace ember::linux_save

@@ -61,6 +61,7 @@ console/tests/shaders/layers.ember 1 2785 89badabfcfb40f5a
 console/tests/shaders/leave_flat.ember 0 2366 d76b811f8ddb12f2
 console/tests/shaders/leave_flat.ember 1 2493 6f8193dd6435e901
 console/tests/shaders/leave_moving.ember 0 2466 2be63301e5ca8ffb
+console/tests/shaders/names.ember 0 3572 8067e8bfb7143c74
 console/tests/shaders/nan_cast.ember 0 2166 43f284bf9a4c2557
 console/tests/shaders/noise.ember 0 7138 84974d1160687443
 console/tests/shaders/plasma.ember 0 1901 b3b07f032c6f26e7
