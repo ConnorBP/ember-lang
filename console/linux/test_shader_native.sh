@@ -21,8 +21,9 @@ FILES=()
 # (the pictures are not in FILES: run is called in a subshell, what it adds there is lost; 36 MB stayed behind after every run)
 for c in "$REPO"/console/tests/shaders/*.ember; do cp "$c" "$T/scripts/"; FILES+=("$T/scripts/$(basename "$c")"); done
 run() {  # run <cart> <out.ppm> [env...]
+    # (the time is there for a run that hangs: `turns` on the processor took more than 120 s on a machine with four times as much to do as it has cores)
     local cart="$1" out="$2"; shift 2
-    env "$@" timeout -k 5 120 "$BIN" --scripts-dir "$T/scripts" --saves-dir "$T/saves" --cart "$cart" --seed 42 --ticks "${NT:-30}" --no-audio \
+    env "$@" timeout -k 5 400 "$BIN" --scripts-dir "$T/scripts" --saves-dir "$T/saves" --cart "$cart" --seed 42 --ticks "${NT:-30}" --no-audio \
         --width 640 --height 480 --border handheld --status off --display soft --jit-retry --dump-window-ppm "$out" ${MORE:-} 2>&1
 }
 n=0
@@ -114,7 +115,7 @@ sed 's/+ 1; }/+ 3; }/' "$T/switch/scripts/aa.ember" > "$T/switch/scripts/bb.embe
 FILES+=("$T/switch/scripts/aa.ember" "$T/switch/scripts/bb.ember")
 sw() {  # sw <out.ppm> [env...]
     local out="$1"; shift
-    env "$@" timeout -k 5 120 "$BIN" --scripts-dir "$T/switch/scripts" --saves-dir "$T/switch/saves" --seed 42 --ticks 150 --no-audio --width 640 --height 480 \
+    env "$@" timeout -k 5 400 "$BIN" --scripts-dir "$T/switch/scripts" --saves-dir "$T/switch/saves" --seed 42 --ticks 150 --no-audio --width 640 --height 480 \
         --border handheld --status off --display soft --jit-retry --messages on --input "10:16,12:0,40:192,45:0,60:8,62:0,65:8,67:0,70:16,72:0,90:2,92:0,100:16,102:0" \
         --dump-window-ppm "$out" 2>&1
 }
