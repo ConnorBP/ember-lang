@@ -1,0 +1,60 @@
+// CAIRNLIGHT - the life on the water (the game's half; the shader's half is gpu_water.ember): which way a river runs, the rings where something falls in or wades, the wake of the boat. Nothing here is saved and nothing of it
+// changes the land.
+//
+// WHICH WAY A RIVER RUNS. A river of the Long Land lies on the border of two marches, and all water has one level, so the land gives no downhill. It runs so that the march whose fire stands farther east is on its left: on the
+// whole from the cold north to the hot south. Because that puts all marches in one order, there is no place where three rivers meet and all of them end, or all of them begin.
+// The way is that of the border itself, bent as the rule bends it (ll_two_cell), so it follows the bed. It is worked out at places 8 blocks apart and the shader goes between four of them, so it changes smoothly everywhere, and
+// it dies down from 14 to 24 blocks away from the border: a pond or a lake beside a river has no seam. The same for everybody: it hangs on the seed and the place alone.
+//
+// gl_wat is all the shader gets: 0 to 255 the run of the rivers at 16 x 16 places round the player (x + 8 | z + 8 << 4, in sevenths of the full speed; each place has its cell for ever, so nothing moves in it when the player
+// does); from 256 on the six rings: x and z in quarters of a block, the tick it began (halved), how wide it gets (0: none).
+global gl_wat: u8[280];
+global gl_rv: i64;            // over 0: a river runs at one of the places
+global gl_rg: i64;            // until this tick there may be a ring
+
+global wr_key: i64[256]; global wr_n: i64; global wr_x: i64; global wr_z: i64;
+// how far (x, z) lies across the border that runs square to (wr_x, wr_z), with the bends of the rule (times 65,536 and the length of that)
+fn wr_lie(x: i64, z: i64) -> i64 { let a = ll_warp(x, z); let s = g_ll_seed * 977; return (x * 65536 + (hills(21 + s, 5, x, z) - 32768) * a) * wr_x + (z * 65536 + (hills(22 + s, 5, x, z) - 32768) * a) * wr_z; }
+// how the river runs at (x, z), as the byte of gl_wat (136: not at all)
+fn wr_run(x: i64, z: i64) -> i64 {
+    ll_gather(x, z); ll_w_at(x, z); let i = ll_w_i1; let j = ll_w_i2;
+    if (ll_w_bd > 23 || !river_between(ll_t_ax[i], ll_t_az[i], ll_t_ax[j], ll_t_az[j])) { return 136; }
+    wr_x = ll_t_x[j] - ll_t_x[i]; wr_z = ll_t_z[j] - ll_t_z[i];
+    let a = (wr_lie(x + 4, z) - wr_lie(x - 4, z)) as f32; let b = (wr_lie(x, z + 4) - wr_lie(x, z - 4)) as f32;
+    let k = (wr_x * 512 + wr_z > 0 ? 7 : -7) as f32 * min(24 - ll_w_bd, 10) as f32 / (sqrt(a * a + b * b) * 10.0 + 1.0);
+    return (8.5 - b * k) as i64 | ((8.5 + a * k) as i64 << 4);
+}
+
+// a ring on the water at (x, z) (1/256 block) that gets wide / 64 blocks wide in as many ticks (wide at most 250)
+global rg_n: i64; global rg_e: i64[6];
+fn ring(x: i64, z: i64, wide: i64) {
+    if (abs(x - g_px) + abs(z - g_pz) > 4096) { return; }          // (the shader knows a place only within 32 blocks)
+    let i = rg_n % 6; rg_n += 1; rg_e[i] = frame() + wide; gl_rg = frame() + 250; let q = 256 + i * 4;
+    gl_wat[q] = (x >> 6) as u8; gl_wat[q + 1] = (z >> 6) as u8; gl_wat[q + 2] = (frame() >> 1) as u8; gl_wat[q + 3] = wide as u8;
+}
+// what moves in the water: you, creatures, Wicks, heaps, sand that falls. Where one of the console's bodies comes into the water there is a wide ring, and one that wades makes small ones
+global rg_b: i64[48];
+fn rg_body(b: i64) {
+    let x = body_get(b, 0); let y = (body_get(b, 1) + 30) >> 8; let z = body_get(b, 2);
+    let wet = is_water(vox_get(x >> 8, y, z >> 8)) && !is_water(vox_get(x >> 8, y + 3, z >> 8)); let was = rg_b[b]; rg_b[b] = wet ? x + z * 3 : NONE;
+    if (wet && was == NONE) { ring(x, z, 220); } else if (wet && abs(rg_b[b] - was) > 40 && (frame() >> 3) % 3 == 0) { ring(x, z, 90); }
+}
+
+global gl_rain: f32;      // how hard the sleet falls on the water, 0 to 1
+global gl_bw: f32; global gl_bs: f32; global gl_bc: f32; global gl_bb: f32; global gl_bh: i64;          // the wake of the boat you row: how strong, the boat's heading, how its way bends
+// once a picture: ex, ez the eye (1/256 block)
+fn drift_tick(ex: i64, ez: i64) {
+    // the rivers: sixteen places a tick are looked at, and worked out where another one has come into their cell
+    let t = frame(); let bx = (ex >> 11) - 8; let bz = (ez >> 11) - 8; gl_rv -= 1;
+    for (let mut i = 0; i < 16 && g_world == 3; i += 1) {
+        let s = wr_n & 255; wr_n += 1; let x = bx + ((s - bx) & 15); let z = bz + (((s >> 4) - bz) & 15); let k = x * 1000003 + z + ((g_ll_seed + 1) << 40);
+        if (wr_key[s] != k) { wr_key[s] = k; gl_wat[s] = wr_run(x * 8, z * 8) as u8; }
+        if (gl_wat[s] != 136 as u8) { gl_rv = 40; }
+    }
+    // the rings, the sleet, the wake
+    if (t > rg_e[t % 6]) { gl_wat[259 + t % 6 * 4] = 0 as u8; } for (let mut k = 0; k < 6; k += 1) { rg_body((t * 6 + k) % 48); }
+    gl_rain = clamp(gl_rain + (g_sleet > g_under ? 0.01 : -0.01), 0.0, 1.0); gl_bw = bt_on ? bt_sp as f32 * 0.00014 : 0.0;
+    let s = isin(bt_h >> 4); let c = icos(bt_h >> 4); gl_bs = s as f32 / 16384.0; gl_bc = c as f32 / 16384.0;
+    gl_bb += (((bt_h - gl_bh) as i16) as f32 * 3.14 / max(bt_sp, 2000) as f32 - gl_bb) * 0.04; gl_bh = bt_h;
+    if (gl_bw > 0.3 && t % 44 == 0) { ring(bt_px + c / 48, bt_pz - s / 48, 110); ring(bt_px - c / 48, bt_pz + s / 48, 110); }          // (the blades of the oars)
+}

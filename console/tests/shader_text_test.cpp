@@ -239,14 +239,17 @@ void every_shader(const std::string& repo) {
   for (const std::string& f : files) {
     std::string src;
     if (!read_file(repo + "/" + f, src) || src.find("@shader") == std::string::npos) continue;
-    const std::vector<std::string> l = texts_of(src, GlslText::Long), s = texts_of(src, GlslText::Short);
+    std::vector<std::string> l = texts_of(src, GlslText::Long); const std::vector<std::string> s = texts_of(src, GlslText::Short);
+    // Cairnlight's `land` as it is written is over the 65,536 bytes a program may have (since the living water), so the writer refuses it: there the text without the functions nobody calls is compared
+    const bool whole = l.size() == s.size();
+    if (!whole) { ok(f == "console/carts/cairnlight.ember", f + ": as it is written it is refused"); l = texts_of(src, GlslText::Reached); }
     ok(l.size() == s.size(), f + ": as many shaders long as short");
     for (size_t k = 0; k < l.size() && k < s.size(); ++k) {
       ++shaders;
       const std::string a = tree(reached(l[k])), b = tree(s[k]);
       ok(a == b && a.rfind("no tree", 0) != 0, f + " shader " + std::to_string(k) + ": the short text is another program" + (a.rfind("no tree", 0) == 0 ? " (" + a + ")" : ""));
       ok(s[k].size() < l[k].size(), f + " shader " + std::to_string(k) + ": the short text is shorter");
-      if (f == "console/carts/cairnlight.ember") std::printf("  Cairnlight shader %zu: %zu bytes as written, %zu without the functions nobody calls, %zu short\n", k, l[k].size(), reached(l[k]).size(), s[k].size());
+      if (f == "console/carts/cairnlight.ember") std::printf("  Cairnlight shader %zu: %zu bytes %s, %zu without the functions nobody calls, %zu short\n", k, l[k].size(), whole ? "as written" : "(as written it is over the limit)", reached(l[k]).size(), s[k].size());
     }
   }
   ok(shaders > 80, "the shaders of the repository were looked at (" + std::to_string(shaders) + ")");

@@ -4,6 +4,7 @@
 //   field   200 places, heights, looks and hours, by swell and wind of every strength: the sky's share, the slope and the pull of the waves have no jump and no crease between a place of the
 //           picture and one a 32nd of a pixel beside it (a jump keeps its size however short the step gets); control: a swell with folded crests (1 - 2 |sin|, its slope changes sign there), as the first draft had it
 //   time    the same from one picture to the next: nothing pops; control: a clock that starts again
+//   river   both again in rivers that run another way every eight blocks (far wilder than the game's); control: one look upstream alone, which begins anew where one sees it
 //   depth   in the game, over a shelf with a straight edge, on the bank and in running water: every step of the waves is seen in shallow water as in deep; control: the rule of the first draft
 //   edge    the edge of the shallows over that shelf is bent by the waves; control: without their pull it is the straight border of the blocks
 // ASCII only. Prints "cairnlight_water_seam_test: PASS".
@@ -19,10 +20,10 @@ const REAL = process.env.CART_FILE ? require('fs').readFileSync(process.env.CART
 function edit(src, from, to) { if (src.split(from).length !== 2) throw new Error('text not found exactly once: ' + from); return src.replace(from, to); }
 
 // ---- the waves alone: every tick another place, height, look, hour, wind and swell; a pixel is lit where the field jumps ----
-const WAVES = REAL.slice(REAL.indexOf('struct Wave {'), REAL.indexOf('\n}\n', REAL.indexOf('fn water_waves(')) + 3);
+const WAVES = L.waterWaves(REAL, true);
 const CLOCKED = edit(edit(WAVES, 'far: f32) -> Wave {', 'far: f32, fr: f32) -> Wave {'), 'frame() as f32', 'fr');
-const FOLDED = edit(CLOCKED, 'let ws: f32 = d.x * sx + d.z * sz;', 'let fold: f32 = (x * 0.417243 + z * 0.220893 - t * 0.8) * 0.5; let ws: f32 = d.x * sx + d.z * sz + (sin(fold) > 0.0 ? 1.0 : 0.0 - 1.0) * cos(fold) * 0.1 * gl_swell;');
-const STARTS = edit(CLOCKED, 'let t: f32 = fr * 0.0167;', 'let t: f32 = (fr - floor(fr / 500.0) * 500.0) * 0.0167;');
+const FOLDED = edit(CLOCKED, 'let ws = d.x * sx + d.z * sz;', 'let fold: f32 = (x * 0.417243 + z * 0.220893 - t * 0.8) * 0.5; let ws: f32 = d.x * sx + d.z * sz + (sin(fold) > 0.0 ? 1.0 : 0.0 - 1.0) * cos(fold) * 0.1 * gl_swell;');
+const STARTS = edit(CLOCKED, 'let t = fr * 0.0167;', 'let t: f32 = (fr - floor(fr / 500.0) * 500.0) * 0.0167;');
 const mini = (waves) => `global gl_wind: f32 = 1.0; global gl_swell: f32 = 0.0;
 global g_x: f32 = 0.0; global g_z: f32 = 0.0; global g_h: f32 = 2.0; global g_yaw: f32 = 0.0; global g_pit: f32 = 0.0; global g_fr: f32 = 0.0; global g_n: i64 = 0;
 ${waves}
@@ -48,8 +49,9 @@ fn step_at(x: f32, y: f32, dx: f32, dy: f32) -> f32 {
     return s;
 }
 @shader
-fn jumps(x: f32, y: f32) -> i64 {      // (40 x 36 places spread over the picture)
-    let s: f32 = max(step_at(x * 4.0, y * 4.0, 0.03125, 0.0), step_at(x * 4.0, y * 4.0, 0.0, 0.03125));
+fn jumps(x: f32, y: f32) -> i64 {      // (40 x 36 places spread over the picture, every other one looked at sideways, the others up and down)
+    let h: f32 = ((x as i64 + y as i64) & 1) as f32 * 0.03125;
+    let s: f32 = step_at(x * 4.0, y * 4.0, h, 0.03125 - h);
     let t: f32 = off(at(x * 4.0, y * 4.0, g_fr), at(x * 4.0, y * 4.0, g_fr + 1.0));
     return lit(s > 0.03 ? 2 : (t > 0.15 ? 3 : 1), 100);
 }
@@ -62,9 +64,9 @@ fn tick() {
     cls(0); shade(0, 0, 40, 36, jumps);
 }
 `;
-async function field(waves, n) {
+async function field(waves, n, cart) {
   const M = await L.openModule(MODULE), s = new L.Sess(M);
-  s.start(mini(waves)); let space = 0, time = 0, bad = 0;
+  s.start((cart || mini)(waves)); let space = 0, time = 0, bad = 0;
   for (let i = 0; i < n; i++) {
     M._ec_tick_ex(0, 0, 0, 0, 0);
     const p = M._ec_framebuffer(); let a = 0, b = 0;
@@ -110,6 +112,10 @@ function bend(f) {
   check(f.time === 0, 'time: nothing pops from one picture to the next (' + f.time + ' pixels)');
   const c = await field(FOLDED, 40); check(!(c.space === 0), 'control: a swell with folded crests FAILS (' + c.space + ' pixels in 40 views)');
   const c2 = await field(STARTS, 40); check(!(c2.time === 0), 'control: a clock that starts again FAILS (' + c2.time + ' pixels in 40 views)');
+  const RIVER = (w) => mini(w).replace('    g_n += 1;', '    g_n += 1; gl_rv = 1; for (let mut i: i64 = 0; i < 256; i += 1) { gl_wat[i] = (1 + rnd(15) + (1 + rnd(15)) * 16) as u8; }');
+  const r = await field(CLOCKED, 120, RIVER);
+  check(r.space === 0 && r.time === 0, 'river: over 120 places in winding rivers no pixel jumps (' + r.space + '), nothing pops (' + r.time + ')');
+  const c3 = await field(edit(CLOCKED, '- u) * m)', '- u) * 0.0)'), 40, RIVER); check(!(c3.space === 0 && c3.time === 0), 'control: with one look upstream alone it FAILS (' + c3.space + ', ' + c3.time + ' pixels in 40 views)');
   let bad = 0, was = 0, water = 0;
   for (const v of VIEWS) { bad += count(await shelf(SHOW_BAD(REAL), v), 10); was += count(await shelf(SHOW_BAD(FIRST_RULE(REAL)), v), 10); water += count(await shelf(REAL, v), 15); }
   check(water > 15000 && bad === 0, 'depth: over a shelf and beside it every step of the waves is seen (' + bad + ' pixels where one is lost, of ' + water + ' of water)');

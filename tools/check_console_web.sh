@@ -554,6 +554,9 @@ wave2_cairnlight_survive() {
   # cairnlight_water_seam_test: no stitching in the water from above (the waves have no jump at 200 places, heights and hours nor from picture to picture, they run through the shallows, whose edge they bend), each with a control that must fail
   node "$ROOT/console/tests/cairnlight_water_seam_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_water_seam.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_water_seam.log"; echo "::error::cairnlight_water_seam_test failed"; sub_rc=1; }
   grep -q '^cairnlight_water_seam_test: PASS' "$LOGDIR/cairnlight_water_seam.log" || { show_log 20 "$LOGDIR/cairnlight_water_seam.log"; echo "::error::cairnlight_water_seam_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_water_life_test: rivers that drift along their bed, rings, sleet, the wake, a boat that goes with the river, each with a control that must fail
+  node "$ROOT/console/tests/cairnlight_water_life_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_water_life.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_water_life.log"; echo "::error::cairnlight_water_life_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_water_life_test: PASS' "$LOGDIR/cairnlight_water_life.log" || { show_log 20 "$LOGDIR/cairnlight_water_life.log"; echo "::error::cairnlight_water_life_test printed no PASS line"; sub_rc=1; }
   # cairnlight_sun_hill_test: sun path on water fades behind hills without changing open sea or night moon
   node "$ROOT/console/tests/cairnlight_sun_hill_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_sun_hill.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_sun_hill.log"; echo "::error::cairnlight_sun_hill_test failed"; sub_rc=1; }
   grep -q '^cairnlight_sun_hill_test: PASS' "$LOGDIR/cairnlight_sun_hill.log" || { show_log 20 "$LOGDIR/cairnlight_sun_hill.log"; echo "::error::cairnlight_sun_hill_test printed no PASS line"; sub_rc=1; }

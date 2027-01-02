@@ -1932,8 +1932,8 @@ Asked for: "improve the water on top some more, it's a little too uniform with a
 - [x] Water in a cave shows no sky.
 - [x] `cairnlight_water_top_test` and `cairnlight_water_seam_test`, each claim with a control that must fail; the page that compares the chip with the processor draws the sea by day and toward the low sun.
 - [ ] A look from a tower over a wide lake stays at 52 to 57 pictures a second on the handheld, as before this change.
-- [ ] The river does not drift along its bed: every water's waves run the same way. (Investigated 2026-12-31: Long Land carved rivers are flat symmetric `B_WATER` with no orientation in worldgen or `vox_run`; dynamic `B_RUN` brooks already scroll downstream via `gl_streak`. Needs a continuous flow-vector field in worldgen/shader.)
-- [ ] Rings where something happens: rain, a thing that falls in, the wake of a boat.
+- [x] The river drifts along its bed (2027-01-01, see "Cairnlight: water that lives").
+- [x] Rings where something happens: sleet, a thing that falls in, wading, the oars; the wake of a boat (2027-01-01, see "Cairnlight: water that lives").
 - [ ] The near bank is not mirrored in the water (tried in a draft; it reads the world four times more where the ground is not seen).
 - [x] The path of the sun lies on the water also where a hill hides the sun. (Gated water sun ribbon with existing `vox_sunlit`/`far_seen` shadow lookup in `console/carts/cairnlight/gpu.ember`: dusk hill `726 -> 0` light px, afternoon hill `442 -> 40`, open sea/moon diff `0`; covered by `cairnlight_sun_hill_test.cjs`.)
 
@@ -2191,3 +2191,16 @@ What the player gets, how the goods are kept safe, costs and older programs: `do
 - [ ] The slats run on under goods that stand: a belt has no number for standing still.
 - [ ] `vox_draw` (no graphics chip) shows a sliding picture at rest, as it always did.
 - [ ] The old belt works (wave 6) are to be the place where one meets the first belt; until then it is the recipe and one line of help.
+
+## Cairnlight: water that lives (2027-01-01, `feat/ll-water`)
+How it works, the rule of the rivers, costs: `docs/planning/plan_LONG_LAND.md`, 5.9; the code: `console/carts/cairnlight/long_drift.ember` and `gpu_water.ember`, their heads first.
+- [x] Rivers drift along their bed, a block a second, round every bend, with bits of foam; lakes, ponds and the sea keep their waves, and a river's mouth has no seam. The march whose fire stands farther east is on the river's left, so rivers run south on the whole. No pin of the land moved.
+- [x] Rings: whoever comes into the water, whoever wades, what falls in, the oars, sleet all over. They lie on no lattice.
+- [x] The boat one rows draws a wake that bends with its way; a boat in which nobody rows goes with the river, slowly, also without a graphics chip.
+- [x] `cairnlight_water_life_test`, each claim with a control; river views in `shader_gl_test`; rivers in `cairnlight_water_seam_test`.
+- [ ] On the handheld: the bench is prepared (lake, tower, along a river, sleet, rowing; the old and the new game in turn) and has not been run. Expected: 0 to 0.5 ms of chip a picture over a lake (code that is not taken has cost that before), 0.3 to 0.8 along a river, 0.3 to 0.6 more in sleet close over the water. Part `c` of the bench shows the new game with a part taken out each time, in case it is more.
+- [ ] `land` may take 7,218 of the 8,000 steps a pixel is allowed (5,687 before): about 800 are left for the weather and whatever else comes into the picture.
+- [ ] Heaps do not drift with a river: they sink, and the console carries bodies in running water only.
+- [ ] No drops in the air while it sleets: that belongs to the weather package (`ll-air`).
+- [ ] Nobody has judged yet whether a river should run faster in the middle than at its banks.
+- [ ] `EMBER_GLSL_TEXT=long` (for a person who reads a driver's log) refuses Cairnlight's `land` now: as it is written it is over 65,536 bytes, and the limit is asked of that text, too. `reached` works. The limit should hold for the short text alone (`console/core/shader_glsl.cpp`, with the next change that rebuilds the web modules).
