@@ -436,6 +436,13 @@ EC_API int ec_market_set_entry_words(int idx, const char* title, const char* aut
 EC_API const char* ec_market_entry_meta_sig(int idx);   // the second signature that checked out, or ""
 EC_API int ec_market_entry_version_code(int idx);
 
+// ---- the compiled form of a game, kept by the page for the next visit (cart_image.hpp; only the web module has these, see console_abi.cpp) ----
+EC_API uint8_t* ec_image_buffer(int n);        // room for a kept form, filled just before the ec_load of the same text
+EC_API int ec_image_step(int max_ms);          // makes the form of the running game beside it, at most so long at a time
+EC_API const uint8_t* ec_image_made(void);
+EC_API void ec_image_drop(void);
+EC_API int ec_image_used(void);                // 1: the last ec_load took the kept form
+
 // ---- global leaderboards (market-synced carts, character-limited player IDs) ----
 EC_API void ec_lb_reset(void);
 EC_API void ec_lb_set_enabled(int enabled);
