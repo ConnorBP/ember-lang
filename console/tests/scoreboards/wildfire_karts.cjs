@@ -224,7 +224,7 @@ module.exports = async function run(ctx) {
   }
   H.verify(check, 'wildfire_karts: no way back over the line, through a wall or ahead of the least time', chkRoad, src, [
     { name: 'a brake that drives backwards', patches: ['    if (g_k[i].spd < 0) { g_k[i].spd = 0; }\n', '    if (g_k[i].spd < 0 - 900) { g_k[i].spd = 0 - 900; }\n'] },
-    { name: 'a push without a limit', patches: ['        if (g_k[i].spd > target) { g_k[i].spd = target; }\n    }\n', '    }\n'] },
+    { name: 'a push faster than the table knows', patches: ['const BOOST_PCT: i64 = 124;', 'const BOOST_PCT: i64 = 160;'] },
     { name: 'a road without walls', patches: ['g_k[i].x = clamp_i64(g_k[i].x + lat, 0 - WALL, WALL);', 'g_k[i].x = g_k[i].x + lat;'] },
   ]);
 
