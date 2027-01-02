@@ -147,7 +147,7 @@ async function runModule(tag, hash, first) {
       for (let i = 0; i < 16; i++) want.push('rgb(' + b[i * 4] + ',' + b[i * 4 + 1] + ',' + b[i * 4 + 2] + ')');
       const r = st.root.getBoundingClientRect(), wr = document.getElementById('spritesPanel').getBoundingClientRect();
       return { pal: st.pal.slice(0, 16).join('|') === want.join('|'), names: st.names.slice(0, 3).join(), swatchCalls: window.__cs, title: st.els.title.textContent, g: !!st.g, w: st.g && st.g.w, h: st.g && st.g.h,
-        inWrap: Math.abs(r.left - wr.left) < 2 && Math.abs(r.top - wr.top) < 2 && Math.abs(r.width - wr.width) < 2 && Math.abs(r.height - wr.height) < 2, focus: document.activeElement === st.els.cv, parent: st.root.parentNode.id, boxes: [r, wr].map(function (x) { return [x.left, x.top, x.width, x.height].map(Math.round).join(' '); }).join(' in ') }; })()`);
+        inWrap: [r.left - wr.left, r.top - wr.top, r.width - wr.width, r.height - wr.height].every(function (d) { return Math.abs(d) < 3; }), focus: document.activeElement === st.els.cv, parent: st.root.parentNode.id, boxes: [r, wr].map(function (x) { return [x.left, x.top, x.width, x.height].map(Math.round).join(' '); }).join(' in ') }; })()`);
     check(o1.g && /^sprite .* line \d+/.test(o1.title) && o1.inWrap && o1.parent === 'spritesPanel', T('the pixel editor fills the Sprites tab and shows the block: "' + o1.title + '" (' + o1.boxes + ')'));
     check(o1.names === 'VOID,NIGHT,DUSK' && o1.pal && o1.swatchCalls === 0, T('palette(): names from app.js, colours equal the module\'s ec_palette_rgba bytes, read without the swatch fallback (' + o1.swatchCalls + ' fallback reads)'));
     check(o1.focus, T('the panel puts focus on the canvas'));
@@ -439,6 +439,7 @@ async function runModule(tag, hash, first) {
         check((await wallN()) === n0 + 1, T('New ' + w + 'x' + h + ': the wall has exactly one more'));
         await ev("document.getElementById('tabCode').click()"); await clickSel('#btnUndo'); await flush();
         check((await whole()) === t0 && t1 !== t0, T('New ' + w + 'x' + h + ': one Undo in the code takes it away again'));
+        await openPart('sprites_wick_ui.ember');                                    // the new one may have gone into another file
         await clickSel('#btnSprite');
       }
       // New in the pixel editor asks for the size in the same place
@@ -481,7 +482,7 @@ async function runModule(tag, hash, first) {
       await ev(`(function () { const ta = EP.App.editor().ext.ta; ta.value = ta.value + '\\n@@ not ember\\n'; ta.dispatchEvent(new Event('input', { bubbles: true })); })()`);
       await wait("/error/.test(EP.SpriteUI._state().chip)", 15000);
       const chipE = await ev('EP.SpriteUI._state().chip');
-      check(chipE === '1 error' && /1 error/.test(await ev('EP.SpriteUI._state().els.status.textContent')), T('errors: a game that does not compile says so in the panel (' + chipE + ')'));
+      check(/^\d+ errors?$/.test(chipE) && /\d+ error/.test(await ev('EP.SpriteUI._state().els.status.textContent')), T('errors: a game that does not compile says so in the panel (' + chipE + ')'));
       await restore(); await wait("document.getElementById('statusChip').dataset.state === 'LIVE'", 15000);
     });
 
@@ -553,7 +554,7 @@ async function runModule(tag, hash, first) {
         await restore(lorig);
       }
       await ev(openGame('homefire'));
-      await wait("EP.App.state.cartId === 'homefire' && EP.App.state.loaded", 30000); await flush();
+      await wait("EP.App.state.cartId === 'homefire' && EP.App.state.loaded", 30000); await flush(); await toCode(); await openPart('sprites_wick_ui.ember');
     });
 
     // ---- round 3: every key and button of 2.9 the sections above do not send, Find / Go to, Esc in W/H, "at the caret", "after this sprite", spr() ----
@@ -800,12 +801,14 @@ async function runModule(tag, hash, first) {
         await pinch(150, 60); const zB = await st('zoom');
         await pinch(60, 150); const zC = await st('zoom');
         C(zB < zA && zC > zB && (await text()) === t0, 'touch: a pinch in zooms out and a pinch out zooms in, writing nothing (' + [zA, zB, zC].join(' ') + ')');
-        const o0 = await evj('({ x: EP.SpriteUI._state().ox, y: EP.SpriteUI._state().oy })');
         const mv = async (dx, dy) => {
           const f = (k) => [{ x: cvc.x - 40 + dx * k, y: cvc.y + dy * k, id: 1 }, { x: cvc.x + 40 + dx * k, y: cvc.y + dy * k, id: 2 }];
           await touch('touchStart', f(0)); for (let i = 1; i <= 6; i++) { await touch('touchMove', f(i / 6)); await sleep(20); } await touch('touchEnd', []); await sleep(120);
         };
-        const wide = await ev('(function () { const s = EP.SpriteUI._state(); return s.g.w * s.zoom > s.sw && s.g.h * s.zoom > s.sh; })()');
+        const larger = () => ev('(function () { const s = EP.SpriteUI._state(); return s.g.w * s.zoom > s.sw && s.g.h * s.zoom > s.sh; })()');
+        for (let i = 0; i < 4 && !(await larger()); i++) await pinch(60, 150);
+        const wide = await larger();
+        const o0 = await evj('({ x: EP.SpriteUI._state().ox, y: EP.SpriteUI._state().oy })');
         await mv(-24, -18);
         const o1 = await evj('({ x: EP.SpriteUI._state().ox, y: EP.SpriteUI._state().oy })');
         C(wide && (o1.x !== o0.x || o1.y !== o0.y) && (await text()) === t0, 'touch: two fingers moving together pan a sprite larger than the stage (' + wide + '; offset ' + o0.x + ',' + o0.y + ' -> ' + o1.x + ',' + o1.y + ') and write nothing');

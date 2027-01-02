@@ -579,7 +579,7 @@ async function once() {
     await a.key('Escape', 'Escape', 27);
     check(await a.ev("!document.querySelector('.dlg-share') && document.activeElement === document.getElementById('btnShare')"), 'round42: Esc closes the dialog and the focus is back on Share');
     await openShare(a);
-    { const spot = await a.evj("(function () { for (let y = innerHeight - 4; y > 0; y -= 8) for (let x = innerWidth - 4; x > 0; x -= 8) if (document.elementFromPoint(x, y).matches('.dlg-shade')) return [x, y]; return null; })()");
+    { const spot = await a.evj("(function () { for (let y = innerHeight - 4; y > 0; y -= 8) for (let x = innerWidth - 4; x > 0; x -= 8) { const e = document.elementFromPoint(x, y); if (e && e.matches('.dlg-shade')) return [x, y]; } return null; })()");
       for (const type of ['mousePressed', 'mouseReleased']) await a.g.send('Input.dispatchMouseEvent', { type, x: spot[0], y: spot[1], button: 'left', clickCount: 1 }); await sleep(150); }
     check(await a.ev("!document.querySelector('.dlg-share')"), 'round42: a press beside the dialog closes it');
     await fresh(a, BASE); await desk(a, 1280, 900);
@@ -751,7 +751,7 @@ async function once() {
 
     await fresh(a, BASE);
     await pasteText('fn tick() {}\n');
-    check(!(await dialog(a)) && (await picker()).some((o) => o === 'my_imported_cart=Imported game'), 'round3: a first untitled paste is Imported game ' + JSON.stringify((await picker()).filter((o) => /^my_/.test(o))));
+    check(!(await dialog(a)) && (await picker()).some((o) => o === 'my_imported_game=Imported game'), 'round3: a first untitled paste is Imported game ' + JSON.stringify((await picker()).filter((o) => /^my_/.test(o))));
     await pasteText('fn tick() { cls(2); }\n');
     check(!(await dialog(a)) && (await picker()).some((o) => /=Imported game 2$/.test(o)), 'round3: a second untitled paste is Imported game 2 and asks nothing ' + JSON.stringify((await picker()).filter((o) => /^my_/.test(o))));
   });

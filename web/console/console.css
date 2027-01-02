@@ -1218,7 +1218,7 @@ html.ph .saves-keep .tb-btn { display: block; margin: 6px 0 0; }
 html.ph .saves-keep { text-wrap: pretty; }
 
 /* the files of a cart: a row of tabs under the sheet header (two or more files), and the file list as a sheet of its own */
-html.ph .file-tabs-host { flex: none; }
+html.ph .file-tabs-host { flex: 1 1 0; min-width: 0; }
 .ph-sec:has(.top-auth:empty) { display: none; }
 html.ph .file-tabs-host.ft-single, html.ph .ft-files-wrap, html.ph .ft-close { display: none; }   /* every file stays a tab: the Files sheet is no way back from a closed one */
 html.ph .file-tabs { align-items: stretch; gap: 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 14%, transparent); background: var(--page); }
