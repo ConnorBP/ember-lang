@@ -420,9 +420,10 @@ fn lb_ui_draw() {
     light(-1);
 }
 
+// The line that says what SELECT does on a title. Its plate is 65 x 9 in the middle of the screen; the game says how far down, where nothing else stands.
 fn lb_ui_draw_hint(y: i64) {
     if (lb_available() == 0) { return; }
-    color(0); rect(24, y, 112, 9);
-    color(15); rectb(24, y, 112, 9);
-    color(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+    color(0); rect(47, y, 65, 9);
+    color(15); rectb(47, y, 65, 9);
+    color(14); cursor(52, y + 2); text("SELECT: SCORES");
 }

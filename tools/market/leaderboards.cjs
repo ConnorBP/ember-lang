@@ -176,7 +176,7 @@ function createLeaderboardStore(opts) {
       }
       const limit = clampLimit(urlObj.searchParams.get('limit'));
       const entries = getEntries(slug, board, limit);
-      return sendJson(res, 200, { ok: true, slug, board, entries });
+      return sendJson(res, 200, Object.assign({ ok: true, slug, board }, R.boardFacts(slug, board), { entries }));
     }
 
     if (req.method === 'POST') {

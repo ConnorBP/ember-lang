@@ -10,7 +10,8 @@
 //       handheld 720x720 and full 1080x1920 hints; FX on keeps the CPU border outside the screen rect and the bare picture (within 1) inside;
 //       update_border_rect on the controls band after a pressed-state change equals a full border upload.
 //   (e) draw_gpu(): a picture a shader drew into two textures (index, light plane) gives the same bytes as the same picture uploaded.
-//   (f) set_halo_compute(): the halo in one compute dispatch against the reference of (a) and against the six passes (at most 3 of 255 apart).
+//   (f) set_halo_compute(): the halo in one compute dispatch against the reference of (a) and against the passes (at most 3 of 255 apart).
+//   (h) a film: only the rows that changed are sent; each picture byte for byte the one a display draws that has seen nothing, and the dispatch beside it.
 //   (g) begin_now() / begun_done(): the chip is told to begin with a big picture; asked with a wait it is through, asked at once it is not always.
 // Exit 77 (ctest SKIP) when no GL context can be made (the reason is printed); EMBER_REQUIRE_GL=1 turns that into exit 1.
 // Prints "pocket_display_gl_test: PASS" on success.
@@ -52,6 +53,9 @@
 #include "shell_layout.hpp"
 #include "shell_raster.hpp"
 #include "../native/pocket_status.hpp"
+#if defined(__unix__) || defined(__APPLE__)
+#include "../../tools/test_tmp/tidy.h"
+#endif
 
 using namespace ember::display;
 
@@ -374,6 +378,20 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
   std::printf("-- (a) expected images, FX on (non-bloom: max<=2 mean<=0.08; bloom: max<=4 mean<=0.75)\n");
   const jl::Value& cases = meta.at("cases");
   std::vector<std::pair<std::string, Stats>> all_stats;
+  Rig seven;   // the seven passes of 2026, what a start falls back to (display_way.hpp): the same reference, the same limits, and close to the three
+  {
+    seven.g = rig.g;
+    WayWish w;
+    w.most = Way::Seven;
+    seven.dg.set_way(w);
+    ok(seven.dg.init(seven.g, err) && seven.dg.way() == Way::Seven && seven.dg.info().bloom_ok, "a display that draws by the seven passes: " + err);
+    std::memcpy(seven.pal, palb.data(), 64);
+    std::memcpy(seven.plane, planeb.data(), planeb.size());
+    seven.dg.set_palette(seven.pal);
+    seven.dg.set_halo_cpu(false);
+  }
+  Cleanup cleanup7{seven.dg};
+  int seven_apart = 0;
   for (size_t ci = 0; ci < cases.size(); ++ci) {
     const jl::Value& cj = cases.at(ci);
     Case c;
@@ -409,6 +427,27 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
     std::printf("%-34s non-bloom max %d mean %.4f (%ld) | bloom max %d mean %.4f (%ld) | all mean %.4f\n", c.name.c_str(), S.max_plain,
                 S.mean_plain(), S.n_plain / 3, S.max_bloom, S.mean_bloom(), S.n_bloom / 3, S.mean_all());
     all_stats.emplace_back(c.name, S);
+    {
+      const bool was_cpu = rig.dg.halo_cpu();
+      rig.dg.set_halo_cpu(false);
+      seven.set_look(look);
+      std::vector<uint8_t> old, three;
+      const bool made = render_composite(seven, st, fb.data(), c.plane ? seven.plane : nullptr, old) && render_composite(rig, st, fb.data(), c.plane ? rig.plane : nullptr, three);
+      rig.dg.set_halo_cpu(was_cpu);
+      ok(made && old.size() == img.rgba.size() && three.size() == old.size(), c.name + ": the seven passes render");
+      Stats T;
+      for (size_t p = 0; made && p < size_t(img.w) * img.h; ++p) {
+        const bool bloom = img.rgba[p * 4 + 3] == 254;
+        for (int ch = 0; ch < 3; ++ch) {
+          const int d = std::abs(int(old[p * 4 + ch]) - int(img.rgba[p * 4 + ch]));
+          if (bloom) { T.sum_bloom += d; ++T.n_bloom; T.max_bloom = std::max(T.max_bloom, d); }
+          else { T.sum_plain += d; ++T.n_plain; T.max_plain = std::max(T.max_plain, d); }
+          seven_apart = std::max(seven_apart, std::abs(int(old[p * 4 + ch]) - int(three[p * 4 + ch])));
+        }
+      }
+      std::printf("%-34s  the seven passes: non-bloom max %d mean %.4f | bloom max %d mean %.4f\n", "", T.max_plain, T.mean_plain(), T.max_bloom, T.mean_bloom());
+      ok(T.max_plain <= 2 && T.mean_plain() <= 0.08 && T.max_bloom <= 4 && T.mean_bloom() <= 0.75, c.name + ": the seven passes keep the limits");
+    }
     // the same picture with the halo in one compute dispatch, against the reference with the same limits
     {
       const bool was_cpu = rig.dg.halo_cpu();
@@ -457,6 +496,7 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
     }
   }
   ok(all_stats.size() == cases.size() && cases.size() >= 6, "every expected case was compared");
+  ok(seven_apart <= 3, "the seven passes and the three are at most 3 of 255 apart (" + std::to_string(seven_apart) + ")");
   for (const auto& ns : all_stats) {
     const Stats& S = ns.second;
     ok(S.max_plain <= 2, ns.first + ": non-bloom max " + std::to_string(S.max_plain) + " > 2");
@@ -698,7 +738,7 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
   }
 
   // ---- (f) the halo in one compute dispatch ----
-  std::printf("-- (f) the halo in one compute dispatch against the six passes: every expected frame, three looks, two levels, with and without the light plane, Calm\n");
+  std::printf("-- (f) the halo in one compute dispatch against the passes: every expected frame, three looks, two levels, with and without the light plane, Calm\n");
   {
     rig.dg.set_halo_compute(true);
     // a context that has compute shaders must take the dispatch: one that builds it and then finds it apart from its passes would otherwise pass every check below unseen
@@ -746,15 +786,104 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
       wrong.test_halo_fault(true);
       wrong.set_halo_compute(true);   // wished before init, made by it
       right.set_halo_compute(true);
+      {   // a comparison in a display that has a look already (a context made again): the look's own table is back after it, when the passes stay. (soft: its blurs are not the strongest look's)
+        std::vector<uint8_t> fb1, plain, after;
+        Rig r1;
+        r1.g = rig.g;
+        std::memcpy(r1.pal, rig.pal, 64);
+        ok(load_frame(repo, cases.at(0).at("frame").s, fb1) && r1.dg.init(r1.g, e2), "a display for the comparison with a look");
+        r1.dg.set_halo_cpu(false);
+        r1.dg.set_palette(r1.pal);
+        int soft_look = 0;
+        parse_look("soft", soft_look);
+        r1.set_look(soft_look);
+        DrawState s1;
+        s1.s = 4;
+        const bool p0 = render_composite(r1, s1, fb1.data(), nullptr, plain);
+        r1.dg.test_halo_fault(true);
+        r1.dg.set_halo_compute(true);
+        const bool p1 = render_composite(r1, s1, fb1.data(), nullptr, after);
+        ok(p0 && p1 && r1.dg.halo_compute_refused() && plain == after, "after a comparison that kept the passes they draw the look as before, byte for byte");
+        r1.dg.destroy();
+      }
       ok(wrong.init(rig.g, e2) && !wrong.halo_compute_on() && wrong.halo_compute_refused() && wrong.halo_compute_apart() > 4, "a dispatch with a wrong weight is found out at the start");
       ok(right.init(rig.g, e2) && right.halo_compute_on() && !right.halo_compute_refused() && right.halo_compute_apart() >= 0 && right.halo_compute_apart() <= 4, "the right one is kept");
       wrong.destroy();
       right.destroy();
+#if defined(__unix__) || defined(__APPLE__)
+      // a chip that finds its way by itself (display_way_test has the mishaps): the first start's own calls on a real context, with a clock that counts draw calls, and the next start by its note
+      {
+        const std::string dir = tidy::mk("ember_halo_gl");
+        for (int start = 0; start < 2; ++start) {
+          DisplayGl dg;
+          std::string e3;
+          dg.test_halo_clock([](bool) { return double(gl::g_counts.draws); });
+          const long long d0 = gl::g_counts.draws;
+          WayWish w;
+          w.mode = WayWish::Learn; w.most = Way::Dispatch; w.dir = dir;
+          dg.set_way(w);
+          ok(dg.init(rig.g, e3) && dg.way() == Way::Dispatch && dg.way_why().find("of 255 from the seven") != std::string::npos, std::string(start ? "the next start takes it" : "a chip that learns takes the dispatch") + ": " + dg.way_why());
+          std::printf("%s\n", dg.way_why().c_str());
+          ok(rig.g.GetError() == gl::NO_ERROR_ && (gl::g_counts.draws == d0) == (start == 1), start ? "without a draw" : "after both ways were drawn, without a GL error");
+          dg.destroy();
+        }
+        tidy::done(0);
+      }
+#endif
     } else {
       std::printf("this context has no compute shaders: the passes were kept\n");
     }
     rig.dg.set_halo_compute(false);
     rig.dg.set_halo_cpu(was_cpu);
+  }
+
+  // ---- (h) a game that runs: only the rows of a picture that changed are sent, in two copies that take turns ----
+  std::printf("-- (h) a film of pictures, each from the rows that changed, against the same picture drawn by a display that has seen nothing\n");
+  {
+    const bool was_cpu = rig.dg.halo_cpu();
+    rig.dg.set_halo_cpu(false);
+    std::vector<uint8_t> fb, lp(rig.plane, rig.plane + kW * kH), a, b, c, before;
+    ok(load_frame(repo, cases.at(0).at("frame").s, fb), "load the film's first picture");
+    uint32_t r = 7;
+    auto next = [&r](uint32_t n) { r = r * 1664525u + 1013904223u; return (r >> 12) % n; };
+    long long sent = 0, whole = 0;
+    int films = 0, wrong = 0, worst = 0, stale = 0;
+    rig.set_look(soft);
+    for (int i = 0; i < 40; ++i) {
+      const bool colours = next(2) == 0;
+      const int y0 = int(next(kH)), h = 1 + int(next(i % 5 ? 6 : 60)), x0 = int(next(kW - 20));
+      for (int y = y0; i && i % 7 && y < std::min(kH, y0 + h); ++y) for (int x = x0; x < x0 + 20; ++x) (colours ? fb : lp)[size_t(y * kW + x)] = uint8_t(colours ? 8 + next(8) : next(101));   // (every seventh is the one before)
+      DrawState st;
+      st.s = 4; st.level = i > 30 ? 60 : 100; st.plane = i % 20 <= 12;     // (the light plane goes and comes back)
+      const uint8_t* pl = st.plane ? lp.data() : nullptr;
+      Rig fresh;
+      fresh.g = rig.g;
+      std::string e2;
+      ok(fresh.dg.init(fresh.g, e2), "a fresh display: " + e2);
+      fresh.dg.set_halo_cpu(false);
+      fresh.dg.set_palette(rig.pal);
+      fresh.set_look(soft);
+      ok(render_composite(fresh, st, fb.data(), pl, a), "film: readback (fresh)");
+      fresh.dg.destroy();
+      const long long b0 = gl::g_counts.bytes;
+      rig.dg.set_halo_compute(false);
+      ok(render_composite(rig, st, fb.data(), pl, b), "film: readback (passes)");
+      if (i > 1) { sent += gl::g_counts.bytes - b0; whole += kW * kH * (st.plane ? 2 : 1); }
+      rig.dg.set_halo_compute(true);
+      ok(!rig.dg.halo_compute_on() || render_composite(rig, st, fb.data(), pl, c), "film: readback (dispatch)");
+      wrong += a != b;
+      for (size_t k = 0; rig.dg.halo_compute_on() && k < a.size(); ++k) worst = std::max(worst, std::abs(int(a[k]) - int(c[k])));
+      stale += !before.empty() && before != a;
+      before = b;
+      ++films;
+    }
+    rig.dg.set_halo_compute(false);
+    rig.dg.set_halo_cpu(was_cpu);
+    std::printf("%d pictures, %d not the same byte for byte, the dispatch at most %d beside, %lld of %lld bytes sent\n", films, wrong, worst, sent, whole);
+    ok(wrong == 0, "a picture made of the rows that changed is the picture");
+    ok(worst <= 3, "and by the dispatch, too");
+    ok(stale > films / 2, "control: a picture that had stayed what it was would be seen (" + std::to_string(stale) + " of " + std::to_string(films) + ")");
+    ok(sent * 2 < whole, "fewer than half of the bytes are sent");
   }
 
   // ---- (g) the chip is told to begin (begin_now) and asked for its rest (begun_done) ----
@@ -838,6 +967,10 @@ static int compare_window(Egl& egl, const std::string& ppm_path, const std::stri
   Rig rig;
   std::string err, missing;
   if (!rig.g.load(egl_loader, &egl, missing)) return no_gl("GLES2 entry points missing: " + missing);
+  {   // the way the program takes on this driver
+    auto str = [&](unsigned n) { const gl::GLubyte* v = rig.g.GetString(n); return std::string(v ? (const char*)v : ""); };
+    rig.dg.set_way(way_wish(std::getenv("EMBER_HALO"), nullptr, str(gl::RENDERER), str(gl::VERSION)));
+  }
   if (!rig.dg.init(rig.g, err)) { std::printf("compare-window: FAIL: DisplayGl::init: %s\n", err.c_str()); rig.dg.destroy(); return 1; }
   struct Cleanup { DisplayGl& d; ~Cleanup() { d.destroy(); } } cleanup{rig.dg};
 

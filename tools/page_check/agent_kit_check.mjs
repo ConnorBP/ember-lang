@@ -157,8 +157,11 @@ fs.mkdirSync(path.join(proj, 'game'), { recursive: true });
 if (only('link')) {
   const made = await kit(proj, ['init']);
   check(made.code === 0, 'init makes a project');
-  const link = await kit(proj, ['link', 'game']);
+  // a long address is not printed (nobody can copy it unharmed): it stands in a page that sends the person to the game, and --full prints it
+  const plain = await kit(proj, ['link', 'game']), page = path.join(proj, '.ember-kit', 'out', 'play.html');
+  const link = await kit(proj, ['link', 'game', '--full']);
   const url = (link.out.split('\n').find((l) => l.startsWith('http')) || '');
+  check(url.length > 2000 && !plain.out.includes(url) && /play\.html/.test(plain.out) && fs.readFileSync(page, 'utf8').includes(url.slice(0, 200)), 'the long address (' + url.length + ' characters) is in play.html and not printed without --full');
   await B.send('Page.resetNavigationHistory');
   await B.nav(BASE + 'agent/');
   await ev('localStorage.clear()');

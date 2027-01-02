@@ -195,7 +195,7 @@ bool run_thin_ir(const std::string& src, const char* pass_spec,
 }
 
 // Serialize every function to blob v4 -> v5 .em bytes (0 raw) -> load_em_bytes
-// with strict default policy (allow_raw_x86=false) -> execute `main()`.
+// with an IR-only policy (allow_raw_x86=false, allow_unsigned_ir=true) -> execute `main()`.
 bool run_v5_roundtrip(const std::string& src, int64_t& out_val,
                       size_t& out_struct_layout_count, std::string& err) {
     ParsedUnit u = parse_and_sema(src);
@@ -247,9 +247,10 @@ bool run_v5_roundtrip(const std::string& src, int64_t& out_val,
         return false;
     }
 
-    // Load with strict default policy (allow_raw_x86 = false).
+    // Load IR only (allow_raw_x86 = false).
     EmLoadPolicy pol;
     pol.allow_raw_x86 = false;
+    pol.allow_unsigned_ir = true;
     LoadedModule lm;
     std::string lerr;
     if (!load_em_bytes(em_bytes.data(), em_bytes.size(), lm, &lerr,
@@ -608,6 +609,7 @@ int main() {
             }
             EmLoadPolicy pol;
             pol.allow_raw_x86 = false;
+            pol.allow_unsigned_ir = true;
             LoadedModule lm;
             std::string lerr;
             bool ok = load_em_bytes(em_bytes.data(), em_bytes.size(), lm, &lerr,

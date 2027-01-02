@@ -18,10 +18,14 @@
 
 #include <chrono>
 #include <ctime>
+#include <limits>
+#include <regex>
 #include <set>
+#include <unordered_map>
 #include "ember_console.hpp"
 #include "console_shader_scan.hpp"
 #include "console_noise.hpp"
+#include "console_shader.hpp"
 
 namespace {
 
@@ -1199,6 +1203,114 @@ int main(int argc, char** argv) {
       ok(ec_shader_info(0, 8) == 1, "switch: ... and its turns are counted while it runs");
     }
   }
+  // ---- what the game names and what the console names are never one name in the chip's text ----
+  {
+    FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/names.ember").c_str(), "rb");
+    std::string src;
+    if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    ok(!src.empty() && load(src) >= 0, "names: the cart loads (got: " + diag().substr(0, 200) + ")");
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    int bad = 0;
+    for (int64_t y = 0; y < 144; ++y)
+      for (int64_t x = 0; x < 160; ++x) {
+        const int64_t sum = (x * 3 + 1) + (y * 5 + 2) + (x % 5 - x % 3) + (y + 9) + y * 2 + (x + 1) + (y + 2) * 2 + ((x + y) & 7) + (y % 7 + 4);
+        const int64_t want = (sum + 12 + 5 + 2 + x / 3 + y % 7 * 3 + ((x & 1) ? 6 : 0) + 3 + 2 + 1 + (x & 15) * 7 % 16 + (y & 15) * (y & 15) % 11) & 15;
+        if (fb[size_t(y) * 160 + size_t(x)] != want) ++bad;
+      }
+    ok(bad == 0, "names: every pixel on the processor is what the functions give (" + std::to_string(bad) + " differ)");
+    // the functions and the globals of the text: each (name, types of its parameters) is there once
+    auto twice = [](const std::string& g) {
+      std::set<std::string> seen;
+      std::string dup;
+      const std::regex fn("(?:int|uint|float|bool|vec2|vec3|ivec2|ivec3|uvec2|void|VHit|S_\\w+) (\\w+)\\(([^()]*)\\)\\s*\\{");
+      for (std::sregex_iterator it(g.begin(), g.end(), fn), end; it != end; ++it) {
+        std::string key = (*it)[1].str() + "(", a = (*it)[2].str();
+        for (size_t i = 0; i < a.size();) { const size_t e = std::min(a.find(',', i), a.size()); const std::string one = a.substr(i, e - i); key += one.substr(0, one.rfind(' ')) + ","; i = e + 1; }
+        if (!seen.insert(key).second) dup += (*it)[1].str() + " ";
+      }
+      std::set<std::string> names;
+      for (const std::string& k : seen) names.insert(k.substr(0, k.find('(')));
+      const std::regex un("uniform (?:highp |lowp )?\\w+ (\\w+)");
+      for (std::sregex_iterator it(g.begin(), g.end(), un), end; it != end; ++it) if (!names.insert((*it)[1].str()).second) dup += (*it)[1].str() + " ";
+      if (g.find("__") != std::string::npos) dup += "(two underscores) ";
+      return dup;
+    };
+    const std::string gl(ec_shader_glsl(0), size_t(ec_shader_glsl_len(0)));
+    ok(twice(gl).empty(), "names: no function and no global of the text is there twice (" + twice(gl) + ")");
+    // control: the same text without the marks: the names that met are there twice again
+    const std::string old = std::regex_replace(gl, std::regex("_?x[0-9a-f]{8}\\b"), "");
+    ok(twice(old).find("e_imod") != std::string::npos && twice(old).find("e_mixed") != std::string::npos && twice(old).find("e_a_ub") != std::string::npos, "control: without the marks the same look finds functions twice (" + twice(old) + ")");
+    ok(ec_shader_array_count(0) == 2 && std::string(ec_shader_array_name(0, 0)) != std::string(ec_shader_array_name(0, 1)), "names: two arrays, two samplers");
+    // a local beside the field of a global: each has a name of its own; names that meet nothing have no mark
+    ok(gl.find("e_hero_x_x") != std::string::npos && gl.find("e_hero_y;") != std::string::npos && gl.find("e_bits_on;") != std::string::npos, "names: `hero_x` and `hero.x` are told apart, `hero.y` and `bits_on` stay as they are");
+  }
+  // ---- noise at a place that is no place: an endless number, one that is not a number ----
+  {
+    namespace nz = ember::console::nz;
+    const float inf = std::numeric_limits<float>::infinity(), nan = std::numeric_limits<float>::quiet_NaN(), far = 1073741824.0f;
+    bool in = true;
+    for (float a : {inf, -inf, nan}) for (float b : {0.5f, inf, nan, -7.25f})
+      for (float v : {nz::noise2(a, b), nz::noise2(b, a), nz::noise3(a, b, 1.5f), nz::perlin2(a, b), nz::perlin3(b, a, a), nz::layers(4, 3, a, b, a)}) in = in && v >= 0.0f && v <= 1.0f;
+    ok(in, "noise: an endless number and one that is not a number give a value from 0 to 1");
+    ok(nz::noise2(inf, 0.5f) == nz::noise2(far, 0.5f) && nz::noise2(-inf, 0.5f) == nz::noise2(-far, 0.5f) && nz::noise2(nan, 0.5f) == nz::noise2(-far, 0.5f), "noise: and it is the value of the farthest place (the lowest for what is not a number, as a chip's clamp has it), on every machine");
+    ok(std::isnan(inf - std::floor(inf)), "control: what stands past the whole number of an endless one is not a number, so it cannot be made a whole one as it is");
+  }
+  // ---- what the words of the walks remember does not go over into the next game ----
+  // (A cart cannot call these words, `__vox_hi` and its like: the test takes them from the table the core itself gives to a cart with a shader, and calls them between two ticks.)
+  {
+    std::unordered_map<std::string, ember::NativeSig> words;
+    ember::console::register_shader_natives(words);
+    const auto at = [&](const char* n) { const auto it = words.find(n); ok(it != words.end() && it->second.fn_ptr, std::string("walk words: the core has ") + n); return it == words.end() ? nullptr : it->second.fn_ptr; };
+    using Whole = int64_t (*)(int64_t); using Part = float (*)(int64_t); using One = float (*)(float); using Two = float (*)(float, float); using Three = float (*)(float, float, float); using Walk = int64_t (*)(float);
+    const Whole hi = reinterpret_cast<Whole>(at("__vox_hi"));
+    const Part h_ = reinterpret_cast<Part>(at("__vox_h")), dirc = reinterpret_cast<Part>(at("__vox_dirc")), l_ = reinterpret_cast<Part>(at("__vox_l"));
+    const One clear = reinterpret_cast<One>(at("__vox_clear"));
+    const Two uv = reinterpret_cast<Two>(at("__vox_uv"));
+    const Three from = reinterpret_cast<Three>(at("__vox_from")), dir = reinterpret_cast<Three>(at("__vox_dir")), cfrom = reinterpret_cast<Three>(at("__vox_cfrom")), cdir = reinterpret_cast<Three>(at("__vox_cdir"));
+    const Walk walk = reinterpret_cast<Walk>(at("__vox_walk"));
+    const bool all = hi && h_ && dirc && l_ && clear && uv && from && dir && cfrom && cdir && walk;
+    const auto seen = [&]() {   // everything they give, in one number
+      int64_t v = 7;
+      const auto add = [&](int64_t x) { v = (v * 1000003 + x) & 1099511627775; };
+      for (int64_t i = 0; i < 9; ++i) add(hi(i));
+      for (int64_t i = 3; i < 13; ++i) add(int64_t(h_(i) * 1000.0f));
+      for (int64_t i = 0; i < 3; ++i) add(int64_t(dirc(i) * 1000.0f) + int64_t(l_(i) * 1000.0f));
+      add(int64_t(clear(9.0f) * 1000.0f));
+      return int32_t(v & 1073741823);
+    };
+    const char* const kWalks = R"EMB(
+@shader fn s(x: f32, y: f32) -> i64 { return 1; }
+@on_tick fn tick() {
+    cls(1); shade(s);
+    if (frame() == 1) {
+        vox_new(32, 32, 32); vox_block(1, 0, 0, 0); vox_box(at(0, 0, 0), at(31, 9, 31), 1, -1); vox_relight();
+        vox_cam(16 * 256, 14 * 256, 16 * 256); vox_look(300, -400, 24, 0); vox_view();
+    }
+    if (frame() == 4) { vox_endless(5); save(3, thing_put(3, 1, 20, 1, 0, 0, 0, 0)); }
+    if (frame() > 4 && load(3) == 0) { vox_cam(0, 40 * 256, 0); save(3, thing_put(3, 1, 20, 1, 0, 0, 0, 0)); thing_put(3, 2, 20, 1, 0, 0, 0, 0); }
+}
+@land fn make(x0: i64, z0: i64) { vox_box(at(x0, 0, z0), at(x0 + 15, 9, z0 + 15), 1, -1); }
+)EMB";
+    int32_t got[2][3] = {};
+    for (int game = 0; game < 2 && all; ++game) {
+      ok(load(kWalks) >= 0, "walk words: the cart loads (got: " + diag().substr(0, 200) + ")");
+      for (int i = 1; i < 4; ++i) ec_saves()[i] = 0;
+      for (int t = 0; t < 400 && ec_saves()[3] == 0; ++t) {
+        ec_tick(0);
+        if (t == 0) got[game][0] = seen();   // the world stands, and nobody has walked through it yet
+        if (t == 1) {
+          from(16.0f, 14.0f, 16.0f); dir(0.1f, -0.9f, 0.3f); walk(40.0f); uv(0.3f, 0.6f);
+          cfrom(3.0f, 20.0f, 3.0f); cdir(0.0f, -1.0f, 0.0f);
+          got[game][1] = seen();
+        }
+      }
+      got[game][2] = ec_saves()[3];
+    }
+    ok(got[0][0] == got[1][0] && got[0][0] != 0, "walk words: what a game finds in them at its start is the same after another game (" + std::to_string(got[0][0]) + ", " + std::to_string(got[1][0]) + ")");
+    ok(got[0][1] != got[0][0] && got[0][1] == got[1][1], "control: the game itself leaves something else there");
+    ok(got[0][2] > 0 && got[0][2] == got[1][2], "the numbers of the things begin again with each game (" + std::to_string(got[0][2]) + ", " + std::to_string(got[1][2]) + ")");
+  }
   // ---- a global array that has the sprite sheet's own name, read with sget in the same shader ----
   {
     FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/sheet_clash.ember").c_str(), "rb");
@@ -1485,6 +1597,21 @@ int main(int argc, char** argv) {
     ec_tick(0);
     const uint8_t* fb = ec_framebuffer();
     ok(fb[20 * 160] == 5 && fb[70 * 160] == 7 && fb[120 * 160] == 5, "nan_cast: NaN and -inf are below 0 (colour 5), +inf above (colour 7): got " + std::to_string(fb[20 * 160]) + ", " + std::to_string(fb[70 * 160]) + ", " + std::to_string(fb[120 * 160]));
+  }
+
+  {   // what is no number, or an infinite one, becomes the same whole number in the noise on every machine: C++ leaves the cast open, and x86-64 made
+      // the lowest whole number of a NaN and AArch64 a 0. A game may call noise, so it was not only a pixel. (Without the two rules of console_noise.hpp: red.)
+    namespace nz = ember::console::nz;
+    volatile float zero = 0.0f;
+    const float nan = zero / zero, inf = 1.0f / zero;
+    ok(nz::fl(nan) == -1073741824 && nz::fl(-inf) == -1073741824 && nz::fl(inf) == 1073741824 && nz::fl(-2.5f) == -3, "noise: the cell of a NaN, of both infinities and of -2.5");
+    ok(nz::fx12(nan) == 0 && nz::fx12(inf) == 0 && nz::fx12(-inf) == 0 && nz::fx12(-0.25f) == 3072, "noise: the place in the cell of a NaN, of both infinities and of -0.25");
+    ok(load("global z: f32 = 0.0;\n@shader fn s(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() {\n  cls(0);\n  let n: f32 = z / z;\n  pset(0, 0, 1 + (noise(n, 2.25) * 14.0) as i64);\n  pset(1, 0, 1 + (noise(1.0 / z, n, 2.25) * 14.0) as i64);\n  if (btnp(0)) { shade(s); }\n}\n") >= 0,
+       "noise: the cart with a NaN loads");
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    ok(fb[0] == 1 + int(nz::noise2(-1073741824.0f, 2.25f) * 14.0f) && fb[1] == 1 + int(nz::noise3(1073741824.0f, -1073741824.0f, 2.25f) * 14.0f),
+       "noise: in a game a NaN is the lowest place and an infinity the highest: got " + std::to_string(fb[0]) + ", " + std::to_string(fb[1]));
   }
 
   {   // J6 (plan 10.13): a plain array read outside the array is 0 on the processor too (it used to stop the pixel)

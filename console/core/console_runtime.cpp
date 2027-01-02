@@ -25,6 +25,9 @@
 #include "ast.hpp"
 #include "codegen.hpp"
 #include "call_layout.hpp"
+#include "cart_image.hpp"
+#include "shader_text.hpp"
+#include "thin_ir_ser.hpp"
 #include "load_timing.hpp"
 #include "context.hpp"
 #include "globals.hpp"
@@ -47,6 +50,9 @@
 
 #include <algorithm>
 #include <atomic>
+#if defined(__linux__)
+#include <sys/resource.h>
+#endif
 #include <climits>
 #include <cstdlib>
 #include <stdexcept>
@@ -59,6 +65,7 @@
 #include <cstring>
 #include <exception>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -74,6 +81,7 @@ constexpr size_t kMaxCartInstrs = size_t(1) << 19;
 enum Status { kRunning = 0, kTrapped = 1, kIdle = 2 };
 
 struct Module {
+    InterpEpoch epoch;   // neither the functions nor the natives change once the module stands (a hot swap makes a new one)
     std::vector<ThinFunction> thfs;
     std::vector<ThinCallFacts> call_facts;   // of thfs, one each
     InterpDispatch dispatch;
@@ -106,6 +114,18 @@ struct Module {
     ShaderSet shaders;          // the @shader functions, written as GLSL (empty for nearly every cart)
     int64_t code_ops = 0;       // instructions plus one terminator per block
     int64_t literal_bytes = 0;
+    // What a cart image (cart_image.hpp) needs besides: which groups of natives the cart got, the natives its own functions replaced, its list places, and the slice globals that
+    // point into the block (the offset of the global, the offset it points to). An image's types live in image_types.
+    bool shader_natives = false, land_natives = false;
+    std::vector<std::string> natives_gone;
+    std::vector<ListPlace> places;
+    std::vector<std::pair<uint32_t, uint32_t>> inner_slices;
+    std::vector<std::shared_ptr<Type>> image_types;
+    bool from_image = false;
+#if defined(EMBER_LOAD_HAS_THREADS)
+    std::thread image_job;   // writes the image of this module while the cart already runs (it reads what nothing changes after a load); the module waits for it before it goes
+    ~Module() { if (image_job.joinable()) image_job.join(); }
+#endif
     // Which engine runs this module's functions: the JIT (jit != null) or the interpreter. The interpreter's
     // table (`dispatch`) always exists. backend_reason says why a module is on the interpreter ("" on the JIT).
     std::string backend_reason = "interpreter selected";
@@ -357,6 +377,55 @@ std::vector<Lowered> lower_ahead(Module& m, int threads, ShaderJob& shaders) {
     return out;
 }
 
+// The memory of the lists and the context the functions are lowered and emitted with: the same for a cart that was just checked and for one from an image.
+void make_lists(Module& m) {
+    if (m.places.empty()) return;
+    m.list_quota = std::make_shared<StoreQuota>();
+    m.list_quota->set_mem_limit(uint64_t(16) << 20);   // the console: 16 MiB of list memory in all
+    m.lists = std::make_unique<ListStore>(m.gb_store.data(), m.gb_store.size(), m.places, m.list_quota);
+}
+void make_context(Module* m) {
+    m->ctx.globals_base = m->gb.base;
+    m->ctx.globals_index = &m->gb.index;
+    m->ctx.globals_types = &m->gb.types;
+    m->ctx.globals_offsets = &m->gb.offsets;
+    m->ctx.dispatch_base = 0;
+    m->ctx.natives = &m->natives;
+    m->ctx.script_slots = &m->slots;
+    m->ctx.structs = &m->layouts;
+    m->ctx.use_context_reg = true;
+    m->ctx.emit_budget_checks = true;
+    m->ctx.emit_depth_checks = true;
+    m->ctx.use_gc_env = false;
+    m->ctx.gc_frame_head_ptr = nullptr;
+    m->fn_allowlist = build_fn_allowlist(m->slots, int(m->slots.size()));
+    m->ctx.fn_allowlist_base = int64_t(reinterpret_cast<intptr_t>(m->fn_allowlist.data()));
+    m->ctx.fn_slot_count = int64_t(m->slots.size());
+    m->fn_layouts = std::make_unique<FnLayoutTable>(m->slots.size());
+    if (g_layout_check) {
+        m->ctx.fn_layouts = m->fn_layouts.get();
+        m->ctx.fn_layout_base = m->fn_layouts->base();
+    }
+}
+void make_natives(Module* m) {
+    build_native_table(m->natives);   // the whole FFI surface: console natives + ext_math
+    register_list_natives(m->natives);   // growable lists T[..] (the module's ListStore owns the memory)
+    if (m->shader_natives) register_shader_natives(m->natives);
+    if (m->land_natives) register_land_natives(m->natives);
+    // A cart that defines a function with the name of a native added after runtime 1.2.0 (stick, palette, ...) keeps its
+    // own: without this the native wins, and the cart either stops compiling or never has its function called.
+    // A namespaced Foo::stick leaves the native in place: only a bare stick() inside Foo means the cart's function (NativeSig::weak).
+    for (auto& [name, sig] : m->natives) sig.weak = native_is_overridable(name);
+    for (const std::string& name : m->natives_gone) m->natives.erase(name);
+}
+void count_ops(Module* m) {
+    for (const ThinFunction& f : m->thfs) {
+        m->literal_bytes += int64_t(f.rodata.size());
+        m->code_ops += int64_t(f.blocks.size());
+        for (const ThinBlock& b : f.blocks) m->code_ops += int64_t(b.instrs.size());
+    }
+}
+
 std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool want_jit) {
     auto m = std::make_unique<Module>();
     m->src = src;
@@ -407,16 +476,11 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     lt.to(LtPhase::LandPrep);
     m->land_newest = lprep.newest;
     m->slots = assign_script_slots(m->prog);
-    build_native_table(m->natives);   // the whole FFI surface: console natives + ext_math
-    register_list_natives(m->natives);   // growable lists T[..] (the module's ListStore owns the memory)
-    if (sprep.active) register_shader_natives(m->natives);
-    if (lprep.active || lprep.far_active || lprep.wake_active) register_land_natives(m->natives);
-    // A cart that defines a function with the name of a native added after runtime 1.2.0 (stick, palette, ...) keeps its
-    // own: without this the native wins, and the cart either stops compiling or never has its function called.
-    // A namespaced Foo::stick leaves the native in place: only a bare stick() inside Foo means the cart's function (NativeSig::weak).
-    for (auto& [name, sig] : m->natives) sig.weak = native_is_overridable(name);
+    m->shader_natives = sprep.active;
+    m->land_natives = lprep.active || lprep.far_active || lprep.wake_active;
     for (const FuncDecl& fn : m->prog.funcs)
-        if (fn.ns.empty() && native_is_overridable(fn.name)) m->natives.erase(fn.name);
+        if (fn.ns.empty() && native_is_overridable(fn.name)) m->natives_gone.push_back(fn.name);
+    make_natives(m.get());
     m->layouts = build_struct_layouts(m->prog);
     if (struct_tree_too_big(m->layouts)) {
         d.add("sema", 1, 1, "struct nesting is too large (expanded field tree over 4096 nodes)");
@@ -516,39 +580,15 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     }
     lt.to(LtPhase::GlobInit);
     m->initial_image = m->gb_store;
-    {
-        auto places = list_places(m->prog, m->gb.offsets, m->layouts);
-        if (!places.empty()) {
-            m->list_quota = std::make_shared<StoreQuota>();
-            m->list_quota->set_mem_limit(uint64_t(16) << 20);   // the console: 16 MiB of list memory in all
-            m->lists = std::make_unique<ListStore>(m->gb_store.data(), m->gb_store.size(), std::move(places), m->list_quota);
-        }
-    }
+    for (const auto& b : tgl.backing_offsets) { const auto o = m->gb.offsets.find(b.first); if (o != m->gb.offsets.end()) m->inner_slices.push_back({o->second, b.second}); }
+    std::sort(m->inner_slices.begin(), m->inner_slices.end());
+    m->places = list_places(m->prog, m->gb.offsets, m->layouts);
+    make_lists(*m);
 
     m->call_facts.reserve(m->prog.funcs.size());
     m->thfs.reserve(m->prog.funcs.size());   // stable addresses for the dispatch pointers
     m->dispatch.resize(m->prog.funcs.size(), nullptr);
-    m->ctx.globals_base = m->gb.base;
-    m->ctx.globals_index = &m->gb.index;
-    m->ctx.globals_types = &m->gb.types;
-    m->ctx.globals_offsets = &m->gb.offsets;
-    m->ctx.dispatch_base = 0;
-    m->ctx.natives = &m->natives;
-    m->ctx.script_slots = &m->slots;
-    m->ctx.structs = &m->layouts;
-    m->ctx.use_context_reg = true;
-    m->ctx.emit_budget_checks = true;
-    m->ctx.emit_depth_checks = true;
-    m->ctx.use_gc_env = false;
-    m->ctx.gc_frame_head_ptr = nullptr;
-    m->fn_allowlist = build_fn_allowlist(m->slots, int(m->slots.size()));
-    m->ctx.fn_allowlist_base = int64_t(reinterpret_cast<intptr_t>(m->fn_allowlist.data()));
-    m->ctx.fn_slot_count = int64_t(m->slots.size());
-    m->fn_layouts = std::make_unique<FnLayoutTable>(m->slots.size());
-    if (g_layout_check) {
-        m->ctx.fn_layouts = m->fn_layouts.get();
-        m->ctx.fn_layout_base = m->fn_layouts->base();
-    }
+    make_context(m.get());
     size_t cart_instrs = 0;
     lt.to(LtPhase::Prep2);
     // lower_function reads the checked program and the module's tables and writes only what it returns, so the functions can be lowered on
@@ -614,11 +654,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     lt.to(LtPhase::Lower);
     if (want_jit) select_jit_backend(*m);
     lt.to(LtPhase::Other);
-    for (const ThinFunction& f : m->thfs) {
-        m->literal_bytes += int64_t(f.rodata.size());
-        m->code_ops += int64_t(f.blocks.size());
-        for (const ThinBlock& b : f.blocks) m->code_ops += int64_t(b.instrs.size());
-    }
+    count_ops(m.get());
 
     if (m->entry_slot >= 0) {
         const FuncDecl* fd = find_func_by_slot(m->prog, m->entry_slot);
@@ -635,8 +671,195 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     return m;
 }
 
+// ------------------------------------------------------------------ the image of a compiled cart (cart_image.hpp)
+#if defined(EMBER_CART_IMAGES)
+CartImageStore* g_image_store = nullptr;
+constexpr size_t kImageLeastText = 32 * 1024;   // a smaller cart is compiled as fast as its image is fetched
+// Everything besides the text that the front end and the lowering look at: an image is only right for the same. (The program itself is the store's business: it binds the bytes to its build.)
+std::string image_switches() {
+    return std::to_string(kCartImageFormat) + "," + std::to_string(g_shader_see_gpu) + "," + std::to_string(int(glsl_text_kind())) + "," + std::to_string(g_layout_check) + "," + std::to_string(native_is_overridable("stick")) + "," + std::to_string(std::getenv("EMBER_SHADER_KEEP_PICTURE") != nullptr);
+}
+
+bool module_to_image(const Module& m, const std::string& warn_text, std::vector<uint8_t>* out, std::string* why) {
+    ImageWriter w(m.natives);
+    w.num(m.src.size());
+    w.u8(m.shader_natives); w.u8(m.land_natives);
+    w.num(m.natives_gone.size()); for (const std::string& s : m.natives_gone) w.str(s);
+    w.str(warn_text);
+    w.snum(m.entry_slot); w.snum(m.tick_slot); w.snum(m.reload_slot); w.snum(m.land_newest); w.snum(m.land_slot); w.snum(m.far_slot); w.snum(m.wake_slot); w.str(m.wake_name);
+    w.u8(m.entry_returns_value); w.num(m.entry_loc.line); w.num(m.entry_loc.col);
+    { const std::map<std::string, int> v(m.slots.begin(), m.slots.end()); w.num(v.size()); for (const auto& kv : v) { w.str(kv.first); w.snum(kv.second); } }
+    w.structs(m.layouts);
+    // the globals: where each lies, and what the block holds at the start; a slice that points into the block is written without its address
+    std::vector<uint8_t> block = m.initial_image;
+    for (const auto& s : m.inner_slices) {
+        int64_t at = 0;
+        if (size_t(s.first) + 8 > block.size()) { w.refuse("a slice global outside the block"); break; }
+        std::memcpy(&at, &block[s.first], 8);
+        if (at == 0) continue;
+        if (at != m.gb.base + int64_t(s.second)) { w.refuse("a slice global that points elsewhere"); break; }
+        std::memset(&block[s.first], 0, 8);
+    }
+    for (size_t i = 0; i + 8 <= block.size(); ++i) {   // no other address may lie in it
+        int64_t v;
+        std::memcpy(&v, &block[i], 8);
+        if (v >= m.gb.base && v <= m.gb.base + int64_t(block.size())) { w.refuse("an address in the globals"); break; }
+    }
+    w.bytes(block);
+    w.num(m.inner_slices.size());
+    for (const auto& s : m.inner_slices) { int64_t at = 0; if (size_t(s.first) + 8 <= m.initial_image.size()) std::memcpy(&at, &m.initial_image[s.first], 8); w.num(s.first); w.num(s.second); w.u8(at != 0); }
+    {
+        const std::map<std::string, uint32_t> v(m.gb.index.begin(), m.gb.index.end());
+        if (m.gb.offsets.size() != v.size() || m.gb.sizes.size() != v.size() || m.gb.types.size() != v.size()) w.refuse("the tables of the globals do not hold the same names");
+        w.num(v.size());
+        for (const auto& kv : v) {
+            const auto o = m.gb.offsets.find(kv.first), s = m.gb.sizes.find(kv.first);
+            const auto t = m.gb.types.find(kv.first);
+            if (o == m.gb.offsets.end() || s == m.gb.sizes.end() || t == m.gb.types.end()) { w.refuse("a global without a place"); break; }
+            w.str(kv.first); w.num(kv.second); w.num(o->second); w.num(s->second); w.type(t->second);
+        }
+    }
+    w.num(m.places.size()); for (const ListPlace& p : m.places) { w.num(p.off); w.num(p.esz); w.num(p.ksz); w.str(p.name); w.num(p.text); }
+    w.num(m.prog.globals.size()); for (const GlobalDecl& g : m.prog.globals) { w.str(g.name); w.str(g.ns); w.num(g.loc.line); w.num(g.loc.col); w.u8(g.is_const); }
+    { const std::map<uint64_t, std::string> v(m.prog.index_names.begin(), m.prog.index_names.end()); w.num(v.size()); uint64_t last = 0; for (const auto& kv : v) { w.num(kv.first - last); last = kv.first; w.str(kv.second); } }
+    w.num(m.dispatch.size());
+    w.fns(m.thfs);
+    w.num(m.shaders.list.size());
+    for (const ShaderEntry& e : m.shaders.list) {
+        w.str(e.name); w.snum(e.fn_slot); w.snum(e.drv_slot); w.num(e.loc.line); w.num(e.loc.col); w.snum(e.pw); w.snum(e.ph); w.u64(e.hash); w.u8(e.needs_pic); w.snum(e.twin); w.u8(e.for_endless); w.snum(e.grid); w.snum(e.gw); w.snum(e.gh); w.u8(e.gfloat);
+        const GlslOut& g = e.g;
+        w.str(g.glsl);
+        w.num(g.uniforms.size()); for (const ShaderUniform& u : g.uniforms) { w.str(u.key); w.str(u.glsl_name); w.snum(u.kind); w.num(u.off); w.num(u.size); w.u8(u.is_signed); }
+        w.num(g.arrays.size()); for (const ShaderArray& a : g.arrays) { w.str(a.key); w.str(a.glsl_name); w.num(a.off); w.num(a.len); }
+        for (bool b : {g.reads_pict, g.ret_dyn, g.can_leave, g.reads_last, g.grid_float, g.uses_lit, g.uses_frame, g.uses_vox, g.uses_skin, g.uses_see, g.uses_behind, g.uses_deep, g.far, g.endless, g.turns_pass, g.needs_turns}) w.u8(b);
+        w.snum(g.grid_w); w.snum(g.grid_h); w.num(g.grid_reads); w.str(g.see_reach); w.snum(g.cost); w.snum(g.size); w.snum(g.pw); w.snum(g.ph);
+        w.num(g.turn_cost.size()); for (const auto& kv : g.turn_cost) { w.snum(kv.first); w.snum(kv.second); }
+    }
+    w.num(m.shaders.turn_cost.size()); for (int v : m.shaders.turn_cost) w.snum(v);
+    *out = w.finish();
+    if (!w.ok()) { if (why) *why = w.why(); return false; }
+    return true;
+}
+
+// The module of an image, emitted as a freshly compiled one is. Null when anything does not fit: then the cart is compiled from its text.
+std::unique_ptr<Module> module_from_image(const std::string& src, const std::vector<uint8_t>& bytes, DiagSink& d) {
+    LtMark lt;
+    auto m = std::make_unique<Module>();
+    m->src = src;
+    m->from_image = true;
+    ImageReader r(bytes.data(), bytes.size());
+    if (!r.open() || r.num() != src.size()) return nullptr;
+    m->shader_natives = r.u8() != 0; m->land_natives = r.u8() != 0;
+    for (size_t n = r.count(); n > 0 && !r.bad(); --n) m->natives_gone.push_back(r.str());
+    const std::string warn = r.str();
+    make_natives(m.get());
+    r.bind(m->natives);
+    m->entry_slot = r.i32(); m->tick_slot = r.i32(); m->reload_slot = r.i32(); m->land_newest = r.i32(); m->land_slot = r.i32(); m->far_slot = r.i32(); m->wake_slot = r.i32(); m->wake_name = r.str();
+    m->entry_returns_value = r.u8() != 0; m->entry_loc.line = r.u32(); m->entry_loc.col = r.u32();
+    for (size_t n = r.count(2); n > 0 && !r.bad(); --n) { const std::string& s = r.str(); m->slots[s] = r.i32(); }
+    if (!r.structs(m->layouts)) return nullptr;
+    if (!r.bytes(m->gb_store, size_t(kMaxGlobalsBytes))) return nullptr;
+    const size_t block = m->gb_store.size();
+    m->gb.base = int64_t(reinterpret_cast<intptr_t>(m->gb_store.data()));
+    for (size_t n = r.count(3); n > 0 && !r.bad(); --n) {
+        const uint32_t at = r.u32(), to = r.u32();
+        const bool set = r.u8() != 0;
+        if (size_t(at) + 16 > block || size_t(to) > block) return nullptr;
+        m->inner_slices.push_back({at, to});
+        if (set) { const int64_t v = m->gb.base + int64_t(to); std::memcpy(&m->gb_store[at], &v, 8); }
+    }
+    for (size_t n = r.count(5); n > 0 && !r.bad(); --n) {
+        const std::string& s = r.str();
+        const uint32_t ix = r.u32(), off = r.u32(), size = r.u32();
+        const Type* t = r.type();
+        if (!t || uint64_t(off) + size > block) return nullptr;
+        m->gb.index[s] = ix; m->gb.offsets[s] = off; m->gb.sizes[s] = size; m->gb.types[s] = t;
+    }
+    for (size_t n = r.count(5); n > 0 && !r.bad(); --n) { ListPlace p; p.off = r.u32(); p.esz = r.u32(); p.ksz = r.u32(); p.name = r.str(); p.text = r.u32(); if (p.off >= block) return nullptr; m->places.push_back(std::move(p)); }
+    { const size_t n = r.count(5); m->prog.globals.reserve(n); for (size_t i = 0; i < n && !r.bad(); ++i) { GlobalDecl g; g.name = r.str(); g.ns = r.str(); g.loc.line = r.u32(); g.loc.col = r.u32(); g.is_const = r.u8() != 0; m->prog.globals.push_back(std::move(g)); } }
+    { const size_t n = r.count(2); m->prog.index_names.reserve(n); uint64_t at = 0; for (size_t i = 0; i < n && !r.bad(); ++i) { at += r.num(); m->prog.index_names[at] = r.str(); } }
+    const size_t slots = r.count(0 + 1);
+    if (r.bad() || slots != m->slots.size()) return nullptr;
+    m->initial_image = m->gb_store;
+    make_lists(*m);
+    lt.to(LtPhase::Prep2);
+    if (!r.fns(m->thfs, load_threads(), kMaxCartInstrs) || m->thfs.size() != slots) return nullptr;
+    lt.to(LtPhase::Lower);
+    for (size_t n = r.count(20); n > 0 && !r.bad(); --n) {
+        ShaderEntry e;
+        e.name = r.str(); e.fn_slot = r.i32(); e.drv_slot = r.i32(); e.loc.line = r.u32(); e.loc.col = r.u32(); e.pw = r.i32(); e.ph = r.i32(); e.hash = r.u64(); e.needs_pic = r.u8() != 0; e.twin = r.i32(); e.for_endless = r.u8() != 0; e.grid = r.i32(); e.gw = r.i32(); e.gh = r.i32(); e.gfloat = r.u8() != 0;
+        GlslOut& g = e.g;
+        g.glsl = r.str();
+        for (size_t k = r.count(6); k > 0 && !r.bad(); --k) { ShaderUniform u; u.key = r.str(); u.glsl_name = r.str(); u.kind = r.i32(); u.off = r.u32(); u.size = r.u32(); u.is_signed = r.u8() != 0; if (uint64_t(u.off) + u.size > block) return nullptr; g.uniforms.push_back(std::move(u)); }
+        for (size_t k = r.count(4); k > 0 && !r.bad(); --k) { ShaderArray a; a.key = r.str(); a.glsl_name = r.str(); a.off = r.u32(); a.len = r.u32(); if (!(a.off == kSpriteSheetOff && a.len == kSpriteSheetLen) && uint64_t(a.off) + a.len > block) return nullptr; g.arrays.push_back(std::move(a)); }
+        for (bool* b : {&g.reads_pict, &g.ret_dyn, &g.can_leave, &g.reads_last, &g.grid_float, &g.uses_lit, &g.uses_frame, &g.uses_vox, &g.uses_skin, &g.uses_see, &g.uses_behind, &g.uses_deep, &g.far, &g.endless, &g.turns_pass, &g.needs_turns}) *b = r.u8() != 0;
+        g.grid_w = r.i32(); g.grid_h = r.i32(); g.grid_reads = r.u32(); g.see_reach = r.str(); g.cost = r.snum(); g.size = r.snum(); g.pw = r.i32(); g.ph = r.i32();
+        for (size_t k = r.count(2); k > 0 && !r.bad(); --k) { const int a = r.i32(); g.turn_cost[a] = r.i32(); }
+        const auto slot_ok = [&](int s) { return s >= 0 && size_t(s) < slots; };
+        if (!slot_ok(e.fn_slot) || !slot_ok(e.drv_slot) || e.twin < -1) return nullptr;
+        m->shaders.list.push_back(std::move(e));
+    }
+    for (const ShaderEntry& e : m->shaders.list) if (e.twin >= int(m->shaders.list.size())) return nullptr;
+    for (size_t n = r.count(); n > 0 && !r.bad(); --n) m->shaders.turn_cost.push_back(r.i32());
+    if (!r.at_end()) return nullptr;
+    // every slot holds one function, and every slot that is named is one
+    m->dispatch.resize(slots, nullptr);
+    for (const ThinFunction& f : m->thfs) { if (f.slot < 0 || size_t(f.slot) >= slots || m->dispatch[size_t(f.slot)] || f.blocks.empty()) return nullptr; m->dispatch[size_t(f.slot)] = &f; }
+    for (int s : {m->entry_slot, m->tick_slot, m->reload_slot, m->land_slot, m->far_slot, m->wake_slot}) if (s < -1 || (s >= 0 && size_t(s) >= slots)) return nullptr;
+    for (const auto& kv : m->slots) if (kv.second < 0 || size_t(kv.second) >= slots) return nullptr;
+    m->image_types = r.take_types();
+    GlobalsGuard guard;
+    g_globals_for_codegen = &m->gb;
+    make_context(m.get());
+    m->call_facts.resize(slots);
+    std::atomic<bool> good{true};
+    const bool ran = for_each_on(load_threads(), slots, [&](size_t i) {   // the check a function that was loaded from a file must pass: slots, registers, blocks, texts and every place in the globals
+        std::string why;
+        if (!validate_thin_function(m->thfs[i], &why, uint32_t(slots), 0, nullptr, false, block, false)) good.store(false, std::memory_order_relaxed);
+        m->call_facts[i] = thin_call_facts(m->thfs[i]);
+    });
+    if (!ran || !good.load()) return nullptr;
+    for (const ThinFunction& f : m->thfs) m->fn_layouts->set_slot(size_t(f.slot), f, &m->layouts);
+    m->fn_layouts->freeze();
+    lt.to(LtPhase::Layouts);
+    select_jit_backend(*m);
+    lt.to(LtPhase::Other);
+    count_ops(m.get());
+    d.text = warn;
+    return m;
+}
+
+// The native compiler was wanted and did not take the cart: its image is not stored, and an image that ends like this is not used (the text has the last word).
+bool jit_missing(const Module& m) {
+#if defined(EMBER_CONSOLE_HAS_JIT)
+    return g_backend_pref == 0 && !m.jit;
+#else
+    (void)m;
+    return false;
+#endif
+}
+#endif   // EMBER_CART_IMAGES
+
 std::unique_ptr<Module> compile(const std::string& src, DiagSink& d, bool want_jit) {
     try {
+#if defined(EMBER_CART_IMAGES)
+        const bool store = want_jit && g_image_store && src.size() >= kImageLeastText;
+        if (store) {
+            std::vector<uint8_t> bytes;
+            LtMark lt;
+            const bool got = g_image_store->get(src, image_switches(), bytes);
+            lt.to(LtPhase::ImageCopy);
+            if (got) {
+                std::unique_ptr<Module> m;
+                try { m = module_from_image(src, bytes, d); } catch (...) { m.reset(); }   // (no memory, or a limit of the emitter: the text says what is wrong, if anything is)
+                g_globals_for_codegen = nullptr;
+                if (m && jit_missing(*m)) m.reset();
+                lt_report(m ? "image" : "image_refused");
+                if (m) { m->warn_text = d.text; return m; }
+                d = DiagSink{};
+            }
+        }
+#endif
         auto m = compile_inner(src, d, want_jit);
         lt_report("cart");
         if (!m && shader_take_retry()) {   // a shader over the work limit has loops with an exit: prepared again, with the turn counter (plan_GPU_SHADERS 10.1)
@@ -648,6 +871,32 @@ std::unique_ptr<Module> compile(const std::string& src, DiagSink& d, bool want_j
         if (m) {
             // everything recorded so far is non-blocking
             m->warn_text = d.text;
+#if defined(EMBER_CART_IMAGES)
+            if (store && !jit_missing(*m)) {   // (a third of a second on the handheld for the largest game: beside the game, not before its first picture)
+                const auto job = [mod = m.get(), to = g_image_store, switches = image_switches()] {
+                    try {
+                        const uint64_t t0 = lt_now();
+                        std::vector<uint8_t> bytes;
+                        std::string why;
+                        if (module_to_image(*mod, mod->warn_text, &bytes, &why)) to->put(mod->src, switches, std::move(bytes));
+                        else std::fprintf(stderr, "console: this cart is compiled at every start: %s\n", why.c_str());
+                        if (lt_on()) std::fprintf(stderr, "LTCACHE cart image written in %.1f ms\n", double(lt_now() - t0) / 1e6);
+                    } catch (...) {}   // (no memory: no image)
+                };
+#if defined(EMBER_LOAD_HAS_THREADS)
+                try {
+                    m->image_job = std::thread([job] {
+#if defined(__linux__)
+                        setpriority(PRIO_PROCESS, 0, 10);   // (of this thread alone: the game's own threads go first)
+#endif
+                        job();
+                    });
+                } catch (...) {}
+#else
+                job();
+#endif
+            }
+#endif
         }
         return m;
     } catch (const std::exception& e) {
@@ -910,7 +1159,9 @@ struct Runtime {
     int64_t last_tick_units = 0, max_tick_units = 0, last_setup_units = 0, flow_debt = 0;
     int last_rc = 0, kept = 0, added = 0, reset_n = 0, build_id = 0;
     bool entry_failed = false;
+    bool held = false;        // a cold start stands before its @entry: the host hands the big saves over first (runtime_hold_start, runtime_begin)
 };
+bool g_hold_start = false;
 Runtime g_rt;
 bool g_far_warned = false;   // the log has said that an @far call failed
 int64_t g_land_worst = 0;   // the most a land rule has cost since the cart started (so only a worse piece is named again)
@@ -1044,6 +1295,7 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
     try {
         ActiveCtxScope scope(&ectx);
         StoreContextScope store_scope(&ectx);   // GA-SAFE-03: stores charge this call's quota
+        const InterpHold hold(m.epoch);
         out.value = interpret_thin_i64_safe(*m.dispatch[slot], m.dispatch, m.ctx, &ectx, nullptr, 0, &trapped);
     } catch (const std::exception& e) {
         trapped = true;
@@ -1079,6 +1331,30 @@ bool shader_driver_runner(int drv_slot, int64_t* value, int64_t* used) {
     return !o.trapped;
 }
 
+// @entry of a program that was just installed. 0, or -2 when it trapped or declined to start.
+int run_entry() {
+    Runtime& R = g_rt;
+    Module& m = *R.mod;
+    R.held = false;
+    if (m.entry_slot < 0) return 0;
+    CallOutcome o = run_slot(m, m.entry_slot, R.setup_budget, "@entry");
+    R.last_setup_units = o.used;
+    if (o.trapped) {
+        R.entry_failed = true;
+        record_trap(o, 1);
+        return -2;
+    }
+    if (m.entry_returns_value && o.value <= 0) {
+        R.entry_failed = true;
+        R.status = kIdle;
+        append_record(R.diag, "warn", m.entry_loc.line, m.entry_loc.col,
+                      "@entry returned " + std::to_string((long long)o.value) +
+                          ": the program declined to start");
+        return -2;
+    }
+    return 0;
+}
+
 // Installs state after a successful compile (the "install" step of 2.13) and runs the entry or reload hook.
 // `cold` selects the cold-start branch. Returns the ec_load result code.
 int start_module(bool cold) {
@@ -1099,24 +1375,8 @@ int start_module(bool cold) {
     if (cold) {
         device_reset(device().host_seed);
         R.entry_failed = false;
-        if (m.entry_slot >= 0) {
-            CallOutcome o = run_slot(m, m.entry_slot, R.setup_budget, "@entry");
-            R.last_setup_units = o.used;
-            if (o.trapped) {
-                R.entry_failed = true;
-                record_trap(o, 1);
-                return -2;
-            }
-            if (m.entry_returns_value && o.value <= 0) {
-                R.entry_failed = true;
-                R.status = kIdle;
-                append_record(R.diag, "warn", m.entry_loc.line, m.entry_loc.col,
-                              "@entry returned " + std::to_string((long long)o.value) +
-                                  ": the program declined to start");
-                return -2;
-            }
-        }
-        return 0;
+        R.held = g_hold_start;
+        return R.held ? 0 : run_entry();
     }
     if (m.reload_slot >= 0) {
         CallOutcome o = run_slot(m, m.reload_slot, R.setup_budget, "@on_reload");
@@ -1132,6 +1392,15 @@ int start_module(bool cold) {
 }  // namespace
 
 // ------------------------------------------------------------------ lifecycle entry points
+#if defined(EMBER_CART_IMAGES)
+void wait_cart_image() {
+#if defined(EMBER_LOAD_HAS_THREADS)
+    if (g_rt.mod && g_rt.mod->image_job.joinable()) g_rt.mod->image_job.join();
+#endif
+}
+void set_cart_image_store(CartImageStore* s) { wait_cart_image(); g_image_store = s; }
+#endif
+
 int runtime_load_bad_length() {
     Runtime& R = g_rt;
     R.diag.clear();
@@ -1164,7 +1433,7 @@ int runtime_load(const char* src, size_t len, int flags) {
         R.last_rc = -1;
         return -1;   // the old program, its state and status are untouched
     }
-    const bool cold = (flags & 1) != 0 || !R.mod || R.entry_failed;
+    const bool cold = (flags & 1) != 0 || !R.mod || R.entry_failed || R.held;
     if (!cold) {
         const MigrateStats st = migrate(*R.mod, *nm, R.diag);
         R.kept = st.kept;
@@ -1177,6 +1446,15 @@ int runtime_load(const char* src, size_t len, int flags) {
     const int rc = start_module(cold);
     R.last_rc = rc;
     return rc;
+}
+
+void runtime_hold_start(bool on) { g_hold_start = on; }
+
+int runtime_begin() {
+    Runtime& R = g_rt;
+    if (!R.held || !R.mod) return 0;
+    device_clear_audio();
+    return R.last_rc = run_entry();
 }
 
 bool runtime_validate_source(const char* src, size_t len) {
@@ -1288,6 +1566,7 @@ int runtime_tick(int buttons, const int axes[4]) {
     Runtime& R = g_rt;
     device_clear_audio();
     if (!R.mod) return 2;
+    if (R.held && runtime_begin() != 0) return R.status == kTrapped ? 1 : 2;   // (a host that forgot to: the game starts before its first tick)
     if (R.status == kTrapped) return 1;
     if (R.status == kIdle || R.mod->tick_slot < 0) return 2;
     device_begin_tick(uint32_t(buttons), axes);
@@ -1642,6 +1921,17 @@ std::string lowered_digest(const std::vector<uint8_t>* shift) {
     std::snprintf(line, sizeof line, "fns=%zu instrs=%zu hash=%016llx", fns, instrs, static_cast<unsigned long long>(h));
     return line;
 }
+bool loaded_from_image() { return g_rt.mod && g_rt.mod->from_image; }
+#if defined(EMBER_CART_IMAGES)
+bool cart_image(std::vector<uint8_t>* out, std::string* why) { return g_rt.mod && module_to_image(*g_rt.mod, g_rt.mod->warn_text, out, why); }
+bool image_readable(const std::string& src, const std::vector<uint8_t>& bytes) {
+    DiagSink d;
+    std::unique_ptr<Module> m;
+    try { m = module_from_image(src, bytes, d); } catch (...) {}
+    g_globals_for_codegen = nullptr;
+    return m != nullptr && !jit_missing(*m);
+}
+#endif
 void set_load_threads(int n) { g_load_threads = std::clamp(n, 0, kMaxLoadThreads); }
 int load_threads_used() { return ember::console::load_threads(); }
 int jit_live_ranges() {
@@ -1659,6 +1949,16 @@ int jit_module_functions() {
 #endif
 }
 void set_jit_layout_check(bool on) { g_layout_check = on; }
+std::vector<std::string> interp_canonical(int* functions) {
+    std::vector<std::string> out;
+    if (functions) *functions = g_rt.mod ? int(g_rt.mod->thfs.size()) : 0;
+    if (g_rt.mod)
+        for (const ThinFunction& f : g_rt.mod->thfs) {
+            const std::string why = interp_canonical_reason(f, g_rt.mod->ctx.use_gc_env);
+            if (!why.empty()) out.push_back(f.name + ": " + why);
+        }
+    return out;
+}
 int function_slot(const char* name) {
     if (!g_rt.mod || !name) return -1;
     const auto it = g_rt.mod->slots.find(name);
@@ -1719,10 +2019,10 @@ static bool watch_scalar_text(const Module& m, const Type* et, const uint8_t* p,
         char b[32];
         if (et->prim == Prim::F32) {
             float f = 0; std::memcpy(&f, p, 4);
-            std::snprintf(b, sizeof b, "%g", double(f));
+            std::snprintf(b, sizeof b, "%g", numconv::one_nan(f));   // "nan" on every machine, never "-nan"
         } else if (et->prim == Prim::F64) {
             double d = 0; std::memcpy(&d, p, 8);
-            std::snprintf(b, sizeof b, "%g", d);
+            std::snprintf(b, sizeof b, "%g", numconv::one_nan(d));
         } else return false;
         *s = b;
         return true;

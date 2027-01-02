@@ -8,6 +8,8 @@
 // job.json: { "renders": [ { "name": "storm_web44", "stream": "/abs/path/stream.json", "rate": 44100,
 //              "fromTick": 600, "toTick": 1200, "evenTicks": false, "musicFirst": false, "bypassComp": false,
 //              "volume": 0.7, "seed": 1161973074, "pad": 0.1, "tail": 2.0 },
+//            (clockStep: 0.0107 plays each tick at the next step of a live page's clock, which moves by the browser's audio buffer: with evenTicks
+//             false that is how the page's notes stand; stream.mixes, from console_run --audio-mix, sets the reverb, the glue and the ducking)
 //            (every field but name, stream and rate is optional; seed defaults to 0x45424d52 = 1161973074, the seed
 //             the native port's noise buffer uses)
 //            { "name": "comp44", "type": "comp", "rate": 44100 } ] }

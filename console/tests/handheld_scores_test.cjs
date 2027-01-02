@@ -8,7 +8,7 @@ const tidy = require('../../tools/test_tmp/tidy.cjs');
 const [bin, repo] = process.argv.slice(2).map((p) => path.resolve(p));
 // One game that had its board from the start (cinder_run) and the games whose boards came later: each is run the three ways.
 // HANDHELD_SCORES_GAMES=a,b narrows a development run. The title SELECT of each opens its board.
-const GAMES = (process.env.HANDHELD_SCORES_GAMES || 'cinder_run,ember_pong,glasskey_hall,tidewatch').split(',');
+const GAMES = (process.env.HANDHELD_SCORES_GAMES || 'cinder_run,ember_pong,glasskey_hall,tidewatch,ember_brawl,wildfire_karts').split(',');
 let GAME = GAMES[0];
 let text = null;
 let asked = [];
@@ -44,10 +44,10 @@ server.listen(0, '127.0.0.1', async () => {
       check(await run(port, folder(text)) > 0, GAME + ': the same game as a file beside the program asks for its scoreboard');
       check(await run(port, folder(Buffer.concat([text, Buffer.from('// changed\n')]))) === 0, GAME + ': a changed file under the same name has no scoreboard');
     }
-    // the control: a game whose board is still dark (the par is not measured) asks for nothing, so the test can tell a board from none
-    GAME = 'ember_brawl';
+    // the control: a game that has no board by its own design asks for nothing, so the test can tell a board from none
+    GAME = 'room_404';
     text = fs.readFileSync(path.join(repo, 'console', 'carts', GAME + '.ember'));
-    check(await run(port, null) === 0, GAME + ': control: a game with its board dark asks for no scoreboard');
+    check(await run(port, null) === 0, GAME + ': control: a game without a board asks for no scoreboard');
   } catch (e) { console.log('FAIL  ' + e.message); bad++; }
   server.close();
   console.log(bad ? 'handheld_scores_test: FAIL' : 'handheld_scores_test: PASS');

@@ -98,7 +98,7 @@ void* GcHeap::alloc(size_t size, const RefMap& rm) {
     std::memset(user, 0, size);  // deterministic for tests
     try {
         m_live.insert(user);
-        if (quota) m_charges.emplace(user, Charge{std::move(quota), charged_bytes});
+        if (quota) m_charges.emplace(user, Charge{quota, charged_bytes});   // a copy: the handler below still needs it
     } catch (...) {
         m_live.erase(user);
         if (quota) store_credit(*quota, charged_bytes, 1);

@@ -446,6 +446,29 @@ void ShaderGl::vox_frame(const VoxFrame& f) {
         ++vox_calls_;
         vox_bytes_ += 16384;
       }
+    } else if (o.kind == 4) {   // the columns x0 .. x1 and z0 .. z1 of a piece: a smaller rectangle out of the same one
+      const int slot = o.row & 255, plane = (o.row >> 8) & 1, x0 = o.rows & 15, x1 = (o.rows >> 4) & 15, z0 = (o.rows >> 8) & 15, z1 = (o.rows >> 12) & 15;
+      const int qx = slot >> 4, qz = slot & 15;
+      if (f.cells && x0 <= x1 && z0 <= z1 && vox_tex_[o.copy] && vox_rows_[o.copy] >= 2048 * (plane + 1)) {
+        bind(10, vox_tex_[o.copy]);
+        g_.PixelStorei(UNPACK_ROW_LENGTH, 16384);
+        g_.TexSubImage2D(TEXTURE_2D, 0, (qz & 1) * 1024 + z0 * 64, qx * 128 + (qz >> 1) * 16 + plane * 2048 + x0, (z1 - z0 + 1) * 64, x1 - x0 + 1, kRedInteger, UNSIGNED_BYTE,
+                         f.cells + size_t((qx * 16 + x0) * 256 + qz * 16 + z0) * 64 + (plane ? size_t(4194304) : size_t(0)));
+        g_.PixelStorei(UNPACK_ROW_LENGTH, 0);
+        ++vox_calls_;
+        vox_bytes_ += (long long)(z1 - z0 + 1) * (x1 - x0 + 1) * 64;
+      }
+    } else if (o.kind == 5) {   // some rows of the map of heights, of each the same run of 16 texels (or more)
+      const int n = o.rows & 0xFFFF, k = (o.rows >> 16) & 15, m = (o.rows >> 24) & 31;
+      if (f.heights && map_tex_[o.copy] && o.row >= 0 && n > 0 && o.row + n <= kMapH && m > 0 && k + m <= 16) {
+        g_.ActiveTexture(TEXTURE0 + 10);
+        g_.BindTexture(TEXTURE_2D, map_tex_[o.copy]);
+        g_.PixelStorei(UNPACK_ROW_LENGTH, kMapW);
+        g_.TexSubImage2D(TEXTURE_2D, 0, k * 16, o.row, m * 16, n, kRGBAInteger, UNSIGNED_BYTE, f.heights + (size_t(o.row) * kMapW + size_t(k) * 16) * 4);
+        g_.PixelStorei(UNPACK_ROW_LENGTH, 0);
+        ++vox_calls_;
+        vox_bytes_ += (long long)n * m * 64;
+      }
     } else if (o.kind == 1 && f.cells && vox_tex_[o.copy] && o.row >= 0 && o.row + o.rows <= vox_rows_[o.copy]) {
       bind(10, vox_tex_[o.copy]);
       g_.TexSubImage2D(TEXTURE_2D, 0, 0, o.row, kRow, o.rows, kRedInteger, UNSIGNED_BYTE, f.cells + size_t(o.row) * kRow);

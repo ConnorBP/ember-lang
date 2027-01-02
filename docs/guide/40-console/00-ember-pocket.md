@@ -1,21 +1,22 @@
 # Ember Pocket: the retro console
 
-Ember Pocket (model EP-16) is a tiny handheld that lives in your browser. You play games on it, and you make them:
-the code of the game stands beside it, and what you change runs in the game about half a second after you stop
-typing, without starting it again. In the guide a game is also called a *cart*, as on the handhelds of old. A cart is one
-`.ember` file, or several that belong together.
+Ember Pocket is a tiny handheld that lives in your browser. You play games on it, and you make them yourself: the code of
+a game stands beside it.
 
-- **Screen:** 160 x 144 pixels, 16 colours (the console palette, or the 16 your cart picks with `palette`), drawn at a fixed 60 Hz.
-- **Sandboxed:** a cart has no files, no strings (only string literals, passed straight to a native), no
-  network and no clock. It can only call the console natives listed below and the pure `ext_math` functions.
-- **Fair:** every tick has a work budget. A runaway loop traps (stops with a message and a line number); it
-  cannot freeze the page.
+**Your first game, in four steps:**
 
-**Begin here.** The button with the game's name, over the code, opens the list of games: **New game** makes one of your
-own, and every game that comes with the console can be opened, read and changed. Good ones to begin with: `HELLO` (a short
-starter), `LAST EMBER` (a complete endless runner), `HOMEFIRE` (a cosy house-and-pet game) and `WARMLINGS` (a swap-and-merge
-puzzle with friends who live on the board). **Share** gives your game to others: as a link, or in the Market (see the
-[Market guide](12-cart-market.md)).
+1. **Make it.** Press the name of the game over the code (on a phone: **More**, then the name), then **New game**. It is yours:
+   a small spark that moves with the arrows.
+2. **Change a line.** Near the end of the code stands `cls(1);`. It paints the whole screen in colour 1, a dark night. Write
+   `cls(9);` instead.
+3. **See it.** Half a second after you stop typing the night is red. The game did not start again, it went on. A mistake does no
+   harm: the game runs on as it was, and the line under the code says what is wrong and where.
+4. **Share it.** Press **Share**, then **Copy link**: whoever has the link can play it. **Publish** puts it into the Market, where
+   everybody finds it (the [Market guide](12-cart-market.md)).
+
+After that: every game that comes with the console can be opened, read and changed. Good ones to begin with are `HELLO` (a short
+starter), `LAST EMBER` (an endless runner), `HOMEFIRE` (a cosy house-and-pet game) and `WARMLINGS` (a swap-and-merge puzzle with
+friends who live on the board).
 
 | On the page | What is there |
 |---|---|
@@ -33,6 +34,9 @@ them with the browser, but Safari keeps a Home Screen app's data apart, so move 
 **Bring in a file**. A copy of the page on another address, or one run from a dev server, is an ordinary page and not an app.
 
 ## 1. The shape of a cart
+
+In the guide a game is also called a *cart*, as on the handhelds of old. A cart is one `.ember` file, or several that belong together.
+The console is the model EP-16.
 
 ```ember
 global x: i64 = 76;
@@ -70,6 +74,14 @@ fn tick() {
 | `@on_tick` | every frame, 60 times a second | optional but expected; without it nothing runs each frame |
 
 Only one function may carry each annotation. A coroutine (`yield`) function cannot be a host entry point.
+
+### What a game has, and what it has not
+
+- **Screen:** 160 x 144 pixels, 16 colours (the console palette, or the 16 your cart picks with `palette`), drawn at a fixed 60 Hz.
+- **Sandboxed:** a cart has no files, no strings (only string literals, passed straight to a native), no
+  network and no clock. It can only call the console natives listed below and the pure `ext_math` functions.
+- **Fair:** every tick has a work budget. A runaway loop traps (stops with a message and a line number); it
+  cannot freeze the page.
 
 ### What happens when you edit
 
@@ -129,8 +141,8 @@ can set the screen's **backlight** (see `backlight` in section 3), which dims ev
 The Screen popover also holds the **Console shell** choice for the web page: Auto (the cart's `// @cart.shell:` header, see
 Cart Headers on the Cart Market page, decides), Pocket (the classic EP-16) or Plus (the EP-16+ with two analog sticks, X Y,
 L1 L2 R1 R2 and L3 R3 on screen). `?console=plus` or `?console=pocket` in the page address does the same and wins. On a
-phone held sideways the Plus shell becomes a wide handheld that fills the screen; upright it is as wide as the classic one,
-so its game screen is never smaller.
+phone held sideways both become a wide handheld that fills the screen: the picture in the middle, the buttons left and right of
+it, and the code behind the round `</>` button. Upright the Plus is as wide as the classic one, so its game screen is never smaller.
 The native app (`ember_pocket_native`, the Linux handheld and desktop build) has the same looks, drawn by the same
 shaders: it starts in Soft LCD, **F3** (or a quick **L1 + R1** press on a gamepad) cycles them, and `--display
 off|crisp|soft|glow` (or `EMBER_POCKET_DISPLAY`) picks one at start. The cell grid needs a screen scale of 3x or more.
@@ -482,7 +494,7 @@ if (lb_available() != 0 && lb_status() == 2) {
 }
 ```
 
-**One submit per finished run.** The shipped games share one overlay (`scoreboard.ember`, copied byte for byte into each cart; a cart that calls `palette(`, `palette_fade(` or `palette_set(` carries overlay v3 instead, `console/shared/scoreboard_v3.ember`, which draws every colour through `palette_ui` and shows the selected initial dark on light). It keeps a per-run latch: the cart calls `lb_ui_run_begin()` where a run starts, and `lb_ui_run_end(score, board)` once where the run ends. A score is posted only from the initials entry on the run-end screen, never during play, and a queued post closes the latch so the same run cannot post twice. A failed post (`lb_status()` is `3`) opens the latch again so A can send it once more. When a lower score than the player's own best was sent, the banner reads `YOUR BEST STAYS <best>` instead of `POSTED! RANK #n` (the server keeps the better score per tag; the overlay finds it in the entry that holds `lb_my_rank()`, so it works with any server answer; a player outside the returned list sees `SUBMITTED!`). The board shows only while `lb_available() != 0`, so offline a cart plays as before, with one exception: Warmlings' Cuddle Time beat now shows `SCORE` counting up where it showed `MOVES LEFT`, online and offline. A cart whose board is not open yet (Ember Pong, Tidewatch and Mosskeep, until their scoring is settled) shows no scoreboard hint on its title. Its draw function resets the camera, text scale, palette, light and depth mode first, and puts the ambient light back at the end.
+**One submit per finished run.** The shipped games share one overlay (`scoreboard.ember`, copied byte for byte into each cart; a cart that calls `palette(`, `palette_fade(` or `palette_set(` carries overlay v3 instead, `console/shared/scoreboard_v3.ember`, which draws every colour through `palette_ui` and shows the selected initial dark on light; a game that draws its own values, a time or a ladder, carries the copy that `console/shared/scoreboard_own.cjs` makes of v3 and says with `LB_LOW` whether the lowest value is the best one). It keeps a per-run latch: the cart calls `lb_ui_run_begin()` where a run starts, and `lb_ui_run_end(score, board)` once where the run ends. A score is posted only from the initials entry on the run-end screen, never during play, and a queued post closes the latch so the same run cannot post twice. A failed post (`lb_status()` is `3`) opens the latch again so A can send it once more. When a lower score than the player's own best was sent, the banner reads `YOUR BEST STAYS <best>` instead of `POSTED! RANK #n` (the server keeps the better score per tag; the overlay finds it in the entry that holds `lb_my_rank()`, so it works with any server answer; a player outside the returned list sees `SUBMITTED!`). The board shows only while `lb_available() != 0`, so offline a cart plays as before, with one exception: Warmlings' Cuddle Time beat now shows `SCORE` counting up where it showed `MOVES LEFT`, online and offline. A cart whose board is not open yet shows no scoreboard hint on its title. Its draw function resets the camera, text scale, palette, light and depth mode first, and puts the ambient light back at the end.
 
 ### Blocks
 
@@ -627,11 +639,11 @@ These natives (107 to 124) make a game that moves like a game and stays when you
 | `vox_unpack(src: u8[], at: i64) -> i64` | read what `vox_pack` wrote; everything is checked first, so a bad buffer changes nothing and returns -1; returns the end |
 | `vox_path(cell: i64, r: i64) -> i64` | build a walk field toward a cell: breadth first over places a body can stand, up 1 and down 3, out to `r` (1..24) blocks; bits 8..11 of `r` make cells lit above that lamp light count as walls (creatures that shun light). Returns the places reached. Charges nodes * 4 + probes |
 | `vox_toward(x: i64, y: i64, z: i64) -> i64` | the next cell (`x \| y << 8 \| z << 16`) to step to from a cell, or -1 |
-| `blob_save(data: u8[], arg: i64) -> i64` | hand bytes to the host to keep: `arg` is the slot (0..15) plus 16 times the length (at most 131,072). Returns the save number, 0 if refused. In an endless world the changed regions are made safe first (see "A save is one moment"). Charges one per 8 bytes |
-| `blob_load(dst: u8[], slot: i64) -> i64` | the stored bytes: the length, 0 for none, minus the length if `dst` is too small |
-| `blob_info(slot: i64, what: i64) -> i64` | 0 state (0 none or not readable yet, 1 writing, 2 stored, 3 failed, 4 damaged), 1 length, 2 which save |
+| `blob_save(data: u8[], arg: i64) -> i64` | hand bytes to the host to keep: `arg` is the slot (0..15) plus 16 times the length (at most 131,072). Returns the save number, 0 if refused. A length of 0 empties the slot, so `blob_save(data, slot)` without the length is a slot emptied, not a save (the log says so once). In an endless world the changed regions are made safe first (see "A save is one moment"). Charges one per 8 bytes |
+| `blob_load(dst: u8[], slot: i64) -> i64` | the stored bytes: the length, 0 for none, minus the length if `dst` is too small. Like `load` it works from the first line of `@entry` on: the console hands the stored saves over before the game starts |
+| `blob_info(slot: i64, what: i64) -> i64` | 0 state (0 none, 1 writing, 2 stored, 3 failed, 4 damaged), 1 length, 2 which save |
 | `pad_caps() -> i64` | what the player holds, from the first frame: bit 0 left stick, 1 right stick, 2 X and Y, 3 shoulders, 4 triggers, 5 a D-pad of its own, 6 stick clicks, 7 keyboard, 8 mouse, 9 touch |
-| `leaving() -> i64` | 1 while the console waits for the cart to save before closing it (the menu chord, a closed window or a hidden tab): save at once. The host runs up to 30 more ticks and stops when a save has gone through; only carts that used `blob_save` are asked |
+| `leaving() -> i64` | 1 while the console waits for the cart to save before closing it (the menu chord, a closed window or a hidden tab): save at once. The host runs up to 30 more ticks and stops when a save has gone through. See "Saving when the game is closed" below for who is asked |
 | `gpu() -> i64` | 0 when the console itself draws `@shader` functions (headless, no WebGL2, a shader that did not build, a lost context), 1 when a graphics chip does, 2 when it does but the block world is still being sent (to all three copies the chip keeps: the first start sends it three times, and 2 lasts until the third is complete, so the loading picture covers all of it and no picture of the first seconds of play carries that load). A game with its own CPU picture (`vox_draw`) asks this every tick; see the GPU shaders page |
 | `away(d: i64)` | what is drawn next stands `d` away (1/256 block, like `vox_at`): where a shader drew land nearer (it said so with `deep`), the new pixels are hidden. `away(-1)` ends it. Draws that follow with no `away` clear it again |
 | `vox_view() -> i64` | for a world a shader draws: the camera of this tick is known, so `vox_spr` and `vox_pick` work without `vox_draw`. 1 when there is a world |
@@ -653,6 +665,16 @@ These natives (107 to 124) make a game that moves like a game and stays when you
 | `thing_del(id: i64) -> i64` | removes a thing for good. Returns 1, or 0 when it was gone |
 | `thing_near(x: i64, z: i64, r: i64, kind: i64) -> i64` | lists the awake things of `kind` (0 for any) within `r` blocks of `(x, z)`, nearest first and then by id (every machine makes the same list; at most 1,024); returns how many. Read the list with `thing_nth`. Things of other kinds cost next to nothing, and a kind of which none is awake costs nothing |
 | `thing_nth(i: i64) -> i64` | the id of the `i`-th thing of the last `thing_near` (0 past the end) |
+
+#### Saving when the game is closed
+
+A cart that is closed in the middle of play is asked to save: `leaving()` is 1 for its last ticks, and `if (leaving() != 0) { blob_save(...); }` is all it needs. What it holds at that moment goes over what is stored, so the console keeps a stored save from a cart that has never looked at it (one that is closed in its menu, where nobody has pressed CONTINUE yet):
+
+- **Who is asked.** A cart that has saved with `blob_save` in this run, or has got bytes from `blob_load` in this run, or for which nothing is stored (a first world that was never saved). The last two only once it has run for a second. A cart with a stored save that it has not loaded is not asked.
+- **What it may write.** While `leaving()` is 1, `blob_save` into a slot whose stored save this run has neither loaded nor replaced returns 0, changes nothing and writes one line into the log. Each slot counts by itself: a cart that has loaded its settings and not its world can store the settings.
+- **A new game over an old save** calls `blob_save` once when it begins. From then on the slot is its own, and the save of its last ticks goes through.
+- **The save before stays for a while.** Every slot is kept in two copies. However often a cart saves in its last ticks, one copy stays the one from before the closing.
+- On the web the same happens when the tab is closed or hidden, when another game is chosen and when the game is started again. A second tab with the same game never writes its first save over one that the other tab has made meanwhile.
 
 #### Water and slag that run
 
@@ -766,7 +788,7 @@ fn look(x: i64, z: i64) -> i64 {        // one point (x, z) of a cell of 4 x 4 b
 }
 ```
 
-The console keeps a far map of 256 x 256 cells of 4 x 4 blocks round the camera (1,024 blocks wide, wrapping like the window) and fills it with your function: for each cell it calls `look` with a point of the cell (the block `cell * 4 + 2`), and the result `far(h, block)` says how high the cell is (`h` is 1 plus the y of its highest block) and which block is on top. The cells nearest the camera come first, a first rough pass (one call for each 4 x 4 cells) before the exact one, and the work of a tick is limited (`kFarTickBudget`, 50,000 units, 200,000 for one call; the same limit that stops `@land` stops it: more than 200,000 units leaves the cell empty). The function has exactly two `i64` parameters and an `i64` result, must give the same answer for the same `(x, z)`, and one cart has at most one. A cell that lies over a piece `@land` has made takes its height from the real blocks (the highest column of its 16, plants left out), so the horizon and the land never disagree; where `@land` puts something higher than your rule says (trees, towers), say so in `@far` too or the horizon will show the ground there. The sea is the water's surface (`far(SEA + 1, WATER)`), not its floor.
+The console keeps a far map of 256 x 256 cells of 4 x 4 blocks round the camera (1,024 blocks wide, wrapping like the window) and fills it with your function: for each cell it calls `look` with a point of the cell (the block `cell * 4 + 2`), and the result `far(h, block)` says how high the cell is (`h` is 1 plus the y of its highest block) and which block is on top. The cells nearest the camera come first, a first rough pass (one call for each 4 x 4 cells) before the exact one. Exact cells are made for the round that a view of 480 blocks can meet, sixteen cells of one piece after the other, so a rule that finds out once what is near a piece and remembers it does that once for sixteen cells; the corners beyond the round stay rough until the camera rests. The work of a tick is limited (`kFarTickBudget`, 50,000 units, up to 70,000 while the camera rides fast over a land whose rule is dear; 200,000 for one call; the same limit that stops `@land` stops it: more than 200,000 units leaves the cell empty). The function has exactly two `i64` parameters and an `i64` result, must give the same answer for the same `(x, z)`, and one cart has at most one. A cell that lies over a piece `@land` has made takes its height from the real blocks (the highest column of its 16, plants left out), so the horizon and the land never disagree; where `@land` puts something higher than your rule says (trees, towers), say so in `@far` too or the horizon will show the ground there. The sea is the water's surface (`far(SEA + 1, WATER)`), not its floor.
 
 `vox_see(x, y, reach)` then shows the real blocks as far as they are ready and not beyond 96 blocks, and the far map from there to `reach` (up to 480); the join is a sprinkle of the pixel's dither over 12 blocks, never a line. The reach must be a global `f32` of your cart (`global g_view: f32 = 480.0f;` and `vox_see(x, y, g_view)`), the way the console finds it. A far point is a `Hit` like any other with `h.land` 1 (a real block has 0): `h.id` is the block, `h.x`, `h.z` the cell's corner (4 times its number, counted from home as always), `h.y` its top, `h.side` 0 for the top and 1, 2 for the sides, `h.far` the distance, `h.out` the face's normal. Only the real blocks have more: `vox[x, y, z]`, `vox_clear` and the light words (`vox_light3`, `vox_glow*` answer the sky's full light and no lamp for a far point) look at the near blocks only. A cart with `@far` gets the field `land` in its default `Hit`; a `Hit` of your own must declare `land: i64`. One shader colours both: branch on `h.land` for what a far point does not have. Keep the haze's distances constant (the example's are fixed numbers), not the land that is ready, or the haze moves when the land does. Without a graphics chip (`gpu()` 0) and in a world with no `@far`, `vox_see` ends where it always did.
 
@@ -828,7 +850,7 @@ A cart can keep any number of endless worlds, each with its own number (`vox_wor
 - **A directory of its own.** One slot holds a small checked list: for each world its id, its slot, its land version, its seed, its name and the seed as the player typed it. It is written before anything else about a change of the list is. A list of a newer format is left alone: only the first world is offered then, and nothing is written over it.
 - **A block names its world, so the list is never the only witness.** The game's block in a world's slot holds the world's id, its seed, its land version, its name and the seed text. A block that does not agree with the list is refused rather than read as another world. A block of a world that no list shows (the list was never stored, both its copies are damaged, a second window of the page wrote an older one over it) puts its world back into the list at the next start. A block with no id (the world that was there before the list) belongs to that first world.
 - **The order of writes is the cart's to keep.** The host writes slots in no order of the cart's (the page paces each slot on its own, the handheld writes by the slot), so a step that depends on another waits until `blob_info` says the other is stored: an erase takes the world out of the directory, then empties its block (a `blob_save` of length 0), then calls `vox_world_erase`. The directory remembers the slot and the id of the erase until the last step is done, so a power cut between two steps is finished at the next start, and never leaves a listed world without its block.
-- **The last save of a run is never refused.** `blob_save` takes new bytes also while the save before them is being written (the console hands them over after it). A cart that skips a save of its clock while one is on its way must not skip the one before another world is chosen, and saves only when its globals hold a run of the world on the screen: SETTINGS on the title, and the window closes, is no reason to write a run that has not begun.
+- **The last save of a run is taken while another one is on its way.** `blob_save` takes new bytes also while the save before them is being written (the console hands them over after it). It is refused only for a slot whose stored save the run has not loaded (see "Saving when the game is closed"). A cart that skips a save of its clock while one is on its way must not skip the one before another world is chosen, and saves only when its globals hold a run of the world on the screen: SETTINGS on the title, and the window closes, is no reason to write a run that has not begun.
 - **A world keeps its land.** The version of the land is part of the world's record, and the cart calls `vox_land(version)` before `vox_endless` (see "A world that keeps its land" above). The player grows a world to the newest rule when they choose to. A world of a version the cart does not know (a newer cart made it) is shown and not played: it would be another land.
 - **A seed of the player's choice.** Seeds run from 0 to 1,073,741,823. Digits alone (no zero in front unless it is the only digit) up to that are the number, so the number a world shows can always be typed again; any other text, a greater number too, is a word: upper-cased, run through 32-bit FNV-1a (offset 2166136261, prime 16777619, over the bytes) and cut to its low 30 bits. So `lantern`, `LANTERN` and `Lantern` are one land (901145679) and `007` is a word, not 7. The cart's test pins a table of texts and numbers, so the rule cannot drift.
 - **An older program meets the newer store.** The first world stays in the slot it always had, byte for byte; the directory and the other worlds live in slots a program from before the list never reads or writes. It plays the first world on and leaves the rest as it found them (`cairnlight_worlds_test` runs the game as it was before the list against a store of two worlds and compares every slot).
@@ -1113,7 +1135,7 @@ A cart plays music with the music natives (`music`, `music_stop`, `music_pause`,
 `music_duck` and `music_pos`, listed under Sound above). A tune is plain text inside your cart. No audio
 files are involved.
 
-**Quick start.** Open the **Music** tab, press **Write a tune**, pick a preset and press **Play** to hear it.
+**Quick start.** Open the **Music** tab. It lists every tune of the game, also those you wrote by hand as `music(r"""tune NAME ...""")` in a function of your own: hear it, change it in place, or go to it in the code. A change goes into the text where it stands and touches nothing else; what the tool has no knob for (`pad`, `reverb`, `send`, `glue`, `duck`) it names and leaves as it is. What you hear in the tab is what the game plays. Press **New tune** (**Write a tune** in a game without music), pick a preset and press **Play** to hear it.
 Press **Insert into code** to put it in the cart. If the cart has no music yet, the box **Start it when the
 game starts** adds the calls for you: `tune_NAME();`, with the name you gave the tune, becomes the first line
 of `@entry` and of `@on_reload`. The music starts with the game and keeps playing after every edit.
@@ -1280,7 +1302,7 @@ For a complete walkthrough with runnable recipes for `vary`, multi-section tunes
   place writes those of the running cart, with its small slots, into one text file, and **Bring in worlds** takes such a file
   while that cart is open. Every world in the file takes the place of the ones the cart keeps here; the page asks
   first and puts the old ones into a file of their own. A file that is damaged, cut off or of another cart changes nothing.
-  On a handheld the worlds are the files `<game>.epw*` and `<game>.epr*` beside the game: copy all of them together.
+  On a handheld the worlds are the files `<game>.epw*` and `<game>.epr*` beside the game: copy all of them together. While the folder of the game cannot be written (a card that is mounted read-only), the handheld saves into its own saves folder and says so in its log; the game goes on from the newer save wherever it lies, also after the folder can be written again.
 - **No downloads or file picker** (some framed copies of the page): open **Copy or paste save text**. **Copy save
   text** copies the same save file as text, and **Import pasted text** reads it at the other address.
 - **Ask the browser to keep saves** asks the browser not to clear this page's data when disk space runs low. It

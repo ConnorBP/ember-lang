@@ -58,7 +58,7 @@ function page(opts) {
   const win = dom.window;
   vm.createContext(win);
   win.window = win; win.console = console;
-  for (const f of ['ide_lex.js', 'ide_sym.js', 'music_kit.js']) vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), win, { filename: f });
+  for (const f of ['ide_lex.js', 'ide_sym.js', 'music_kit.js', 'music_find.js']) vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), win, { filename: f });
   const before = Object.keys(win).concat(Object.keys(win.EP)).sort();
   vm.runInContext(fs.readFileSync(path.join(WEB, 'ide_music.js'), 'utf8'), win, { filename: 'ide_music.js' });
   const after = Object.keys(win).concat(Object.keys(win.EP)).sort();
@@ -120,6 +120,68 @@ function flat(events) { const o = []; events.forEach((e) => o.push(e[0], e[1], e
 const HEARTH = (M, seed, extra) => M.generate(Object.assign({ name: 'town', key: 5, mode: 6, mood: 'calm', tps: 10, bars: 4, seed: seed, drums: false, arp: true, lw: 1, lv: 7 }, extra || {}));
 
 // =============================================================================================================
+// every tune of a game: also the texts in functions of the author's own, in any file; heard from the list, changed in place, and nothing thrown away
+section('tunes_of_the_game', () => {
+  const M0 = page().M;
+  const t1 = M0.generate({ name: 'dawn', key: 2, mode: 0, mood: 'calm', tps: 9, bars: 4, seed: 5, drums: true, arp: true }), t2 = M0.generate({ name: 'cave', key: 9, mode: 5, mood: 'tense', tps: 7, bars: 2, seed: 8, drums: false, arp: false });
+  const ind = (t, by) => M0.printText(t).replace(/\n$/, '').split('\n').join('\n' + by);
+  const src = '@entry\nfn boot() -> i64 {\n    play_day();\n    return 1;\n}\nfn play_day() {\n    // the tune of the day\n    music(r"""' + ind(t1, '      ') + '\n    """, 15);\n}\n@on_tick\nfn tick() {\n    if (deep) { music_cue(r"""' + ind(t2, '') + '"""); }\n}\n';
+  const other = 'fn elsewhere() {\n    music(r"""' + ind(Object.assign({}, t2, { name: 'attic' }), '') + '""");\n}\n';
+  const P = page({ src: src, caret: 0 }), files = { 'parts.ember': other }, opened = [];
+  P.host.otherFiles = () => Object.keys(files).map((p) => ({ path: p, text: files[p] }));
+  P.host.openFile = (path, then) => { opened.push(path); const was = P.ta.value; P.ta.value = files[path]; delete files[path]; files['main.ember'] = was; P.ext.version++; then(); };
+  P.host.goTo = (path, line) => { opened.push(path + ':' + line); };
+  P.mount().show();
+  const items = () => P.dom.byClass(P.root, 'mk-item'), of = (i, c) => P.dom.byClass(items()[i], c)[0], home = () => / mk-at-home/.test(P.root.className);
+  assert(home(), 'the tab begins with the tunes');
+  eq(items().map((x) => P.dom.byClass(x, 'mk-item-t')[0].textContent.split(' - ')[0]), ['dawn', 'cave', 'attic'], 'three tunes, in the order of the code, the open file first');
+  eq([0, 1, 2].map((i) => of(i, 'mk-item-in').textContent), ['in play_day()', 'in tick()', 'in elsewhere()'], 'and where each is played');
+  eq(of(2, 'mk-item-file').textContent, 'parts.ember', 'with the file it stands in');
+  click(P, of(0, 'mk-goto')); eq(opened.pop(), ':' + (src.slice(0, src.indexOf('tune dawn')).split('\n').length), 'In the code goes to its line');
+  // heard from the list: the desk keeps what it had
+  const desk = laneRows(P);
+  click(P, of(1, 'mk-hear'));
+  eq(P.rec.hold, [true], 'it plays (the game waits)'); assert(home(), 'the list stays');
+  eq(of(1, 'mk-hear').getAttribute('aria-pressed') + of(0, 'mk-hear').getAttribute('aria-pressed'), 'truefalse', 'its button says so');
+  click(P, of(1, 'mk-hear')); eq(P.rec.hold, [true, false], 'a second press stops it'); eq(laneRows(P), desk, 'and the desk holds what it held');
+  // changed in place: only the text between the quotes, its lines as far in as before
+  click(P, of(0, 'mk-open')); assert(!home(), 'Change opens the desk'); eq(laneRows(P), rowsOf(t1), 'with that tune'); eq(sel(P, 'Name').value, 'dawn', 'and its name');
+  click(P, btn(P, 'Update in code')); eq(P.applied.length, 0, 'untouched: nothing is written');
+  setSel(P, 'Tempo', 12); click(P, btn(P, 'Update in code'));
+  const want = src.replace(ind(t1, '      '), ind(Object.assign({}, t1, { tps: 12 }), '      '));
+  eq(P.ta.value, want, 'the tempo is changed in the text of play_day and nothing else'); assert(/Changed dawn in play_day/.test(resultText(P)), resultText(P));
+  P.ext.undo(); eq(P.ta.value, src, 'one Undo takes it back'); P.ext.redo();
+  setSel(P, 'Tempo', 8); click(P, btn(P, 'Update in code')); assert(/tps 8 /.test(P.ta.value) && !/tps 12 /.test(P.ta.value), 'a second change goes to the same place');
+  // a tune of another file: its file is opened, then the text there is changed
+  click(P, btn(P, 'All tunes')); assert(home(), 'All tunes leads back'); click(P, of(2, 'mk-open')); setSel(P, 'Tempo', 15); click(P, btn(P, 'Update in code'));
+  eq(opened, ['parts.ember'], 'the file it stands in is opened'); assert(/^fn elsewhere/.test(P.ta.value) && /tune attic tps 15 /.test(P.ta.value), 'and changed there');
+  // what was changed and not written is set aside when another is opened, and can be taken up again
+  setSel(P, 'Tempo', 5); click(P, btn(P, 'All tunes')); assert(/attic.*not in the code yet/.test(items()[0].textContent), 'the list says what is not in the code: ' + items()[0].textContent);
+  click(P, btn(P, 'New tune')); eq(sel(P, 'Name').value, 'town', 'a new tune has a free name'); assert(btn(P, 'Insert into code'), 'and is put in');
+  click(P, btn(P, 'All tunes')); click(P, P.dom.byClass(P.root, 'mk-parked')[0].children.filter((e) => e.textContent === 'Go on')[0]);
+  eq([sel(P, 'Name').value, sel(P, 'Tempo').value], ['attic', '5'], 'Go on brings back the one that was set aside');
+  // the control: the code was changed by hand in the meantime: nothing is overwritten
+  P.ta.value = P.ta.value.replace('tps 15', 'tps 14'); P.ext.version++; const by = P.ta.value;
+  click(P, btn(P, 'Update in code')); eq(P.ta.value, by, 'control: a text that is no longer the one that was opened is not written over'); assert(/changed in the code in the meantime/.test(resultText(P)), resultText(P));
+  P.ui.destroy();
+  // a game without a tune: what one is, and one button
+  const E = page(); E.mount().show(); assert(!E.dom.byClass(E.root, 'mk-empty')[0].hidden, 'no tune: the tab says what one is'); click(E, btn(E, 'Write a tune')); assert(!/ mk-at-home/.test(E.root.className), 'and its button opens the desk'); E.ui.destroy();
+  // words this tool has no knob for (an agent writes them, the game plays them): the tune opens, they are named, and one changed note is one changed letter of the code
+  const rich = '@on_tick\nfn tick() {}\nfn storm_song() {\n    music(r"""tune gale tps 9 key D mode dorian lead pulse 9 pad saw\n      reverb 8 5 4\n      glue warm 11\n      lead 3...4...5.......\n      pad  0...............\n      chords 0\n    """);\n}\n';
+  const G = page({ src: rich }); G.mount().show(); const gi = G.dom.byClass(G.root, 'mk-item')[0];
+  assert(/^gale - 1 bar/.test(G.dom.byClass(gi, 'mk-item-t')[0].textContent) && !G.dom.byClass(gi, 'mk-badge').length, 'a tune with reverb, glue and a pad is listed without a complaint: ' + gi.textContent);
+  click(G, G.dom.byClass(gi, 'mk-open')[0]); const also = G.dom.byClass(G.root, 'mk-also')[0];
+  assert(!also.hidden && /^Also in this tune: a pad \(saw 6\), reverb 8 5 4, glue warm 11\./.test(also.textContent), 'and opened, with what the tool has no knob for: ' + also.textContent);
+  const l0 = lane(G, 0); l0.value = l0.value.replace('5', '6'); G.dom.fire(l0, 'input', {}); click(G, btn(G, 'Update in code'));
+  eq(G.ta.value, rich.replace('3...4...5', '3...4...6'), 'one note changed is one letter of the code changed'); G.ui.destroy();
+  // a block of this tool that was changed by hand until it is no longer one: its tune still opens
+  const handed = M0.print(t2).replace('""");', '""");\n    music_volume(9);'), H = page({ src: handed }); H.mount().show(); const hi = H.dom.byClass(H.root, 'mk-item');
+  eq([hi.length, H.dom.byClass(hi[0], 'mk-open')[0].disabled, H.dom.byClass(hi[0], 'mk-item-in')[0].textContent], [1, false, 'in tune_cave()'], 'a block with a line more in it is a tune in a function'); H.ui.destroy();
+  // a text that is not a tune the console takes is listed with what is wrong, and cannot be opened
+  const B = page({ src: 'fn a() { music(r"""tune odd tps 999\nlead x"""); }\n' }); B.mount().show(); const bi = B.dom.byClass(B.root, 'mk-item')[0];
+  assert(/^odd/.test(bi.textContent.replace(/^Hear/, '')) && /cannot be read: line/.test(bi.textContent) && B.dom.byClass(bi, 'mk-open')[0].disabled, 'a broken text is shown as broken: ' + bi.textContent); B.ui.destroy();
+});
+
 section('load_and_mount', () => {
   const P = page();
   eq(P.added, ['MusicUI'], 'keys added by loading ide_music.js');
@@ -782,19 +844,19 @@ section('palette_and_theme', () => {
     E.panel.open = true; E.panel.fire();
     eq(E.calls.loads, ['music_kit.js'], 'music_kit.js first');
     E.panel.open = false; E.panel.fire();
-    E.pending.shift().res(); await tick();
-    eq(E.calls.loads, ['music_kit.js', 'ide_music.js'], 'then ide_music.js');
+    for (let i = 0; i < 3; i++) { E.pending.shift().res(); await tick(); }
+    eq(E.calls.loads, ['music_kit.js', 'music_find.js', 'music_ear.js', 'ide_music.js'], 'then music_find.js, music_ear.js and ide_music.js');
     E.pending.shift().res(); await tick();
     eq([E.calls.mount, E.calls.show], [1, 0], 'mounted once, show() NOT called after a close during the load');
     E.panel.open = true; E.panel.fire();
-    eq([E.calls.mount, E.calls.show, E.calls.loads.length], [1, 1, 2], 'reopen: show once, nothing loaded again');
+    eq([E.calls.mount, E.calls.show, E.calls.loads.length], [1, 1, 4], 'reopen: show once, nothing loaded again');
     E.panel.open = false; E.panel.fire();
     eq(E.calls.hide, 1, 'close hides');
     // 2. open and stay open: show after the load; a second toggle during the load loads nothing twice
     E = env();
     E.panel.open = true; E.panel.fire(); E.panel.fire();
-    E.pending.shift().res(); await tick(); E.pending.shift().res(); await tick();
-    eq([E.calls.loads.length, E.calls.mount, E.calls.show], [2, 1, 1], 'load once, show once');
+    for (let i = 0; i < 4; i++) { E.pending.shift().res(); await tick(); }
+    eq([E.calls.loads.length, E.calls.mount, E.calls.show], [4, 1, 1], 'load once, show once');
     // 3. a load failure shows the message and allows a retry
     E = env();
     E.panel.open = true; E.panel.fire();

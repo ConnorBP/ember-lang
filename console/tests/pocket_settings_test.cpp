@@ -40,10 +40,10 @@ int main() {
         StoredSettings none = load_settings(path, &f);
         CHECK(!none.volume && !none.look && !none.border && !none.calm && !none.speed, "a missing file holds nothing");
         StoredSettings s;
-        s.volume = 3; s.look = "glow"; s.border = "handheld"; s.calm = true; s.speed = false;
+        s.volume = 3; s.look = "glow"; s.border = "handheld"; s.calm = true; s.speed = false; s.glow = "try";
         CHECK(save_settings(path, s, f), "save");
         StoredSettings r = load_settings(path);
-        CHECK(r.volume == 3 && r.look == "glow" && r.border == "handheld" && r.calm == true && r.speed == false, "round trip: %s", slurp(path).c_str());
+        CHECK(r.volume == 3 && r.look == "glow" && r.border == "handheld" && r.calm == true && r.speed == false && r.glow == "try", "round trip: %s", slurp(path).c_str());
         CHECK(!fs::exists(path + ".new"), "the second file is gone after the rename");
     }
     // unknown lines are kept, in their place, through a change
@@ -59,9 +59,9 @@ int main() {
     }
     // invalid values: that choice only has its default
     {
-        put(path, "volume=11\nlook=neon\nborder=full\ncalm=2\nspeed=1\n");
+        put(path, "volume=11\nlook=neon\nborder=full\ncalm=2\nspeed=1\nglow=maybe\n");
         StoredSettings r = load_settings(path);
-        CHECK(!r.volume && !r.look && r.border == "full" && !r.calm && r.speed == true, "one bad value does not spoil the others");
+        CHECK(!r.volume && !r.look && r.border == "full" && !r.calm && r.speed == true && !r.glow, "one bad value does not spoil the others");
     }
     // a damaged file: the defaults for everything, and the next write replaces it
     {

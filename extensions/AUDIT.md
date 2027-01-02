@@ -110,7 +110,7 @@ to register.
 | `vec4` | Add/Sub/Mul/Eq | `n_vec4_*` | **general-purpose** | → `ember_ext_vec` |
 | `quat` | Add/Sub/Mul(Hamilton)/Eq | `n_quat_*` | **general-purpose** | → `ember_ext_quat` |
 | `mat4` | Mul(4×4)/Eq | `n_mat4_*` | **general-purpose** | → `ember_ext_mat` |
-| `string` | Add(concat)/Eq | `n_string_concat`/`n_string_eq` | **general-purpose** | → `ember_ext_string` |
+| `string` | Add(concat)/Eq/Lt/Le/Gt/Ge (order of the bytes) | `n_string_concat`/`n_string_eq`/`n_string_lt`/`_le`/`_gt`/`_ge` | **general-purpose** | → `ember_ext_string` |
 
 ## build_shader_natives (shader_api.cpp) - all cheat-specific (render), stay in prism
 

@@ -1034,11 +1034,12 @@ cursor(20, 128); text("SEL:REFRESH   B:BACK");
 light(-1);
 }
 
+// The line that says what SELECT does on a title. Its plate is 65 x 9 in the middle of the screen; the game says how far down, where nothing else stands.
 fn lb_ui_draw_hint(y: i64) {
 if (lb_available() == 0) { return; }
-color(0); rect(24, y, 112, 9);
-color(14); rectb(24, y, 112, 9);
-color(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+color(0); rect(47, y, 65, 9);
+color(14); rectb(47, y, 65, 9);
+color(14); cursor(52, y + 2); text("SELECT: SCORES");
 }
 // --- end import: scoreboard.ember ---
 // Romi's sprite bank (ids 0..15)
@@ -3046,16 +3047,16 @@ if (id == 0) { ui_menu_row("NEW GAME", y, sel); }
 else if (id == 1) { ui_menu_row("CONTINUE", y, sel); }
 else { ui_menu_row("OPTIONS", y, sel); }
 }
-lb_ui_draw_hint(89 + 9 * n);
+lb_ui_draw_hint(91 + 9 * n);
 if (!sv_has_progress()) {
 ui_panel(30, 122, 100, 13, DUSK);
 ui_text_c("UP DOWN: CHOOSE   A: GO", 126, MIST);
 }
 if (sv_has_progress()) {
-ui_panel(48, 125, 64, 13, DUSK);
-ui_star(53, 128, true);
+ui_panel(48, 129, 64, 13, DUSK);
+ui_star(53, 132, true);
 color(FROST);
-cursor(63, 130);
+cursor(63, 134);
 num(sv_total_stars());
 text("/12 STARS");
 }
@@ -4023,4 +4024,4 @@ draw_current();
 ui_fade_draw();
 }
 // --- end import: modes.ember ---
-// --- indentation left out (1:db2fc070:) ---
+// --- indentation left out (1:52158e3b:) ---

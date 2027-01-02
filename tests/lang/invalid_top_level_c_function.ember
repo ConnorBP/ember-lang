@@ -1,0 +1,2 @@
+// expect-error: a function is declared with `fn`: write `fn name(a: i64) -> i64 { ... }`
+int main() { return 0; }

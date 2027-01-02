@@ -158,6 +158,13 @@ case "$LOOK" in off|crisp|soft|glow) ;; *) echo "warning: ignoring EMBER_POCKET_
 BORDER_ARGS=(); if [ -n "${EMBER_POCKET_BORDER:-}" ]; then BORDER_ARGS=(--border "$BORDER"); fi
 LOOK_ARGS=(); if [ -n "${EMBER_POCKET_DISPLAY:-}" ]; then LOOK_ARGS=(--display "$LOOK"); fi
 
+# emberpocket/ember.conf, a setting a line, is READ, never run, and only EMBER_JIT_LEVEL=0, 1 or 2 counts here: how the machine code of the games is
+# written (0: the careful way, slower). A file written on a PC (CR LF line ends, a BOM) is fine.
+if [ -f "$GAMEDIR/ember.conf" ]; then
+  LEVEL="$(tr -d '\r' < "$GAMEDIR/ember.conf" | sed -n -e '1s/^\xef\xbb\xbf//' -e 's/^[[:space:]]*EMBER_JIT_LEVEL[[:space:]]*=[[:space:]]*\([012]\)[[:space:]]*$/\1/p' | tail -n 1)"
+  if [ -n "$LEVEL" ]; then export EMBER_JIT_LEVEL="$LEVEL"; echo "ember.conf: EMBER_JIT_LEVEL=$LEVEL"; fi
+fi
+
 pm_platform_helper "$GAMEDIR/ember_pocket_native"
 "$GAMEDIR/ember_pocket_native" \
   --fullscreen \
@@ -236,6 +243,12 @@ Adding Games:
 Saves:
   Stored beside the games in emberpocket/scripts/: <game>.epsav, and for the block games <game>.epw* and <game>.epr* files.
   Saves of the games built into the program lie in emberpocket/saves/builtin/. Keep these folders when you replace or back up.
+
+A game closes by itself or shows faults it has nowhere else?
+  Make a text file emberpocket/ember.conf with the line
+    EMBER_JIT_LEVEL=0
+  The games then run with the careful machine code: slower, the same games. Delete the file to go back. (A game that crashed once is
+  started that way by itself.)
 EOF
 
 if [ "$STAGE_ONLY" -eq 1 ]; then

@@ -11,7 +11,11 @@
 
   var KINDS = [['ARCADE', 'Arcade'], ['ACTION', 'Action'], ['PUZZLE', 'Puzzle'], ['RPG', 'Role playing'], ['MUSIC', 'Music'], ['TOOL', 'Tool'], ['DEMO', 'Demo'], ['GAME', 'Something else']];
   var MAX_TITLE = 32, MAX_LINE = 140, MAX_AUTHOR = 20, MAX_BYTES = 1048576;
-  function kindWord(tag) { var k = KINDS.filter(function (x) { return x[0] === tag; })[0]; return k ? k[1] : String(tag || ''); }
+  // a kind in words; one that is not on the list (an older game, a tool of somebody's own) is written as the others are: FIGHTING, fighting -> Fighting
+  function kindWord(tag) {
+    var t = String(tag || '').trim(), k = KINDS.filter(function (x) { return x[0] === t.toUpperCase(); })[0], w = t.replace(/[_-]+/g, ' ').trim().toLowerCase();
+    return k ? k[1] : w.charAt(0).toUpperCase() + w.slice(1);
+  }
 
   // ---- what is worked out -------------------------------------------------------------------------------------------
   // The Market's letters are plain ones (the handheld's font has no others): accents go, curly quotes and long dashes become straight and short ones.
@@ -59,6 +63,9 @@
     [/^official cart (requires|can only be updated with)/, function (a) { return a.title + ' is a game of the Ember Pocket team. Give yours another title.'; }, 'title'],
     [/^(invalid Ed25519 signature|an official release must also be signed|official carts require admin|bootloader releases require)/, 'Official games are not published from this page: they are signed first, with the signing tool.'],
     [/^a community cart of this name is in the store behind/, 'A player\'s game of the same name stands behind this one. Take that one off in Admin first, then publish.'],
+    [/^a cart may have (\d+) shaders, this one has \d+$/, 'A game may have $1 shaders, and this one has more. Join some of them, or take out the ones it does not use.'],
+    [/^names that begin with two underscores are .*: (__\w*)$/, 'The name $1 in the code belongs to the console. Give it a name without the two lines in front, then publish again.'],
+    [/^this agent pass may publish only the game "([^"]*)", as a game$/, 'This yes was given for the game $1 only. Ask for a new one for this game.'],
     [/^cart slug is owned by another author$/, function (a) { return 'Somebody else has a game called ' + a.title + '. Give yours another title.'; }, 'title'],
     [/^this name is kept for a game of the site/, function (a) { return a.title + ' comes with Ember Pocket. Give yours another title.'; }, 'title'],
     [/^this name was used by another cart/, function (a) { return 'There was another game called ' + a.title + ' before. Give yours another title.'; }, 'title'],
@@ -313,7 +320,8 @@
       // ---- the foot: one button that says what happens ----
       var foot = d.foot(), said = h('p', 'pb-said'); said.setAttribute('role', 'status');
       var main = U.btn('Publish', 'main', go); main.dataset.act = 'publish';
-      foot.appendChild(said); foot.appendChild(main);
+      var how = h('p', 'pb-how'); how.hidden = true;             // what the button will do to somebody who is not signed in
+      foot.appendChild(said); foot.appendChild(how); foot.appendChild(main);
       function say(t, kind) { said.textContent = t || ''; said.className = 'pb-said' + (kind ? ' is-' + kind : ''); }
       function mark(key, text) {
         var err = d.card.querySelector('#pb-' + key + '-err'), input = d.card.querySelector('[data-field="' + key + '"]');
@@ -349,6 +357,8 @@
         facts.textContent = 'Version ' + sayVersion(n.version) + '. ' + (bundled.included.length === 1 ? '1 file' : bundled.included.length + ' files') + ', ' + about().kb + ' KB.' + (a.user ? ' Published as ' + a.user.handle + '.' : '');
         main.textContent = busy ? 'Publishing...' : !a.online ? 'Try again' : a.user ? (o ? 'Publish update' : 'Publish') : 'Sign in to publish';
         main.disabled = busy || (a.online && !a.user && !a.providers.length);
+        how.hidden = !(a.online && !a.user && a.providers.length);
+        how.textContent = how.hidden ? '' : 'You sign in with ' + a.providers.map(function (p) { return p.name; }).join(' or ') + '. What you wrote here stays.';
         if (!said.textContent) {
           if (!a.online) say(OFFLINE.replace('press the button again', 'try again when you are'), 'bad');
           else if (!a.user && !a.providers.length) say('Nobody can sign in on this site, so it cannot publish. Under Details you can save the game as a Market file.', 'bad');

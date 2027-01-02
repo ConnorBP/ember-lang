@@ -312,6 +312,7 @@ RunOutcome run_v5_roundtrip(const std::string& src, uint8_t string_xor_key,
 
     EmLoadPolicy pol;
     pol.allow_raw_x86 = false;
+    pol.allow_unsigned_ir = true;
     LoadedModule lm;
     std::string lerr;
     if (!load_em_bytes(em_bytes.data(), em_bytes.size(), lm, &lerr,

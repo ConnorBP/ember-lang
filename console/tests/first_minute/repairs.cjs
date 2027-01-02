@@ -195,7 +195,7 @@ module.exports = {
         const dark = count(g.fb(), l.x - 2, l.y - 1, l.x2 + 2, l.y + 6, 0), area = (l.x2 + 4 - l.x) * 7;
         return dark > area * 0.5 || 'the ground behind it is not one dark colour (' + dark + ' of ' + area + ')';
       },
-      control: [['    if (st <= 0) { color(VOID); rect(36, 100, 88, 9); }\n', '']],
+      control: [['    color(VOID);\n    rect(36, 100, 88, 9);      // the works run behind this line\n', '']],
     },
   },
   iron_crater: {

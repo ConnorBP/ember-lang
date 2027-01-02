@@ -1,0 +1,46 @@
+// LOOK: sunset over a city.   Use: import "sunset.ember";
+//   boot():  sunset_palette();       every tick, BEFORE you draw the player and things:  sunset_draw(0);
+// The argument is the camera's x in pixels: the skyline slides past it (far buildings slower), 0 for a screen that stays.
+// Colours 0..9 are the look's (sky, sun, skyline); 10..15 are yours. Cost: one full-screen shader.
+
+global sunset_t: f32 = 0.0;
+global sunset_cam: f32 = 0.0;
+
+fn sunset_palette() {
+    palette("2a1040 5a1a5a 9a2a5a d44a4a f0783a ffa83c ffd670 fff2b8 1a0c2c 2e1438 4a1c48 ffe08a ffffff 8fd0f0 ff9a5a 0a0614");
+}
+
+// a skyline: blocks of 6 to 14 pixels, each of its own height; layer 0 is near and dark, layer 1 far and lighter
+@shader
+fn sunset_scene(x: f32, y: f32) -> i64 {
+    let sx: f32 = 72.0 - x;
+    let sy: f32 = 56.0 - y;
+    let d: f32 = length(vec2(sx, sy));
+    // the sun: a disc with a bright rim, then a halo
+    if (d < 15.0) { return lit(d < 11.0 ? 7 : 6, 100); }
+    // a far row of buildings, then a near row
+    let fx: f32 = x + sunset_cam * 0.3;
+    let nx: f32 = x + sunset_cam * 0.7;
+    let fh: f32 = 88.0 - (hash((fx / 9.0) as i64, 1) % 22) as f32;
+    let nh: f32 = 104.0 - (hash((nx / 13.0) as i64, 2) % 30) as f32;
+    if (y > nh) {
+        let wx: i64 = (nx as i64) % 13;
+        let wy: i64 = ((y - nh) as i64) % 7;
+        let lit_window: bool = wx > 2 && wx < 10 && wy > 1 && wy < 5 && hash((nx / 13.0) as i64, ((y - nh) / 7.0) as i64, 3) % 3 == 0;
+        return lit_window ? lit(11, 90) : lit(15, 100);
+    }
+    if (y > fh) { return lit(10, 100); }
+    // the sky: bands from violet (top) to gold (at the horizon), the sun's glow lifting the colours near it
+    let h: f32 = clamp(y / 90.0 + 0.45 - clamp(d / 160.0, 0.0, 0.3) * 0.5, 0.0, 1.0);
+    let band: i64 = (h * 6.0) as i64;
+    let mix_up: f32 = h * 6.0 - band as f32;
+    let dither_up: bool = mix_up > dither(x, y);                      // the ordered dither: no visible bands
+    let c: i64 = band + (dither_up ? 1 : 0);
+    return lit(clamp(c, 0, 6), 100);
+}
+
+fn sunset_draw(cam: i64) {
+    sunset_cam = cam as f32;
+    sunset_t += 0.01;
+    shade(sunset_scene);
+}

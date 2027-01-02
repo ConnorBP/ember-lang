@@ -199,7 +199,7 @@ static void n_print_i64(int64_t v) {
 
 static void n_print_f64(double v) {
     char buf[64];
-    int n = std::snprintf(buf, sizeof(buf), "%g", v);
+    int n = v != v ? std::snprintf(buf, sizeof(buf), "nan") : std::snprintf(buf, sizeof(buf), "%g", v);   // never "-nan": the sign is the processor's
     if (n > 0) std::fwrite(buf, 1, static_cast<size_t>(n), stdout);
 }
 

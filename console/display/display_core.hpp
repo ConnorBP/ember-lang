@@ -41,6 +41,10 @@ void build_lut(const uint8_t pal64[64], const PresetDef& P, int floor, uint8_t o
 extern const uint8_t kDefaultGlow[32];
 // EPD.gauss9: [w0..w4] of the 9-tap kernel, normalised over -4..4.
 void gauss9(double sigma, double out[5]);
+// EPD.haloTable: the weights of the halo's level 2 for P2 and P3, 12 x 112 RGBA, two 16-bit weights a texel (display.js says what stands where).
+constexpr int kHaloTableW = 12, kHaloTableH = 112;
+constexpr double kHaloLevel2 = 0.96;   // display.js LEVEL2
+void halo_table(double sig1, double sig2, uint8_t out[kHaloTableW * kHaloTableH * 4]);
 // EPD.gapEff: the cell gap scaled so its mean cost is the 6x cost at every scale; off below 3x.
 double gap_eff(double gap, int s);
 
@@ -64,18 +68,12 @@ struct DrawState {
   double glow = 1.0;     // Calm scales the bloom gains (0.5)
   double gain = 1.0;     // Calm flash gain
 };
-struct BlurPass {        // display.js blur(src, dst, ox, oy, w)
-  double off_x = 0, off_y = 0;
-  int dst_w = 0, dst_h = 0;
-  double w0 = 0, w[4] = {0, 0, 0, 0};
-};
 struct PassPlan {
-  bool bloom = false, wide = false;
-  // P0 cells 160x144, [P1 (emit into A 80x72), P2 A->B, P3 B->A, [P4 A->C 40x36, P5 C->D when wide], P6 halo 80x72 when bloom], P7 the
-  // window. n_blur = 0, 2 or 4 (P2..P5).
-  int n_blur = 0;
-  BlurPass blur[4];
-  // the cell uniforms of P0 and P1, and what P0, P6 and P7 derive theirs from (DisplayGl::draw)
+  // The passes (display.js draw()): P1 first (240x144: the cells, and with a halo the emission beside them), with a halo P2 across (120x72, or its left 80 columns without level 2) and P3 down
+  // (the halo), then P4 the window.
+  bool bloom = false, wide = false;                  // a halo; a halo with level 2
+  double w1[5] = {0, 0, 0, 0, 0}, w2[5] = {0, 0, 0, 0, 0};   // the blurs of both levels (gauss9)
+  // the cell uniforms of P1, and what P3 and P4 derive theirs from (DisplayGl::draw)
   double u_level = 0, u_plane = 0, u_s = 0, u_h = 0, u_fx = 0, u_gain = 1, u_gap = 0, u_vig = 0, u_k1 = 0, u_k2 = 0;
 };
 // display.js draw(): `eff` is the look's preset at the ladder's level (effective_preset), floor is unused by the plan itself

@@ -4,8 +4,9 @@
 // follow what the store holds. Pure rules over a localStorage-like object (getItem, setItem, removeItem, key, length): no page, no IndexedDB. app.js uses it;
 // console/tests/blob_leave_test.cjs checks it (console/tests/blob_leave_page_test.cjs checks the wiring).
 //
-// An entry (key: <base>ls:<slot>, base = the page's prefix + "blob:" + the game's id + ":") is the JSON text {"v":1,"c":counter,"n":length,"k":crc32,"p":line,"b":base64}. The
-// counter is the number the save has in the store (what blobPut writes).
+// An entry (key: <base>ls:<slot>, base = the page's prefix + "blob:" + the game's id + ":") is the JSON text {"v":1,"c":counter,"n":length,"k":crc32,"p":line,"f":from,"b":base64}. The
+// counter is the number the save has in the store (what blobPut writes). from: the number of the first save the game made while this page was being left (0 or missing: not known); when
+// the store's newest copy is one of those, the entry takes its place there, and the copy from before the leaving stays.
 //
 // The line: [[counter, crc32], ...], what the store may hold when this entry is the next save of the same game: what it held when the page read it ([0, 0]: nothing) and every save the
 // page has given to it since. A number alone does not say "newer": another tab, an older version of this page or an import (whose saves count from 1) may have saved after this
@@ -34,8 +35,8 @@
   function u32(v) { return typeof v === 'number' && (v >>> 0) === v; }
   function key(base, slot) { return base + 'ls:' + slot; }
   // crc: the checksum when the caller has it already
-  function encode(counter, bytes, line, crc) { return JSON.stringify({ v: VERSION, c: counter, n: bytes.length, k: crc === undefined ? crc32(bytes) : crc, p: line, b: toText(bytes) }); }
-  // the entry a text holds ({ counter, crc, line, bytes }), or null when it does not check out (damaged, cut, from another version)
+  function encode(counter, bytes, line, crc, from) { return JSON.stringify({ v: VERSION, c: counter, n: bytes.length, k: crc === undefined ? crc32(bytes) : crc, p: line, f: from || 0, b: toText(bytes) }); }
+  // the entry a text holds ({ counter, crc, line, bytes, from }), or null when it does not check out (damaged, cut, from another version)
   function decode(text) {
     try {
       const o = JSON.parse(text);
@@ -43,7 +44,7 @@
       if (!Array.isArray(o.p) || o.p.length < 1 || o.p.length > LINE || !o.p.every(function (x) { return Array.isArray(x) && x.length === 2 && u32(x[0]) && u32(x[1]); })) return null;
       const u = toBytes(o.b);
       if (u.length !== o.n || crc32(u) !== o.k) return null;
-      return { counter: o.c, crc: o.k, line: o.p, bytes: u };
+      return { counter: o.c, crc: o.k, line: o.p, bytes: u, from: u32(o.f) ? o.f : 0 };
     } catch (e) { return null; }
   }
   function slotOk(slot) { return (slot >>> 0) === slot && slot < SLOTS; }
@@ -58,7 +59,7 @@
   // ---- the line (a list the page keeps for each slot it plays) ----
   function pair(rec) { return rec ? [rec.counter, rec.crc] : [0, 0]; }   // rec: { counter, crc }, or null for a store that holds nothing
   function lineAdd(line, rec) { line.push(pair(rec)); if (line.length > LINE) line.shift(); return line; }
-  // Put the saves of one leave there, parts: [{ slot, counter, bytes, line, crc }], all of them or none. true: they are there. false: they are not, and none of the game's slots has
+  // Put the saves of one leave there, parts: [{ slot, counter, bytes, line, crc, from }], all of them or none. true: they are there. false: they are not, and none of the game's slots has
   // an entry any more (one that stayed from an earlier leave would stand beside slots of a later moment). Never throws, never removes a key of anything else.
   // A slot whose entry holds this very save already keeps it (the page leaves twice: hidden, then closed).
   function putAll(ls, pageBase, base, parts) {
@@ -74,7 +75,7 @@
         const m = was === null ? null : /^\{"v":1,"c":(\d+),"n":(\d+),"k":(\d+),/.exec(was);
         mine[k] = true;
         if (m && +m[1] === p.counter && +m[2] === p.bytes.length && +m[3] === crc) { chars += was.length; continue; }
-        const text = encode(p.counter, p.bytes, p.line, crc);
+        const text = encode(p.counter, p.bytes, p.line, crc, p.from);
         chars += text.length; todo.push([k, text]);
       }
       if (ok) keysOf(ls, pageBase).forEach(function (k) { if (!mine[k]) chars += (ls.getItem(k) || '').length; });

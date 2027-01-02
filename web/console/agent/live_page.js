@@ -127,6 +127,13 @@
         return rc;
       };
     });
+    wrap('_ec_begin', function (orig) {   // the @entry of a game that waited for its saves (ec_hold_start)
+      return function () {
+        var rc = orig.apply(M, arguments);
+        if (rc === -2 && rec) { rec.entryFailed = true; stopped_at('start'); }
+        return rc;
+      };
+    });
     wrap('_ec_reset', function (orig) {
       return function () {
         var before = savesNow();

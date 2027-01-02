@@ -6,7 +6,7 @@
 #
 # Build the binary first with the old-glibc toolchain (glibc 2.28 sysroot):
 #   cmake -G Ninja -DCMAKE_TOOLCHAIN_FILE=console/linux/toolchain-aarch64-rk3326-oldglibc.cmake -DCMAKE_BUILD_TYPE=Release \
-#         -DEMBER_BUILD_VST3=OFF -DEMBER_BUILD_LINUX_CONSOLE=ON -B build_ans13 && cmake --build build_ans13 --target ember_pocket_native
+#         -DEMBER_BUILD_VST3=OFF -DEMBER_BUILD_LINUX_CONSOLE=ON -DEMBER_JIT_LEVEL_DEFAULT=2 -B build_ans13 && cmake --build build_ans13 --target ember_pocket_native
 #
 # Usage:
 #   tools/package_ans13.sh --bin build_ans13/ember_pocket_native [--stage DIR] [--out dist-ans13/ember-pocket-ans13.zip] [--layout flat|emuelec]

@@ -7,11 +7,15 @@
 #   tools/build_handheld_runtime.sh --sysroot DIR --out OUT_DIR [--build-dir DIR] [--jobs N] [--version V]
 #   tools/build_handheld_runtime.sh --bin ember_pocket_native --out OUT_DIR [--version V]     (an existing build: only checks and writes the files)
 #
+# The program writes the games' machine code at level 2 when nobody says otherwise (docs/planning/plan_ARM_SPEED.md 4: about twice as fast on these chips as
+# level 0, which every other build keeps). `EMBER_JIT_LEVEL=0` in ember.conf goes back; a game that crashed is started at level 0 by itself. The finished
+# program is looked at: a build that lost the option is refused. (--bin: another level is only told.)
+#
 # --sysroot: made by tools/make_oldglibc_sysroot.sh. OUT_DIR must not hold the two files already (this script deletes nothing).
 # Needs: cmake, ninja, g++-aarch64-linux-gnu, qemu-user (the build runs the filter compiler under it), python3, readelf.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SYSROOT=""; OUT=""; BUILD=""; JOBS="$(nproc 2>/dev/null || echo 2)"; VERSION=""; BIN=""
+SYSROOT=""; OUT=""; BUILD=""; FRESH=0; JOBS="$(nproc 2>/dev/null || echo 2)"; VERSION=""; BIN=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --sysroot) SYSROOT="${2:-}"; shift 2 ;;
@@ -29,9 +33,9 @@ if [ -z "$BIN" ]; then
     [ -n "$BUILD" ] || BUILD="$ROOT/build_handheld_runtime"
     cmake -G Ninja -S "$ROOT" -B "$BUILD" \
         -DCMAKE_TOOLCHAIN_FILE="$ROOT/console/linux/toolchain-aarch64-rk3326-oldglibc.cmake" -DEMBER_AARCH64_SYSROOT="$SYSROOT" \
-        -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -DEMBER_BUILD_LINUX_CONSOLE=ON
+        -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -DEMBER_BUILD_LINUX_CONSOLE=ON -DEMBER_JIT_LEVEL_DEFAULT=2
     cmake --build "$BUILD" -j "$JOBS" --target ember_pocket_native
-    BIN="$BUILD/ember_pocket_native"
+    BIN="$BUILD/ember_pocket_native"; FRESH=1
 fi
 [ -f "$BIN" ] || { echo "error: no program at $BIN" >&2; exit 1; }
 if [ -z "$VERSION" ]; then VERSION="$(git -C "$ROOT" describe --tags --always 2>/dev/null || echo unknown)"; fi
@@ -45,6 +49,14 @@ if readelf -V "$BIN" | grep -qE 'GLIBCXX_|CXXABI_|GCC_[0-9]'; then echo "error: 
 for n in $(readelf -d "$BIN" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'); do
     case " libSDL2-2.0.so.0 libm.so.6 libpthread.so.0 libdl.so.2 libc.so.6 ld-linux-aarch64.so.1 " in *" $n "*) ;; *) echo "error: $BIN needs the library $n" >&2; exit 1 ;; esac
 done
+
+# which level does it take by itself? The program reads its default out of this text (src/codegen_level.cpp), so what stands there is what it does.
+LEVEL="$( { grep -aoE 'ember-jit-level-default=[0-9]' "$BIN" || true; } | sort -u | tr '\n' ' ')"; LEVEL="${LEVEL% }"
+echo "level of the machine code when nobody says otherwise: ${LEVEL#*=}"
+if [ "$LEVEL" != "ember-jit-level-default=2" ]; then
+    [ "$FRESH" = 1 ] && { echo "error: a handheld program must take level 2 by itself (found: ${LEVEL:-nothing})" >&2; exit 1; }
+    echo "note: this program was not built for the handhelds' level (2)" >&2
+fi
 
 mkdir -p "$OUT"
 [ ! -e "$OUT/ember_pocket_arkos" ] && [ ! -e "$OUT/runtime.json" ] || { echo "error: $OUT already holds a runtime: give a new folder" >&2; exit 1; }

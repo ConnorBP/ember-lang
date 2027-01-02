@@ -52,7 +52,7 @@ inline int get(uint8_t v, int ch) { return !(v & 0x80) ? 0 : (ch ? (v >> 3) & 15
 inline void put(uint8_t& v, int ch, int l) {
     const uint8_t o = v;
     v = uint8_t(ch ? (v & 0x87) | (l << 3) : (v & 0xF8) | l);
-    if (v != o) touch_ptr(&v);   // a GPU host only needs the rows whose bytes changed
+    if (v != o) touch_light_ptr(&v);   // a GPU host only needs the rows whose bytes changed
 }
 inline uint32_t pack(int x, int y, int z, int l) { return uint32_t(x) | uint32_t(y) << 8 | uint32_t(z) << 16 | uint32_t(l) << 24; }
 
@@ -202,8 +202,8 @@ void reset_column(int64_t col, int x, int z, std::vector<uint32_t>& lamps, bool 
     }
     if (stamp)
         for (int y = 0; y < sy; ++y) {
-            if (before[y] != c[y]) touch_idx(col * sy + y);
-            if (xc && xbefore[y] != xc[y]) touch_idx(col * sy + y);
+            if (before[y] != c[y]) touch_light_idx(col * sy + y);
+            if (xc && xbefore[y] != xc[y]) touch_light_idx(col * sy + y);
         }
 }
 

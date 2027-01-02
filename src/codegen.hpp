@@ -364,6 +364,9 @@ struct CodeGenCtx {
         bool nodepth = false;         // a host that has checked the module's call graph (thin_call_graph_depth: no cycle, no indirect call, chain far below the depth
                                       // limit) may clear emit_depth_checks: the count (about 9 instructions a call) can never fire. The emitters ignore this word; the
                                       // console (select_jit_backend, level 2) and ember_aot act on it
+        bool num = false;             // ARM64: a function that only works with numbers is made by a generator of its own (thin_emit_arm64_num.cpp): values live
+                                      // in registers over the whole function, the instructions of a block are put in an order that waits for no result. Same
+                                      // bits. No level switches it on: ember_aot does, for the filters it compiles at build time (our own scripts)
     } audio;
 
     // --- Stage A: thin three-address IR backend (docs/spec/CODEGEN_OPTIMIZATION_DESIGN.md §4.3 Stage 2) ---
@@ -483,8 +486,8 @@ inline bool valid_codegen_spec(const std::string& spec, std::string* err) {
 }
 
 // What a host does when nobody said anything more specific: `flag` (the value of --jit-level, null or empty when not given), else the
-// environment variable EMBER_JIT_LEVEL, else the build's default (the CMake option EMBER_JIT_LEVEL_DEFAULT, 0 until the list in
-// plan_ARM_SPEED 4.3 is done). The result is not checked: pass it to valid_codegen_spec.
+// environment variable EMBER_JIT_LEVEL, else the build's default (the CMake option EMBER_JIT_LEVEL_DEFAULT: 0, and 2 in the
+// programs handed out for handhelds, plan_ARM_SPEED.md section 12). The result is not checked: pass it to valid_codegen_spec.
 std::string resolve_codegen_spec(const char* flag);
 
 // "0", "1", "2" or "custom": the name of a level, for the backend and PERF lines.

@@ -1,0 +1,57 @@
+// WILDFIRE KARTS - the global scoreboard: times, the lowest first. The overlay (the list, the name) is scoreboard.ember.
+//
+// Six boards: the whole cup, WARM and WILD, and the race on each of the four tracks. A value is a time in ticks (60 a second), so what the clock on the screen shows.
+//   - The cup counts when its fourth race is over: the four race times and every tick of a race that was broken off (slot 23, saved ahead of the clock).
+//   - The boards of the tracks take ONE RACE only. There everybody starts from the eighth place; in a cup the place depends on the race before, which is worth up to
+//     three quarters of a second.
+//   - A race that LAST CALL ended has no time. Neither it nor its cup can be sent, nor a cup begun before the game could tell (bits 13 and 14 of slot 4).
+
+const LB_SAV_TAG0: i64 = 58;
+const LB_BOARDS: i64 = 6;
+const LB_LOW: bool = true;
+const BD_TRACK: i64 = 2;                  // board 0 the WARM cup, 1 the WILD cup, 2 to 5 the tracks
+const SV_TIME: i64 = 99999;               // the longest time the save keeps
+const AHEAD: i64 = 1200;                  // a race of a cup saves its clock this far ahead, so a console switched off never gives time back (at most 20 seconds are lost)
+
+global g_lastcall: bool = false;          // LAST CALL ended this race for the player: the clock stands, but nobody crossed the line
+
+fn lb_cart_board(i: i64) -> i64 {
+    if (i == 1) { return lb_board("wild"); }
+    if (i == 2) { return lb_board("track1"); }
+    if (i == 3) { return lb_board("track2"); }
+    if (i == 4) { return lb_board("track3"); }
+    if (i == 5) { return lb_board("track4"); }
+    return lb_board("main");
+}
+fn lb_cart_board_label(i: i64) {
+    if (i == 0) { text("WARM CUP"); } else if (i == 1) { text("WILD CUP"); } else if (i == BD_TRACK + 2) { text("FROSTBELL"); } else { track_name(i - BD_TRACK); }
+}
+fn lb_cart_unit() { text("TIME "); }
+// m:ss.hh: hundredths, so that two times of different length never look the same
+fn lb_cart_value(v: i64) {
+    num(v / 3600); text(":"); numz((v / 60) % 60, 2); text("."); numz(((v % 60) * 100) / 60, 2);
+}
+fn lb_cart_value_w(v: i64) -> i64 { return textw(v >= 36000 ? "00:00.00" : "0:00.00"); }
+
+fn bd_on() -> bool { return lb_available() != 0; }
+// the race is over: one race sends its own time. best = it beats the best race the save knew
+fn bd_race(ticks: i64, best: bool) {
+    if (g_cup || g_lastcall || ticks >= SV_TIME || !bd_on()) { return; }
+    lb_ui_run_end_best(ticks, BD_TRACK + g_trk, best);
+}
+// the cup is over
+fn bd_cup(ticks: i64, best: bool) {
+    if (!sv_bit(BIT_CUP_TOLD) || sv_bit(BIT_CUP_CALLED) || ticks >= SV_TIME || !bd_on()) { return; }
+    lb_ui_run_end_best(ticks, g_heat, best);
+}
+// SELECT: the name for a time that waits, else the list of board b
+fn bd_key(b: i64) -> bool {
+    if (!btnp(7) || !bd_on()) { return false; }
+    if (g_lb_run_open) { lb_ui_open_run(); } else { lb_ui_open_browse(b); }
+    return true;
+}
+// on a race's clock: the cup's ticks are saved ahead of it, when the lamps turn green and every AHEAD ticks (one write in 20 seconds, as little as a card needs)
+fn carry_ahead() {
+    if (!g_cup || g_k[g_pk].fin > 0) { return; }
+    g_sv[23] = sv_time(g_carry + g_race_t + AHEAD); sv_commit();
+}

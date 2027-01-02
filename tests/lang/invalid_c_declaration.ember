@@ -1,0 +1,2 @@
+// expect-error: a variable is declared with `let`, and its type comes after the name: write `let count: i64 = ...;`
+fn main() -> i64 { int count = 5; return count; }

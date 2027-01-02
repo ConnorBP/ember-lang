@@ -138,6 +138,7 @@ struct Compared {
 
 bool g_no_clear = std::getenv("NOCLEAR") != nullptr;   // for development: the pass with clear blocks left out (glass is a cube with holes again)
 bool g_no_boxes = std::getenv("NOBOXES") != nullptr;   // for development: the second pass of vox_see left out
+int g_vox_rects = 1;   // the host says it can send parts of a piece (ec_vox_rects); 0: whole pieces, as one of before
 int g_vox_budget = 1 << 30;   // bytes of world a frame may upload
 std::pair<std::string, std::string> g_glsl_edit;   // tests only: the first text of the generated GLSL is replaced by the second (a control that leaves a wrap out)
 void edit_glsl(std::pair<std::string, std::string> e) {   // (the edits are written against the long text)
@@ -209,7 +210,8 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
   bool any_vox = false;
   for (int i = 0; i < n; ++i) any_vox = any_vox || (ec_shader_info(ec_shade_info(i, 0), 1) & 16) != 0;
   if (any_vox) {   // the block world: the core plans, the host carries out
-    const int nops = ec_vox_plan(g_vox_budget);
+    ec_vox_rects(g_vox_rects);
+  const int nops = ec_vox_plan(g_vox_budget);
     std::vector<ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
     for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
     ShaderGl::VoxFrame vf;
@@ -361,6 +363,7 @@ struct CopyCheck {
 };
 bool exec_plan(ShaderGl& sg, int budget) {
   if (!ec_vox_info(0)) return true;
+  ec_vox_rects(g_vox_rects);
   const int nops = ec_vox_plan(budget);
   std::vector<ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
   for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
@@ -1124,7 +1127,7 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
     const uint8_t* disp = ec_display();
     if (ec_shade_count() != 1) { std::printf("FUSED %s: %d shade calls in the frame, skipped\n", tag.c_str(), ec_shade_count()); continue; }
     // each way draws the frame again from the same state; the display is fed as the host feeds it: set_override, draw with the core's picture
-    auto window = [&](int mode, int level, bool pal_change, std::vector<uint8_t>& out, long long* fused_now) -> bool {
+    auto window = [&](int mode, int level, bool pal_change, std::vector<uint8_t>& out, long long* fused_now, bool fx = true) -> bool {
       g_fuse_mode = mode;
       sg.clear_programs();
       std::vector<int> prog_of;
@@ -1139,7 +1142,7 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
       if (pal_change) { for (int i = 0; i < 64; ++i) pal[i] = uint8_t(255 - pal[i]); dg.set_palette(pal, ec_palette_glow()); }   // taken over after the shader was prepared
       dg.set_override(sg.idx_tex(), sg.lvl_tex());
       DrawState st;
-      st.level = level; st.plane = true; st.s = 3; st.fx = true;
+      st.level = level; st.plane = true; st.s = 3; st.fx = fx;
       dg.draw(st, ec_framebuffer(), ec_light_plane());
       dg.clear_border();
       dg.present(win.fbo, win.w, win.h, 0, 0, win.w, win.h, true);
@@ -1161,6 +1164,12 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
       ok(eq_oa, "fused: " + tag + ": the new main with u_fuse 0 draws the old window");
       ok(eq_ob, "fused: " + tag + ": the fused pass draws the window of the separate passes, byte for byte");
       if (fb > 0) { ++fused_cases; ok(fo == 0 && fa == 0, "fused: " + tag + ": the other ways did not fuse"); }
+      {   // with a halo the display makes the cells itself, beside the emission; without one (the flat look) the window shows the cells the fused pass made
+        std::vector<uint8_t> F0, F1, F2;
+        long long n0 = 0, n1 = 0;
+        ok(window(0, level, pc, F0, &n0, false) && window(2, level, pc, F1, &n1, false) && F0 == F1 && n0 == 0 && n1 == fb && F0 != O, "fused: " + tag + ": the same in the flat look");
+        if (fb > 0 && variant == 0) ok(window(2, level, true, F2, nullptr, false) && F2 != F0, "fused control: " + tag + ": other cells are seen in the flat look");
+      }
       ++compared;
       if (variant == 0 && fb > 0) {   // control: the comparison sees a backlight that differs
         std::vector<uint8_t> D;
@@ -1317,16 +1326,16 @@ void program_cache_tests(gl::Gles2& table, const std::string& repo) {
   if (s0.built == 0 && !start("d1", dir2, s1)) { ok(false, "display saved programs: starts with a cache"); }
   else if (s0.built == 0 && s1.built == 0 && s1.loaded == 0) { std::printf("SHADER_GL display program cache: SKIP (the driver has no program binaries)\n"); }
   else {
-    ok(s1.built == 7 && s1.stored == 7 && s1.loaded == 0, "display saved programs: the first start builds and writes the seven");
-    ok(int(files2().size()) == 7, "display saved programs: one file for each program");
-    ok(start("d1", dir2, s2) && s2.loaded == 7 && s2.built == 0, "display saved programs: the second start loads all seven and builds none");
+    ok(s1.built == 6 && s1.stored == 6 && s1.loaded == 0, "display saved programs: the first start builds and writes the six");
+    ok(int(files2().size()) == 6, "display saved programs: one file for each program");
+    ok(start("d1", dir2, s2) && s2.loaded == 6 && s2.built == 0, "display saved programs: the second start loads all six and builds none");
     const std::string victim = files2()[0];   // before another build writes its own files
     std::vector<uint8_t> orig;
     { std::ifstream in(victim, std::ios::binary); orig.assign(std::istreambuf_iterator<char>(in), {}); }
     orig[orig.size() - 5] ^= 0x10;
     { std::ofstream o(victim, std::ios::binary | std::ios::trunc); o.write((const char*)orig.data(), (std::streamsize)orig.size()); }
-    ok(start("d1", dir2, s4) && s4.built >= 1 && s4.loaded + s4.built == 7, "display saved programs: a flipped file is refused and that program is built again");
-    ok(start("d2", dir2, s3) && s3.loaded == 0 && s3.built == 7, "display saved programs control: another driver finds nothing");
+    ok(start("d1", dir2, s4) && s4.built >= 1 && s4.loaded + s4.built == 6, "display saved programs: a flipped file is refused and that program is built again");
+    ok(start("d2", dir2, s3) && s3.loaded == 0 && s3.built == 6, "display saved programs control: another driver finds nothing");
   }
   for (const std::string& f : files2()) fs::remove(f);
   fs::remove(dir2);
@@ -1975,6 +1984,7 @@ std::string ecart_for(const EPose& p) {
 }
 int plan_exec(ShaderGl& sg, int budget) {   // what a host does with a plan; the number of ops
   if (!ec_vox_info(0)) return 0;
+  ec_vox_rects(g_vox_rects);
   const int nops = ec_vox_plan(budget);
   std::vector<ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
   for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
@@ -1996,8 +2006,13 @@ bool endless_copy_equals(ShaderGl& sg, int copy) {
   for (int px = 0; px < 256; ++px)
     for (int pz = 0; pz < 256; ++pz) {
       const size_t tx = size_t(pz & 31) << 6, ty = size_t(((px & 240) << 3) | ((pz >> 5) << 4) | (px & 15));
-      for (int pl = 0; pl < planes; ++pl)
-        if (std::memcmp(&gpu[(ty + size_t(pl) * 2048) * 2048 + tx], cells + size_t(pl) * 4194304 + (size_t(px) * 256 + size_t(pz)) * 64, 64) != 0) return false;
+      for (int pl = 0; pl < planes; ++pl) {
+        const uint8_t* a = &gpu[(ty + size_t(pl) * 2048) * 2048 + tx];
+        const uint8_t* b = cells + size_t(pl) * 4194304 + (size_t(px) * 256 + size_t(pz)) * 64;
+        if (std::memcmp(a, b, 64) == 0) continue;
+        if (pl != 0 || planes < 2 || !g_vox_rects) return false;
+        for (int y = 0; y < 64; ++y) if ((b[y] & 0x80) ? !(a[y] & 0x80) : a[y] != b[y]) return false;   // (where the light has a plane of its own the cells' plane is sent for blocks only: an air cell's light is not asked of it)
+      }
     }
   if (!sg.read_vox_map(copy, map) || !ec_vox_heights()) return false;
   return map.size() == 256u * 576u * 4u && std::memcmp(map.data(), ec_vox_heights(), map.size()) == 0;
@@ -2606,7 +2621,7 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
   }
   // ---- 4. a walk with a small upload budget: the near view ends where the land is ready ----
   {
-    const int budget = std::getenv("EP_BUDGET") ? std::atoi(std::getenv("EP_BUDGET")) : 500000;
+    const int budget = std::getenv("EP_BUDGET") ? std::atoi(std::getenv("EP_BUDGET")) : 60000;   // (500,000 before a host could send parts of pieces: with them the copy does not lag at that, nor at 100,000)
     EPose p; p.yaw = 300; p.walk = 128;
     const std::string cart = ecart_for(p);
     const int kTicks = 70, kEvery = 5;

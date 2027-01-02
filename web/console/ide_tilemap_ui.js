@@ -727,7 +727,7 @@
     }
     function commitChange(nextGrid, nextLegend, nextTilePx, recordUndo, statusMsg) {
       if (isReadOnly() || !curBlock || !ensureActiveFileForEdit()) {
-        if (isReadOnly()) say('Read-only cart: edits are disabled.');
+        if (isReadOnly()) say('This game cannot be changed here: save it as your own first.');
         return false;
       }
       var oldState = { grid: TM.clone(grid), legend: TM.cloneLegend(legend), tilePx: tilePx };

@@ -50,27 +50,30 @@ fn ll_far_pool(x: i64, z: i64, h: i64) -> bool {          // a pool in the middl
 }
 // the far map says what the piece does: the tower (leaves round the bowl in the Emberwood), the pool of the Fens, the ice of the Rime's lakes, the sand round the Sands' tower, the vent of the Kettles, houses with their roofs, a bridge's deck over water,
 // trees where the piece grows them (not within 7 of a tower), the reeds and the pools of the Kettles
+fn ll_far_wet(x: i64, z: i64, b: i64) -> i64 { return ll_far_deck(x, z) ? far(LL_SEA + 3, B_BOARDS) : far(LL_SEA + 1, b == LL_RIME ? B_ICE : B_WATER); }
+fn ll_far_near(x: i64, z: i64, h: i64, b: i64, i: i64) -> i64 {          // within reach of a border, a fire or a village: what stands there, 1 for nothing beside a tower (no tree grows there), 0 for nothing
+    let cd: i64 = ll_o_cd;
+    if (cd <= 14) { let t: i64 = ll_far_tower(x, z, i, b); if (t != 0) { return t; } }
+    if (ll_o_v != 0) { return ll_far_village(x, z, h, b, i); }
+    if (cd > 34) { return 0; }
+    let fy: i64 = ll_t_fy[i];
+    if (b == LL_FEN && cd <= 9) { return far(fy, B_WATER); }
+    if (b == LL_RIME && cd <= 11) { if (ll_lake_here(ll_t_ax[i], ll_t_az[i])) { return far(fy, B_ICE); } }
+    if (b == LL_SANDS) { return ll_far_sand(x, z, h, i); }
+    if (b == LL_KETTLE && abs(x - ll_t_x[i] - LL_POOL_DX) <= 2 && abs(z - ll_t_z[i]) <= 2) { return far(fy, B_WATER); }
+    return abs(x - ll_t_x[i]) <= 7 && abs(z - ll_t_z[i]) <= 7 ? 1 : 0;
+}
+fn ll_far_wood(x: i64, z: i64, h: i64) -> bool { return ll_tree(x - 1, z, LL_WOOD, h) || ll_tree(x, z - 1, LL_WOOD, h) || ll_tree(x - 1, z - 1, LL_WOOD, h); }          // a wood from afar: the crowns of its trees stand 5 to 9 over the ground, each 5 wide
 @far(2)
-fn ll_far(x: i64, z: i64, rule: i64) -> i64 {          // (the far cells of rule 2 are those of rule 1: a cave is not seen from afar)
+fn ll_far(x: i64, z: i64, rule: i64) -> i64 {          // (the far cells of rule 2 are those of rule 1: a cave is not seen from afar; what is seldom lies in functions of its own, for a body is charged whole)
     let h: i64 = ll_ground(x, z); let b: i64 = ll_o_b;
-    if (h <= LL_SEA) {
-        if (ll_far_deck(x, z)) { return far(LL_SEA + 3, B_BOARDS); }
-        return far(LL_SEA + 1, b == LL_RIME ? B_ICE : B_WATER);
+    if (h <= LL_SEA) { return ll_far_wet(x, z, b); }
+    let near: i64 = ll_plain != 0 ? 0 : ll_far_near(x, z, h, b, ll_o_i);
+    if (near > 1) { return near; }
+    if (near == 0) {
+        if (ll_tree(x >> 2, z >> 2, b, h)) { return far(min(h + 7, 64), b == LL_WOOD ? B_RLEAF : (b == LL_RIME ? B_SNOW : B_LEAF)); }
+        if (b == LL_WOOD) { if (ll_far_wood(x >> 2, z >> 2, h)) { return far(h + 6, B_RLEAF); } }
     }
-    let mut near: bool = false;
-    if (ll_plain == 0) {
-        let cd: i64 = ll_o_cd;
-        if (cd <= 14) { let t: i64 = ll_far_tower(x, z, ll_o_i, b); if (t != 0) { return t; } }
-        if (ll_o_v != 0) { return ll_far_village(x, z, h, b, ll_o_i); }
-        let fy: i64 = ll_t_fy[ll_o_i];
-        if (b == LL_FEN && cd <= 9) { return far(fy, B_WATER); }
-        if (b == LL_RIME && cd <= 11) { if (ll_lake_here(ll_t_ax[ll_o_i], ll_t_az[ll_o_i])) { return far(fy, B_ICE); } }
-        if (b == LL_SANDS && cd <= 34) { return ll_far_sand(x, z, h, ll_o_i); }
-        if (b == LL_KETTLE && abs(x - ll_t_x[ll_o_i] - LL_POOL_DX) <= 2 && abs(z - ll_t_z[ll_o_i]) <= 2) { return far(fy, B_WATER); }
-        near = abs(x - ll_t_x[ll_o_i]) <= 7 && abs(z - ll_t_z[ll_o_i]) <= 7;
-    }
-    if (!near && ll_tree(x >> 2, z >> 2, b, h)) { return far(min(h + 7, 64), b == LL_WOOD ? B_RLEAF : (b == LL_RIME ? B_SNOW : B_LEAF)); }
-    if (b == LL_WOOD && !near && (ll_tree(x >> 2, z >> 2, b, h) || ll_tree((x >> 2) - 1, z >> 2, b, h) || ll_tree(x >> 2, (z >> 2) - 1, b, h) || ll_tree((x >> 2) - 1, (z >> 2) - 1, b, h))) { return far(h + 6, B_RLEAF); }          // a wood from afar: the crowns of its trees stand 5 to 9 over the ground, each 5 wide
     if (b == LL_FEN && (hash((x >> 2) + g_ll_seed * 7919, z >> 2) & 1) == 0) { return far(h, B_REEDS); }
     if (b == LL_KETTLE && h % 3 == 0 && ll_kpool(x, z)) { return far(h, ll_far_pool((x >> 2) << 2, (z >> 2) << 2, h) ? B_WATER : B_CRUST); }
     return far(h, ll_top(b, h, x, z));

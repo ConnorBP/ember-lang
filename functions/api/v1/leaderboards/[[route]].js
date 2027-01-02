@@ -98,7 +98,7 @@ export async function onRequest(context) {
     }
     const limit = R.clampLimit(url.searchParams.get('limit'));
     const entries = kv && typeof kv.get === 'function' ? (await S.readBoard(kv, env, slug, board)).slice(0, limit) : [];
-    return jsonResp(200, { ok: true, slug, board, entries });
+    return jsonResp(200, Object.assign({ ok: true, slug, board }, R.boardFacts(slug, board), { entries }));
   }
 
   if (request.method === 'POST') {

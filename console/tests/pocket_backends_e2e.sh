@@ -109,12 +109,12 @@ done
 # ---- 4. the JIT quarantine marker ----------------------------------------------------------------------------------------------
 new_scripts "$T/q"; cp "$FIX/pocket_e2e_hello.ember" "$T/q/hello.ember"
 QS="$T/q_saves"; mkdir -p "$QS"
-qrun() { run --scripts-dir "$T/q" --saves-dir "$QS" --cart hello --seed 42 "$@"; }
+qrun() { run --jit-level 0 --scripts-dir "$T/q" --saves-dir "$QS" --cart hello --seed 42 "$@"; }   # level 0 whatever the build's default is: a crash above it costs the level first (4a)
 # start_long: a run that never finishes on its own, until the marker shows up. Sets QPID.
 start_long() {
     # exec: $QPID must be the binary itself (a function in the background would run in a subshell that the signal hits instead).
     ( export EMBER_POCKET_JIT_CLEAN_TICKS=100000000
-      exec ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$BIN" --headless --no-audio --scripts-dir "$T/q" --saves-dir "$QS" --cart hello --seed 42 \
+      exec ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$BIN" --headless --no-audio --scripts-dir "$T/q" --saves-dir "$QS" --jit-level 0 --cart hello --seed 42 \
           --ticks 100000000 >/dev/null 2>&1 ) &
     QPID=$!
     local i
@@ -186,7 +186,7 @@ e="$(EMBER_JIT_LEVEL=2 lrun --ticks 400 2>&1 >/dev/null)"
 e="$(EMBER_JIT_LEVEL=2 lrun --ticks 5 2>&1 >/dev/null)"
 echo "$e" | grep -qE 'backend: jit-(x64|arm64) level 0$' && ok "300 clean ticks at level 0 do not lift the move" || bad "after clean ticks: $e"
 ( export EMBER_POCKET_JIT_CLEAN_TICKS=100000000
-  exec ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$BIN" --headless --no-audio --scripts-dir "$T/q" --saves-dir "$LS" --cart hello --seed 42 \
+  exec ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$BIN" --headless --no-audio --scripts-dir "$T/q" --saves-dir "$LS" --jit-level 0 --cart hello --seed 42 \
       --ticks 100000000 >/dev/null 2>&1 ) &
 QPID=$!
 for i in $(seq 1 200); do [ -e "$LS/jit.booting" ] && break; sleep 0.05; done
@@ -205,19 +205,67 @@ cbin() {   # a new copy with a new mtime, like the launcher's /dev/shm copy
 crash_copy() {
     cbin
     ( export EMBER_POCKET_JIT_CLEAN_TICKS=100000000
-      exec ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$CBIN" --headless --no-audio --scripts-dir "$T/q" --saves-dir "$QC" --cart hello --seed 42 \
+      exec ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$CBIN" --headless --no-audio --scripts-dir "$T/q" --saves-dir "$QC" --jit-level 0 --cart hello --seed 42 \
           --ticks 100000000 >/dev/null 2>&1 ) &
     QPID=$!
     local i
     for i in $(seq 1 200); do [ -e "$QC/jit.booting" ] && break; sleep 0.05; done
     kill -SEGV "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null; true
 }
-crun_copy() { cbin; ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$CBIN" --headless --no-audio --scripts-dir "$T/q" --saves-dir "$QC" --cart hello --seed 42 --ticks 5 2>&1 >/dev/null; }
+crun_copy() { cbin; ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$CBIN" --headless --no-audio --scripts-dir "$T/q" --saves-dir "$QC" --jit-level 0 --cart hello --seed 42 --ticks 5 2>&1 >/dev/null; }
 crash_copy; e="$(crun_copy)"
 case "$e" in *'crash with the JIT last time'*) ok "copy: one interpreter load after a crash" ;; *) bad "copy, after one crash: $e" ;; esac
 e="$(crun_copy)"; echo "$e" | grep -qE "$JITRE" && ok "copy: then the JIT again" || bad "copy, after the interpreter load: $e"
 crash_copy; e="$(crun_copy)"
 case "$e" in *'quarantined after 2 crashes'*) ok "copy: two crashes across two different copies of the binary quarantine the cart" ;; *) bad "copy, after two crashes: $e" ;; esac
+
+# ---- 4c. the images of the carts (console/native/cart_store.hpp): after a crash, at whatever level, none of them is used again -------
+IM="$T/im"; mkdir -p "$IM/scripts" "$IM/saves"
+{ cat "$FIX/pocket_e2e_hello.ember"; for i in $(seq 1 700); do echo "// a line of a long text: only a large cart has an image"; done; } > "$IM/scripts/hello.ember"
+irun() { EMBER_CART_IMAGES=on EMBER_LOAD_TIMING=1 run --scripts-dir "$IM/scripts" --saves-dir "$IM/saves" --cart hello --seed 42 "$@" 2>&1 >/dev/null | grep 'cart images'; }
+images() { find "$IM/cart_images" -name 'ci_*.bin' 2>/dev/null | wc -l | tr -d ' '; }
+e="$(irun --jit-level 2 --ticks 400)"
+if [ "$(images)" = 0 ]; then
+    echo "skip: no image is stored here (no number of the device, or the program has no build number): $e"
+else
+    for lv in 2 0; do
+        irun --jit-level $lv --ticks 400 >/dev/null
+        e="$(irun --jit-level $lv --ticks 400)"
+        case "$e" in *' taken=1 '*) ok "control: a start after clean runs takes the cart from its image (level $lv)" ;; *) bad "no image was used before the crash (level $lv): $e" ;; esac
+        ( export EMBER_POCKET_JIT_CLEAN_TICKS=100000000 EMBER_CART_IMAGES=on
+          exec ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$BIN" --headless --no-audio --scripts-dir "$IM/scripts" --saves-dir "$IM/saves" --cart hello --seed 42 \
+              --jit-level $lv --ticks 100000000 >/dev/null 2>&1 ) &
+        QPID=$!
+        for i in $(seq 1 200); do [ -e "$IM/saves/jit.booting" ] && break; sleep 0.05; done
+        grep -q "^level $lv\$" "$IM/saves/jit.booting" || bad "the marker does not name level $lv: $(cat "$IM/saves/jit.booting")"
+        kill -SEGV "$QPID" 2>/dev/null; wait "$QPID"
+        [ "$(images)" = 1 ] || bad "the crash itself took the image away (level $lv)"
+        e="$(irun --jit-level $lv --ticks 5)"
+        case "$e" in *' taken=0 refused=0 made=1'*) ok "after a crash at level $lv the image is forgotten: compiled from the text, and a new one is stored" ;; *) bad "after a crash at level $lv: $e" ;; esac
+    done
+fi
+
+# ---- 4d. hostile games with the real program: at every level the same message and the same place as on the interpreter, a trap is no crash, the next game runs ------
+HS="$T/h_saves"; mkdir -p "$HS"
+hrun() { run --scripts-dir "$T/h" --saves-dir "$HS" --seed 42 --ticks 300 "$@"; }
+new_scripts "$T/h"
+trapped=0; same=0
+for c in jit_trap_bounds jit_trap_budget jit_trap_depth jit_trap_div jit_trap_native_budget trap_oob trap_recursion trap_loop trap_rect trap_entry; do
+    cp "$FIX/$c.ember" "$T/h/$c.ember"
+    want="$(hrun --cart $c --interp 2>&1 >/dev/null)"; wrc=$?
+    want="$(printf '%s\n' "$want" | grep -v '^backend:\|^COST')"
+    case "$want" in *trap*|*budget*|*recurs*) trapped=$((trapped + 1)) ;; *) bad "control: $c does not end in a trap on the interpreter: $want" ;; esac
+    for lv in 0 1 2; do
+        got="$(hrun --cart $c --jit-level $lv 2>&1 >/dev/null)"; rc=$?
+        printf '%s\n' "$got" | grep -qE "backend: jit-(x64|arm64) level $lv\$" || bad "$c, level $lv: did not run on the JIT at that level: $got"
+        got="$(printf '%s\n' "$got" | grep -v '^backend:\|^COST')"
+        [ "$rc" = "$wrc" ] && [ "$got" = "$want" ] && same=$((same + 1)) || bad "$c, level $lv: exit $rc (interpreter $wrc), says: $got -- the interpreter says: $want"
+        [ ! -e "$HS/jit.booting" ] && [ ! -e "$HS/jit.crashed" ] || bad "$c, level $lv: a trap left a crash marker"
+    done
+done
+[ "$trapped" = 10 ] && [ "$same" = 30 ] && ok "10 hostile games, levels 0, 1 and 2: message, line and column as on the interpreter, no crash marker" || bad "hostile games: $trapped of 10 trapped, $same of 30 the same"
+e="$(hrun --cart pocket_e2e_game --jit-level 2 2>&1 >/dev/null)"; rc=$?
+[ "$rc" = 0 ] && printf '%s\n' "$e" | grep -qE 'backend: jit-(x64|arm64) level 2$' && ok "after them another game runs at level 2" || bad "a game after the hostile ones: exit $rc, $e"
 
 # ---- 5. PERF -------------------------------------------------------------------------------------------------------------------
 new_scripts "$T/p"; cp "$FIX/pocket_e2e_hello.ember" "$T/p/hello.ember"

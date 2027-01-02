@@ -1,12 +1,14 @@
 // @shared glue begin
-// The glue: parameters, smoothing, oversampling, the channel loop, state. It calls fx_coeffs() once per frame and
-// fx_tick(ch, x) once per (oversampled) sample per channel, both defined by the filter's core above.
+// The glue: parameters, smoothing, oversampling, the channel loop, state. It calls fx_coeffs() once for every run of frames
+// and fx_core(ch, n, sh) once per run and channel: n samples of fx_u in place, the gain of sample j is fx_gv[j >> sh]. Both
+// are defined by the filter's core above.
 
 global fx_tgt: f64[16] = [0.0; 16];       // parameter targets (re-read every block)
 global fx_sm: f64[16] = [0.0; 16];        // smoothed values; [0] is ln(Cutoff). State.
 global fx_init: f64 = 0.0;
 global fx_qprev: f64 = 0.0;
 global fx_lat: f64 = 35.0;      // the latency at the default Quality (1); updated every frame
+global fx_ga: f64[6] = [-1.0e9; 6];       // what the gains below were worked out from: input, output and HPCutoff, and the gains
 
 @realtime
 fn fx_clamp(v: f64, lo: f64, hi: f64) -> f64 {
@@ -28,6 +30,68 @@ fn fx_reset_ch(ch: i64) -> void {
     hb_pos[ch * 3] = 0.0;
     hb_pos[ch * 3 + 1] = 0.0;
     hb_pos[ch * 3 + 2] = 0.0;
+}
+
+// 2^(i - 16), for fx_gain
+const FX_P2: f64[18] = [0.0000152587890625, 0.000030517578125, 0.00006103515625, 0.0001220703125, 0.000244140625, 0.00048828125, 0.0009765625, 0.001953125, 0.00390625, 0.0078125, 0.015625, 0.03125, 0.0625, 0.125, 0.25, 0.5, 1.0, 2.0];
+
+// tan(exp(y)): the prewarped integrator gain from y = ln(pi Cutoff / rate), y at most ln(0.45 pi). A moving cutoff needs it
+// for every frame, and the natives for exp and tan cost more than the whole filter, so both are written out: exp as a power
+// of two times a series (relative error 7e-9), tan as a fraction of polynomials (1e-11 up to 0.22 of the rate, 4e-7 at 0.45).
+@realtime
+fn fx_gain(y0: f64) -> f64 {
+    let y: f64 = max_f64(y0, -11.0);
+    let n: i64 = (y * 1.4426950408889634 + 16.5) as i64;
+    let r: f64 = y - ((n - 16) as f64) * 0.6931471805599453;
+    let r2: f64 = r * r;
+    let e: f64 = (1.0 + r) + r2 * ((0.5 + r * 0.16666666666666666) + r2 * ((0.041666666666666664 + r * 0.008333333333333333) + r2 * (0.001388888888888889 + r * 0.0001984126984126984)));
+    let w: f64 = e * FX_P2[n];
+    let z: f64 = w * w;
+    return w * (10395.0 + z * (z * 21.0 - 1260.0)) / (10395.0 + z * (z * (210.0 - z) - 4725.0));
+}
+
+// One step of the smoother of knob k; 1 when it moved. It ends on its target instead of creeping up to it for ever.
+@realtime
+fn fx_step(k: i64, a: f64) -> i64 {
+    let t: f64 = fx_tgt[k];
+    let s: f64 = fx_sm[k];
+    if (s == t) { return 0; }
+    let v: f64 = s + (t - s) * a;
+    if (abs_f64(t - v) < 1e-7) { fx_sm[k] = t; } else { fx_sm[k] = v; }
+    return 1;
+}
+
+// The cutoff of n frames: the smoother of ln(Cutoff), its envelope, and the gain of each frame into fx_gv. tc is the target
+// without the envelope, yo turns ln(Hz) into ln(pi Hz / rate).
+@realtime
+fn fx_cutoff(n: i64, tc: f64, depth: f64, dec: f64, a: f64, yo: f64) -> void {
+    let mut s: f64 = fx_sm[0];
+    let mut e: f64 = fx_sm[11];
+    let mut i: i64 = 0;
+    let t0: f64 = min_f64(max_f64(tc + depth * e, 2.995732273553991), 9.903487552536127);
+    if (depth * e == 0.0 && s + (t0 - s) * a == s) {
+        // nothing moves: one gain for all
+        let g0: f64 = fx_gain(min_f64(s + yo, 0.34622218963162854));
+        while (i < n) { fx_gv[i] = g0; e = e * dec; i = i + 1; }
+    } else {
+        while (i < n) {
+            let te: f64 = min_f64(max_f64(tc + depth * e, 2.995732273553991), 9.903487552536127);
+            s = s + (te - s) * a;
+            e = e * dec;
+            // fx_gain, written out (a call for every frame costs as much as the sum)
+            let y: f64 = max_f64(min_f64(s + yo, 0.34622218963162854), -11.0);
+            let m: i64 = (y * 1.4426950408889634 + 16.5) as i64;
+            let r: f64 = y - ((m - 16) as f64) * 0.6931471805599453;
+            let r2: f64 = r * r;
+            let x: f64 = (1.0 + r) + r2 * ((0.5 + r * 0.16666666666666666) + r2 * ((0.041666666666666664 + r * 0.008333333333333333) + r2 * (0.001388888888888889 + r * 0.0001984126984126984)));
+            let w: f64 = x * FX_P2[m];
+            let z: f64 = w * w;
+            fx_gv[i] = w * (10395.0 + z * (z * 21.0 - 1260.0)) / (10395.0 + z * (z * (210.0 - z) - 4725.0));
+            i = i + 1;
+        }
+    }
+    fx_sm[0] = s;
+    fx_sm[11] = fl_flush(e);
 }
 
 @realtime
@@ -60,8 +124,7 @@ fn fx_run(ctx: i64, frames: i64, wide: i64) -> void {
         if (ev_key != 0.0 && ev_note >= 1.0) { fx_sm[13] = ev_key * log_f64(ev_note / 440.0); }
     }
     let ev_coef: f64 = exp_f64(-1.0 / (0.001 * ev_dec * fs));
-    let tl_max: f64 = log_f64(20000.0);
-    let tl_min: f64 = log_f64(20.0);
+    let y_one: f64 = 1.1447298858494002 - log_f64(fs);
     let changes: i64 = audio_get_param_change_count(ctx);
     let mut ci: i64 = 0;
 
@@ -75,33 +138,39 @@ fn fx_run(ctx: i64, frames: i64, wide: i64) -> void {
             }
             ci = ci + 1;
         }
+        // a run of frames: to the next change of a parameter, FX_N at the most
+        let mut n: i64 = frames - i;
+        if (n > FX_N) { n = FX_N; }
+        if (ci < changes) {
+            let to: i64 = audio_get_param_change_offset(ctx, ci) - i;
+            if (to < n) { n = to; }
+        }
         let tq: i64 = (fx_clamp(fx_tgt[5], 0.0, 1.0) + 0.5) as i64;
+        let fs_int: f64 = fs * (1.0 + (tq as f64));
+        let yo: f64 = y_one - 0.6931471805599453 * (tq as f64);      // ln(pi / rate the filter runs at)
         if (fx_init == 0.0) {
+            // the first frame: every smoother stands on its target, the envelope does not act yet
             fx_sm[0] = tlc;
             k = 1;
             while (k < np) { fx_sm[k] = fx_tgt[k]; k = k + 1; }
             fx_qprev = tq as f64;
             hb_clear();
             fx_init = 1.0;
+            n = 1;
+            fx_gv[0] = fx_gain(min_f64(tlc + yo, 0.34622218963162854));
+            fx_sm[11] = fl_flush(fx_sm[11] * ev_coef);
         } else {
-            let mut te: f64 = tlc + ev_depth * fx_sm[11] + fx_sm[13];
-            if (te > tl_max) { te = tl_max; }
-            if (te < tl_min) { te = tl_min; }
-            fx_sm[0] = fx_sm[0] + (te - fx_sm[0]) * a;
-            fx_sm[1] = fl_flush(fx_sm[1] + (fx_tgt[1] - fx_sm[1]) * a);
-            fx_sm[2] = fl_flush(fx_sm[2] + (fx_tgt[2] - fx_sm[2]) * a);
-            fx_sm[4] = fl_flush(fx_sm[4] + (fx_tgt[4] - fx_sm[4]) * a);
-            fx_sm[7] = fx_sm[7] + (fx_tgt[7] - fx_sm[7]) * a;
-            fx_sm[9] = fx_sm[9] + (fx_tgt[9] - fx_sm[9]) * a;
-            fx_sm[10] = fl_flush(fx_sm[10] + (fx_tgt[10] - fx_sm[10]) * a);
+            if (!(abs_f64(fx_sm[0]) < 100.0)) { fx_sm[0] = tlc; }     // (a bad loaded state)
+            // while a knob is still on its way the run is one frame long, so the values below hold for all of it
+            let moved: i64 = fx_step(1, a) + fx_step(2, a) + fx_step(4, a) + fx_step(7, a) + fx_step(9, a) + fx_step(10, a);
+            if (moved > 0) { n = 1; }
             if ((tq as f64) != fx_qprev) {
                 hb_clear();
                 fx_qprev = tq as f64;
             }
+            fx_cutoff(n, tlc + fx_sm[13], ev_depth, ev_coef, a, yo);
         }
-        fx_sm[11] = fl_flush(fx_sm[11] * ev_coef);
         // discrete parameters take effect directly (the smoothers above already delay Character and Morph)
-        fx_p[0] = exp_f64(fx_sm[0]);
         fx_p[1] = fx_clamp(fx_sm[1], 0.0, 1.1);
         fx_p[2] = fx_clamp(fx_sm[2], 0.0, 1.0);
         fx_p[3] = fx_tgt[3];
@@ -111,50 +180,54 @@ fn fx_run(ctx: i64, frames: i64, wide: i64) -> void {
         fx_p[8] = fx_tgt[8];
         fx_p[9] = fx_sm[9];
         fx_p[10] = fx_clamp(fx_sm[10], 0.0, 1.1);
-        let fs_int: f64 = fs * (1.0 + (tq as f64));
-        let fc_eff: f64 = fx_clamp(fx_p[0], 5.0, 0.45 * fs_int);
-        fx_g = tan_f64(3.141592653589793 * fc_eff / fs_int);
-        fx_g2 = tan_f64(3.141592653589793 * fx_clamp(fx_p[9], 5.0, 0.45 * fs_int) / fs_int);
+        let lin: f64 = fx_p[2] * (FX_DRIVE_DB * 0.11512925464970229);
+        let lout: f64 = (fx_p[7] - FX_MAKEUP_DB * fx_p[2]) * 0.11512925464970229;
+        let hpa: f64 = 3.141592653589793 * fx_clamp(fx_p[9], 5.0, 0.45 * fs_int) / fs_int;
+        if (lin != fx_ga[0]) { fx_ga[0] = lin; fx_ga[3] = exp_f64(lin); }
+        if (lout != fx_ga[1]) { fx_ga[1] = lout; fx_ga[4] = exp_f64(lout); }
+        if (hpa != fx_ga[2]) { fx_ga[2] = hpa; fx_ga[5] = tan_f64(hpa); }
+        let gin: f64 = fx_ga[3];
+        let gout: f64 = fx_ga[4];
+        fx_g2 = fx_ga[5];
         fx_coeffs();
         fx_lat = 35.0 * (tq as f64);
-        let gin: f64 = exp_f64(fx_p[2] * (FX_DRIVE_DB * 0.11512925464970229));
-        let gout: f64 = exp_f64((fx_p[7] - FX_MAKEUP_DB * fx_p[2]) * 0.11512925464970229);
         let mut bypass: i64 = 0;
         if (fx_p[8] > 0.5) { bypass = 1; }
 
         let mut ch: i64 = 0;
         while (ch < channels && ch < 8) {
-            let mut x: f64 = 0.0;
-            if (wide == 1) { x = audio_load_sample_f64(ctx, ch, i); } else { x = audio_load_sample(ctx, ch, i) as f64; }
-            // a NaN, an infinity or an absurd value (anything past 1e18) is dropped before it reaches the state: the
-            // comparison is false for NaN, so it takes the same branch as an infinity
-            if (!(abs_f64(x) < 1.0e18)) { x = 0.0; }
-            let xin: f64 = x * gin;
-            let mut v: f64 = 0.0;
+            let mut j: i64 = 0;
+            while (j < n) {
+                let mut x: f64 = 0.0;
+                if (wide == 1) { x = audio_load_sample_f64(ctx, ch, i + j); } else { x = audio_load_sample(ctx, ch, i + j) as f64; }
+                // a NaN, an infinity or an absurd value (anything past 1e18) is dropped before it reaches the state: the
+                // comparison is false for NaN, so it takes the same branch as an infinity
+                if (!(abs_f64(x) < 1.0e18)) { x = 0.0; }
+                fx_u[j] = x * gin;
+                j = j + 1;
+            }
             if (tq == 0) {
-                if (bypass == 1) { v = xin; } else { v = fx_tick(ch, xin); }
+                if (bypass == 0) { fx_core(ch, n, 0); }
             } else {
-                hb_upsample(ch, xin);
-                let u0: f64 = hb_o0;
-                let u1: f64 = hb_o1;
-                if (bypass == 1) {
-                    v = hb_downsample(ch, u0, u1);
-                } else {
-                    let c0: f64 = fx_tick(ch, u0);
-                    let c1: f64 = fx_tick(ch, u1);
-                    v = hb_downsample(ch, c0, c1);
+                hb_upsample(ch, n);
+                if (bypass == 0) { fx_core(ch, 2 * n, 1); }
+                hb_downsample(ch, n);
+            }
+            j = 0;
+            while (j < n) {
+                let mut v: f64 = fx_u[j];
+                // if the state was poisoned anyway (a loaded blob, or an overflow inside the loop), restart the channel
+                if (!(abs_f64(v) < 1.0e18)) {
+                    fx_reset_ch(ch);
+                    v = 0.0;
                 }
+                let y: f64 = ((v + 1e-8) - 1e-8) * gout;
+                if (wide == 1) { audio_store_sample_f64(ctx, ch, i + j, y); } else { audio_store_sample(ctx, ch, i + j, y as f32); }
+                j = j + 1;
             }
-            // if the state was poisoned anyway (a loaded blob, or an overflow inside the loop), restart the channel
-            if (!(abs_f64(v) < 1.0e18)) {
-                fx_reset_ch(ch);
-                v = 0.0;
-            }
-            let y: f64 = fl_flush(v) * gout;
-            if (wide == 1) { audio_store_sample_f64(ctx, ch, i, y); } else { audio_store_sample(ctx, ch, i, y as f32); }
             ch = ch + 1;
         }
-        i = i + 1;
+        i = i + n;
     }
 }
 // @shared glue end

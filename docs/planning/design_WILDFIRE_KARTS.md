@@ -259,12 +259,12 @@ Save (64 slots; 58 to 63 belong to the scoreboard, 54 to 57 to the test harness)
 |---|---|
 | 0, 1 | magic 0x574B31, version |
 | 2, 3 | driver, heat last chosen |
-| 4 | bits: WILD open, tips read (2 each), things explained (4) |
+| 4 | bits: WILD open, tips read (2 each), things explained (4), the cup under way was begun since LAST CALL is told from a finish (13), LAST CALL ended a race of it (14), the tracks that were driven (15 to 18) |
 | 5 | cup under way: 0 none, else next race 1 to 4; + 8 for WILD; + 16 * driver |
 | 6 to 13 | cup points by driver |
 | 14 to 21 | cup times by driver, ticks |
 | 22 | order of the last race, 3 bits each |
-| 23 | ticks already driven in a race that was broken off (below) |
+| 23 | ticks already driven in a race that was broken off; while a race of a cup runs, its clock up to 20 seconds ahead (below) |
 | 24 to 27 | per race of this cup: place, grass seconds, hits, pushes packed 4, 10, 6, 6 bits |
 | 28 to 31, 32 to 35 | best race, best lap |
 | 36 to 39 | flames |
@@ -272,7 +272,8 @@ Save (64 slots; 58 to 63 belong to the scoreboard, 54 to 57 to the test harness)
 | 44 | checksum (a wrong one starts a new save) |
 
 Saved before each race and after it, so GO ON on the title returns to the card NEXT RACE. **The clock cannot be cheated:** START AGAIN and LEAVE THE CUP add the ticks
-already driven to slot 23, which counts into the cup time (every lap line writes it, too, for a console that is switched off).
+already driven to slot 23, which counts into the cup time. For a console that is switched off the slot is written ahead of the clock: 1,200 ticks more than were driven, at green, every
+1,200 ticks and at every lap line. So it costs up to 20 seconds and never gives any back (until 2027-01-01 only the lap lines wrote it, and whoever switched off in the first lap lost nothing).
 A new cup over one under way asks first; NO is preselected.
 
 ---
@@ -366,9 +367,7 @@ No engine drone: with 8 voices it would cut the music.
 
 ## 12. Scoreboard, speed, tests
 
-- **Scoreboard:** the score is the best cup time, on two boards (`main` = WARM, `wild` = WILD). Higher must be better, so post 100,000 minus the ticks of
-  the cup (20,000 to 30,000), at least 1; the game shows the time worked back from it. The board stays dark behind `WK_PAR_MEASURED = 0` until bots have
-  driven the pars; the game saves its best times from the first day, so nothing is lost when the board opens.
+- **Scoreboard:** open since 2027-01-01, section 16: times, the lowest first.
 - **Speed:** the look book's race view (sky, road, eight karts, scenery, HUD) takes 0.46 ms a tick on the handheld (p99 0.64 ms, level 2, all four tracks) and up to
   160,000 units. The limit is 8 ms, so there is room for the race; measure again when it is in. No shader and no light plane during a race.
 - **`console/tests/wildfire_karts_test.cjs`:**
@@ -413,7 +412,52 @@ Chosen where the design could not be built as written, or left open:
 - **The title:** with a cup under way the first line reads GO ON; LEFT or RIGHT on it turns it into THE CUP (a new cup), which asks first (NO preselected). One race asks for the driver first, like the cup.
 - **The ticks of a broken-off race** are added to the player's cup time only, never to the race time (best race, the TIME flame and the table stay honest). A single race never touches the cup under way or its saved ticks.
 - **The 20 second count** when everybody but the player has finished is shown as LAST CALL n.
-- **Not built:** the hop of the kart when a drift begins (picture only); the scoreboard (the board stays dark: `scoreboard.ember`, SELECT on the title and `tools/market/leaderboards.cjs` are for the day the pars are measured).
+- **Not built:** the hop of the kart when a drift begins (picture only). The scoreboard came later: section 16.
 - **Changed in the layout files:** `view.ember` holds 96 things instead of 64 (eight karts, lanterns, balls and briars on top of the scenery); `cards.ember` and `menus.ember`
   take the coach's line as numbers (`coach_text`) and not as text, so the lines can hold the seconds and counts they report.
 - The ending line for second and third place reads BUT THE ROAD KNOWS YOUR KART NOW. (the longer line did not fit the panel).
+
+---
+
+## 16. The scoreboard: times (2027-01-01)
+
+Six pages of one list, LEFT and RIGHT turn them: the WARM cup (`main`), the WILD cup (`wild`) and ONE RACE on each track (`track1` to `track4`). The value is the time on the clock in ticks, **the lowest first**, shown with
+hundredths. SELECT opens the list on the title (the cup of the chosen heat, or the tracks when ONE RACE is chosen) and on the card of one race; on the result of one race and from the podium on it opens the name. The name opens by itself only for
+a new best of this player. Code: `board.ember`; the overlay is made from the shared one by `console/shared/scoreboard_own.cjs`.
+
+**Why the races of a cup do not count for the tracks:** in ONE RACE everybody starts from the eighth place. In a cup the place on the grid depends on the race before, and the front is 630 units or three quarters of a
+second ahead of the back: whoever came last before would have had it for nothing.
+
+**What keeps a time honest**, each with a test and a control in `console/tests/scoreboards/wildfire_karts.cjs`:
+
+| What one might try | What happens |
+|---|---|
+| back over the line | no kart ever goes back: a speed never falls below 0, and random driving on two tracks shows it at every tick |
+| through a wall, or round the corner | 1,700 is the end on both sides; the grass takes more than half of the speed |
+| stop the clock | it stands only in the pause, where the karts stand, too |
+| START AGAIN, LEAVE THE CUP | the ticks driven go into the time of the cup |
+| pull the plug in a race of a cup | slot 23 is saved up to 20 seconds ahead of the clock, so this costs something and never gives a tick back. **This was a hole:** before, the clock was saved at the lap lines only |
+| let LAST CALL end the race | such a race has a clock but nobody crossed the line: it has no time for the board, nor has its cup (bit 14 of slot 4), nor a cup from before the board (bit 13 is off) |
+| send a time by hand | the server refuses what is below the least time: the way at the highest speed any kart can have, in the sharpest bend at the wall, from the first tick to the last |
+
+**What people drive** (120 runs of four kinds of players in the cart itself, by buttons, all eight drivers; `node console/tests/scoreboards/pars/calibrate.cjs . web/console/ember_console.js wildfire_karts`; the rows are in
+`console/tests/scoreboards/pars.json`). Seconds, the middle; in brackets the fastest:
+
+| | Least time of the table | Reads the boards | Drifts hairpins | Only brakes | First day | The TIME flame |
+|---|---|---|---|---|---|---|
+| HEARTH LANE | 55.1 | 74.1 (72.6) | 77.8 | 78.2 | 80.6 | 76.0 |
+| LOTUS PIER | 64.8 | 91.4 (90.9) | 101.0 | 99.6 | 103.9 | 94.0 |
+| FROSTBELL PASS | 64.6 | 89.2 (88.8) | 96.1 | 100.3 | 104.7 | 91.0 |
+| WILDFIRE RIM | 67.1 | 101.2 (98.0) | 104.7 | 110.5 | 116.1 | 100.0 |
+| WARM cup | 251.5 | 356.3 (353.7) | 377.0 | 391.3 | 405.2 | |
+| WILD cup | 251.5 | 357.0 (355.9) | 376.1 | 391.6 | 402.8 | |
+
+So the list rises with what the game teaches: 15 seconds of the cup for the first braking, 15 more for the hairpins, 20 for reading every board. WARM and WILD take the same time; WILD is harder to win, not slower to drive.
+
+**LAST CALL is no record either.** Until 2027-01-01 the clock at which it stopped a race was kept as the best race of the track, and its cup as a best cup. Now RECORDS and the card of ONE RACE show `-:--.-` until somebody has
+crossed the line; the laps that were driven count, and the track is open. **What an older game saved that way goes quietly when it is loaded** (`sv_mend`). It can be told without a doubt: a race is its three laps and nothing else, and
+none of them was ever shorter than the best lap, so a best race under three best laps was not driven to its end. That holds for every version that was ever out, so a real time is never taken. Slow players in the game
+of before (32 races, `-` to full brake) left 21 such times and 11 real ones: all 21 went, all 11 stayed. One that cannot be told stays: whoever drove a much better lap later and still never finished; the next race driven to its end
+puts it right. A best cup goes with it when it is shorter than its four races can have been. The flame TIME was never won that way (the earliest LAST CALL was after 105 seconds).
+The flame CLEAN was: who stood still until LAST CALL had no grass under the wheels. It is for a race that crossed the line now, and an old one goes where not one lap of the track was ever driven.
+

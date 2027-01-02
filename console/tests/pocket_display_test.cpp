@@ -46,24 +46,20 @@ static std::string hex(const uint8_t* p, size_t n) {
 }
 static bool near(double a, double b, double tol) { return std::fabs(a - b) <= tol; }
 
-// Where the halo goes to one compute dispatch without being asked: the one chip and driver it was measured on, and nowhere else.
-static void check_halo_compute_wanted() {
-  const char* g31 = "Mali-G31";
-  const char* r13 = "OpenGL ES 3.2 v1.r13p0-01rel0.0123456789abcdef0123456789abcdef";
-  ok(halo_compute_wanted(nullptr, g31, r13) && halo_compute_wanted("", g31, r13), "the dispatch is the default on the measured chip and driver");
-  for (const char* v : {"OpenGL ES 3.2 v1.r12p0-01rel0.0123", "OpenGL ES 3.2 v1.r20p0-01rel0.0123", "OpenGL ES 3.2 v1.g2p0-01eac0.0123", "OpenGL ES 3.1 Mesa 22.3.6", ""})
-    ok(!halo_compute_wanted(nullptr, g31, v), std::string("another driver of the same chip keeps the passes: ") + v);
-  for (const char* r : {"Mali-G52", "Mali-400 MP", "Mali-T860", "Mali-G610", "llvmpipe (LLVM 15.0.6, 256 bits)", "AMD Radeon Graphics", "Adreno (TM) 630", ""})
-    ok(!halo_compute_wanted(nullptr, r, r13), std::string("another chip keeps the passes: ") + r);
-  ok(!halo_compute_wanted(nullptr, "Mali-G31 (Panfrost)", "OpenGL ES 3.1 Mesa 23.0.0"), "the free driver for the same chip keeps the passes");
-  ok(halo_compute_wanted("compute", "llvmpipe", "OpenGL ES 3.2 Mesa 22.3.6") && halo_compute_wanted("compute", "", ""), "EMBER_HALO=compute asks for it anywhere");
-  ok(!halo_compute_wanted("gpu", g31, r13) && !halo_compute_wanted("cpu", g31, r13) && !halo_compute_wanted("passes", g31, r13), "any other word keeps the passes on the measured chip too");
+// The seven passes' texts are frozen: the programs saved on the handhelds' cards fit them, and they are the ones those drivers have drawn with.
+static void check_seven_texts() {
+  struct G { const char* n; const char* s; unsigned len; uint32_t fnv; };
+  const G g[] = {{"cells", glsl_seven::kFS_CELLS, 667, 0xa3ae854fu}, {"emission", glsl_seven::kFS_EMIT, 843, 0x3bed9131u}, {"blur", glsl_seven::kFS_BLUR, 663, 0x8f918422u},
+                 {"halo", glsl_seven::kFS_HALO, 370, 0x139b3198u}, {"window", glsl_seven::kVS_WIN, 315, 0xd9281399u}};
+  for (const G& x : g) ok(std::strlen(x.s) == x.len && fnv1a32(reinterpret_cast<const uint8_t*>(x.s), x.len) == x.fnv, std::string("the seven passes, ") + x.n + ": the text every handheld drew with");
+  // ... with these beside them, which are still the same
+  ok(std::strlen(glsl::kVS) == 74 && glsl::kVSFnv == 0x5dbd7adbu && glsl::kFS_WINFnv == 0x3fc9a35bu && glsl::kFS_FLATFnv == 0x307f5bf6u, "the seven passes: their vertex shader and the window's two are today's (else freeze the old ones, too)");
 }
 
 static void check_glsl() {
   struct G { const char* n; const char* s; unsigned len; uint32_t fnv; };
 #define EMBER_G(n) {#n, glsl::k##n, glsl::k##n##Len, glsl::k##n##Fnv}
-  const G g[] = {EMBER_G(HEAD), EMBER_G(VS), EMBER_G(FS_CELLS), EMBER_G(FS_EMIT), EMBER_G(FS_BLUR), EMBER_G(FS_HALO), EMBER_G(VS_WIN), EMBER_G(FS_WIN), EMBER_G(FS_FLAT)};
+  const G g[] = {EMBER_G(HEAD), EMBER_G(VS), EMBER_G(FS_FIRST), EMBER_G(FS_ACROSS), EMBER_G(FS_DOWN), EMBER_G(VS_WIN), EMBER_G(FS_WIN), EMBER_G(FS_FLAT)};
 #undef EMBER_G
   for (const G& x : g) {
     const size_t n = std::strlen(x.s);
@@ -71,8 +67,8 @@ static void check_glsl() {
     ok(fnv1a32((const uint8_t*)x.s, n) == x.fnv, std::string("GLSL ") + x.n + " fnv");
     ok(x.len > 20, std::string("GLSL ") + x.n + " is not empty");
   }
-  ok(std::strstr(glsl::kFS_WIN, "u_gap") && std::strstr(glsl::kFS_BLUR, "u_off") && std::strstr(glsl::kFS_EMIT, "u_lut"), "GLSL sources are the display.js ones");
-  for (const char* f : {glsl::kFS_CELLS, glsl::kFS_EMIT, glsl::kFS_BLUR, glsl::kFS_HALO})
+  ok(std::strstr(glsl::kFS_WIN, "u_gap") && std::strstr(glsl::kFS_ACROSS, "u_tab") && std::strstr(glsl::kFS_FIRST, "u_lut"), "GLSL sources are the display.js ones");
+  for (const char* f : {glsl::kFS_FIRST, glsl::kFS_ACROSS, glsl::kFS_DOWN})
     ok(std::strncmp(f, glsl::kHEAD, glsl::kHEADLen) == 0, "the small passes' shaders start with the precision HEAD");
   // the window's shaders run on 16-bit floats, but the texture coordinate must not: 160 cells x the scale do not fit 10 bits
   for (const char* f : {glsl::kFS_WIN, glsl::kFS_FLAT})
@@ -526,7 +522,7 @@ static void check_gl_passes(const jl::Value& N) {
   for (const auto& b : N.at("buffers").o) bufs[b.first] = decode_rle(b.second);
   for (const auto& p : N.at("palettes").o) pals[p.first] = unhex(p.second.s);
   const jl::Value& list = N.at("passes");
-  ok(list.size() >= 12, "pass vectors: scenarios");
+  ok(list.size() >= 11, "pass vectors: scenarios");
   {
     const std::vector<float> v = vertices();
     ok((int)v.size() == N.at("vertices").at("n").i() && fnv1a32((const uint8_t*)v.data(), v.size() * 4) == (uint32_t)N.at("vertices").at("fnv").n, "vertices() equals EPD.vertices");
@@ -542,11 +538,11 @@ static void check_gl_passes(const jl::Value& N) {
     std::string err;
     ok(dg.init(rec::table(), err), name + " init: " + err);
     ok(dg.info().bloom_ok == (sc.at("fail").size() == 0), name + " bloom_ok follows the targets' completeness");
-    gl::GLuint their[2] = {0, 0};
+    gl::GLuint their[3] = {0, 0, 0};   // a shader's picture: the index, the light, and the cells where it makes them too
     const gl::Gles2 raw = rec::table();
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 3; ++i) {
       raw.GenTextures(1, &their[i]);
-      R.theirs[their[i]] = i ? "their_lvl" : "their_idx";
+      R.theirs[their[i]] = i == 2 ? "cells" : i ? "their_lvl" : "their_idx";
       rec::Tex& t = R.tex[their[i]];
       t.wrap_s = t.wrap_t = (int)gl::CLAMP_TO_EDGE;
       t.min = t.mag = (int)gl::NEAREST;
@@ -561,6 +557,7 @@ static void check_gl_passes(const jl::Value& N) {
         DrawState st;
         st.level = op.at("level").i(); st.s = op.at("s").i(); st.fx = op.at("fx").b; st.glow = op.at("glow").n; st.gain = op.at("gain").n;
         if (k == "gpu") {
+          if (op.at("fuse").b) dg.set_p0_hook([&](unsigned, double) { return their[2]; }); else dg.set_p0_hook(nullptr);
           dg.draw_gpu(st, their[0], op.at("lvl").b ? their[1] : 0, op.at("glows").b);
         } else {
           const bool pl = op.at("plane").kind != jl::Value::Null;
@@ -595,7 +592,13 @@ static void check_gl_passes(const jl::Value& N) {
         for (size_t k = 0; good && k < it->second.size(); ++k) good = float_match(e.first, it->second[k], (float)e.second.at(k).n);
         ok(good, cx + ": uniform " + e.first + (it == d.f.end() || it->second.empty() ? "" : " got " + std::to_string(it->second[0]) + " want " + std::to_string(e.second.at(0).n)));
       }
-      const jl::Value& wu = w.at("up");
+      jl::Value wu = w.at("up");
+      for (size_t k = 0; k < wu.a.size();) {   // the planes: here only the rows that changed are sent; what the first pass reads is the whole plane that display.js sent
+        const std::string role = wu.a[k].at(0).s;
+        if (role != "idx" && role != "lvl") { ++k; continue; }
+        ok(d.holds.count(role) && d.holds.at(role) == (uint32_t)wu.a[k].at(4).n, cx + ": the " + role + " texture holds the plane");
+        wu.a.erase(wu.a.begin() + (long)k);
+      }
       ok(d.up.size() == wu.size(), cx + ": " + std::to_string(d.up.size()) + " uploads, want " + std::to_string(wu.size()));
       for (size_t k = 0; k < d.up.size() && k < wu.size(); ++k)
         ok(d.up[k].role == wu.at(k).at(0).s && d.up[k].fmt == wu.at(k).at(1).s && d.up[k].w == wu.at(k).at(2).i() && d.up[k].h == wu.at(k).at(3).i() &&
@@ -606,7 +609,7 @@ static void check_gl_passes(const jl::Value& N) {
     ok(R.counts["Disable"] == 5 && R.disabled == std::set<unsigned>({gl::DITHER, gl::BLEND, gl::DEPTH_TEST, gl::SCISSOR_TEST, gl::CULL_FACE}),
        name + ": init disables DITHER, BLEND, DEPTH_TEST, SCISSOR_TEST and CULL_FACE");
     dg.destroy();
-    raw.DeleteTextures(2, their);
+    raw.DeleteTextures(3, their);
     check_no_leaks(R, name);
   }
   ok(compared > 100, "pass vectors compare many draws (" + std::to_string(compared) + ")");
@@ -614,7 +617,7 @@ static void check_gl_passes(const jl::Value& N) {
 }
 
 // The halo on the processor: a picture in memory takes no small pass. It uploads the cells (160x144) and, only when something glows, the halo (80x72),
-// and the one pass that draws is P7 (win with the halo, flat without). The GPU way of the same pictures is the vectors above.
+// and the one pass that draws is the window (win with the halo, flat without). The GPU way of the same pictures is the vectors above.
 static void check_gl_cpu_halo() {
   rec::Rec R;
   rec::g = &R;
@@ -669,9 +672,9 @@ static void check_gl_programs() {
       ok(p.vs == (p.role == "win" || p.role == "flat" ? glsl::kVS_WIN : glsl::kVS), "program " + p.role + ": the vertex shader is the generated display.js one");
     }
   }
-  ok(roles == std::map<std::string, int>({{"cells", 1}, {"emit", 1}, {"blur", 1}, {"halo", 1}, {"win", 1}, {"flat", 1}, {"blit", 1}}),
-     "init links the six display.js programs (generated GLSL byte for byte) and the blit program");
-  ok(R.counts["GenTextures"] == 10 && R.counts["GenFramebuffers"] == 6 && R.counts["CheckFramebufferStatus"] == 6, "init: 10 textures, 6 targets, 6 completeness checks");
+  ok(roles == std::map<std::string, int>({{"first", 1}, {"across", 1}, {"down", 1}, {"win", 1}, {"flat", 1}, {"blit", 1}}),
+     "init links the five display.js programs (generated GLSL byte for byte) and the blit program");
+  ok(R.counts["GenTextures"] == 9 && R.counts["GenFramebuffers"] == 3 && R.counts["CheckFramebufferStatus"] == 3, "init: 9 textures, 3 targets, 3 completeness checks");
   ok(dg.info().renderer == "rec renderer" && dg.info().version == "OpenGL ES 2.0 rec" && dg.info().highp && dg.info().max_tex == 4096 && dg.info().bloom_ok &&
          dg.info().init_gl_error == 0,
      "info()");
@@ -690,10 +693,10 @@ static void check_gl_programs() {
   check_no_leaks(R2, "compile failure");
   d2.destroy();
 
-  // no 160x144 target: init fails (the caller draws the flat screen) and leaves nothing behind
+  // no target for the cells: init fails (the caller draws the flat screen) and leaves nothing behind
   rec::Rec R4;
   rec::g = &R4;
-  R4.fail_status.insert(5);
+  R4.fail_status.insert(0);
   DisplayGl d4;
   d4.set_halo_cpu(false);   // these tests record the GPU passes
   ok(!d4.init(rec::table(), err) && err.find("incomplete") != std::string::npos && !d4.ready(), "an incomplete cells target fails init: " + err);
@@ -779,7 +782,7 @@ static void check_gl_present() {
     st.s = c.s;
     dg.draw(st, fb, nullptr);
     const size_t small = R.draws.size();
-    ok(small == 7 && R.draws.back().prog == "halo", name + ": draw() makes the small passes only");
+    ok(small == 3 && R.draws.back().prog == "down", name + ": draw() makes the three small passes only");
     dg.present(0, c.W, c.H, c.x, c.y, c.w, c.h, true);
     // the picture goes straight into its rect of the window ...
     ok(R.draws.size() == small + 1 && dg.composite_scale() == 0, name + ": one draw more, and no composite");
@@ -894,7 +897,7 @@ static void check_gl_edges() {
   {
     rec::Rec R;
     rec::g = &R;
-    R.fail_status.insert(6);   // the 7th check = the composite (after A..D, halo, cells)
+    R.fail_status.insert(3);   // the 4th check = the composite (after first, across, down)
     DisplayGl dg;
     dg.set_halo_cpu(false);   // these tests record the GPU passes
     ok(dg.init(rec::table(), err) && dg.info().bloom_ok, "incomplete-composite init");
@@ -1061,7 +1064,7 @@ int main(int argc, char** argv) {
   if (!in || !jl::parse(ss.str(), V)) { std::fprintf(stderr, "cannot read display_lut_vectors.json under %s\n", repo.c_str()); return 2; }
 
   check_glsl();
-  check_halo_compute_wanted();
+  check_seven_texts();
   check_palettes(V);
 
   ok(kPresetCount == 3 && kDefaultPreset == 1 && std::string(kPresets[kDefaultPreset].name) == "soft", "preset table order and default");
@@ -1152,23 +1155,64 @@ int main(int argc, char** argv) {
   }
 
   // plan_passes
+  {   // the weights of the halo's level 2: each row adds up to one, is the mirror of the row at the other edge, and says what the steps it stands for say (spelled out here once more)
+    for (int p = 0; p < kPresetCount; ++p) {
+      std::vector<uint8_t> t((size_t)kHaloTableW * kHaloTableH * 4);
+      halo_table(kPresets[p].sig1, kPresets[p].sig2, t.data());
+      auto w = [&](int row, int k) { const uint8_t* q = &t[size_t(row) * kHaloTableW * 4 + size_t(k) * 2]; return q[0] * 256 + q[1]; };
+      bool sums = true, mirror = true;
+      double off = 0;
+      double a[5], b[5];
+      gauss9(kPresets[p].sig1, a);
+      gauss9(kPresets[p].sig2, b);
+      for (int down = 0; down < 2; ++down) {
+        const int n = down ? 72 : 80, rows = down ? 72 : 40, base = down ? 40 : 0;
+        for (int r = 0; r < rows; ++r) {
+          int sum = 0;
+          const int first = down ? r - 12 + (r & 1) : 2 * r - 11, first_m = down ? rows - 1 - r - 12 + ((rows - 1 - r) & 1) : 2 * (rows - 1 - r) - 11;
+          std::vector<double> full(size_t(n), 0.0);   // one light at texel e, through the steps: level 1, pairs, level 2, and (down) between the rows
+          for (int e = 0; e < n; ++e) {
+            std::vector<double> l1(size_t(n), 0.0), l2(size_t(n / 2), 0.0);
+            for (int i = 0; i < n; ++i) for (int k = -4; k <= 4; ++k) if (std::clamp(i + k, 0, n - 1) == e) l1[size_t(i)] += a[std::abs(k)];
+            for (int i = 0; i < n / 2; ++i)
+              for (int k = -4; k <= 4; ++k) {
+                if (down) { const int c = std::clamp(i + k, 0, n / 2 - 1); l2[size_t(i)] += b[std::abs(k)] * 0.5 * (l1[size_t(2 * c)] + l1[size_t(2 * c + 1)]); }
+                else l2[size_t(i)] += b[std::abs(k)] * 0.5 * (l1[size_t(std::clamp(2 * (i + k), 0, n - 1))] + l1[size_t(std::clamp(2 * (i + k) + 1, 0, n - 1))]);
+              }
+            full[size_t(e)] = down ? 0.75 * l2[size_t(r / 2)] + 0.25 * l2[size_t(std::clamp(r / 2 + (r % 2 ? 1 : -1), 0, n / 2 - 1))] : l2[size_t(r)];
+          }
+          for (int k = 0; k < 24; ++k) {
+            const int at = first + k;
+            sum += w(base + r, k);
+            mirror = mirror && std::abs(w(base + r, k) - w(base + rows - 1 - r, n - 1 - at - first_m)) <= 3;   // (what rounding leaves over goes to one of the two largest)
+            double want = at < 0 || at >= n ? 0 : full[size_t(at)];
+            if (k == 0) for (int e = 0; e < at; ++e) want += full[size_t(e)];
+            if (k == 23) for (int e = at + 1; e < n; ++e) want += full[size_t(e)];
+            off = std::max(off, std::fabs(w(base + r, k) - want * 65535));
+          }
+          sums = sums && sum == 65535;
+        }
+      }
+      ok(sums, std::string(kPresets[p].name) + ": every row of the table adds up to one");
+      ok(mirror, std::string(kPresets[p].name) + ": the table is the same from both edges");
+      ok(off < 8, std::string(kPresets[p].name) + ": the table says what its steps say (" + std::to_string(off) + " of 65535 apart)");
+    }
+  }
   {
     DrawState st;
     st.s = 4; st.level = 70;
     const PresetDef& soft = kPresets[1];
     PassPlan p = plan_passes(st, soft, 0, true);
-    ok(p.bloom && p.wide && p.n_blur == 4 && p.u_k1 == 1.3 && p.u_k2 == 0.7 && p.u_fx == 1 && p.u_level == 70 && p.u_plane == 0, "soft s4: full bloom");
+    ok(p.bloom && p.wide && p.u_k1 == 1.3 && p.u_k2 == 0.7 && p.u_fx == 1 && p.u_level == 70 && p.u_plane == 0, "soft s4: full bloom");
     ok(p.u_s == 4 && p.u_h == 576 && p.u_gap == gap_eff(0.24, 4) && p.u_vig == 0.25 && p.u_gain == 1, "soft s4: uniforms");
-    ok(p.blur[0].off_x == 1.0 / 80 && p.blur[0].off_y == 0 && p.blur[0].dst_w == 80 && p.blur[1].off_y == 1.0 / 72 && p.blur[1].dst_h == 72 &&
-           p.blur[2].off_x == 2.0 / 80 && p.blur[2].dst_w == 40 && p.blur[3].off_y == 1.0 / 36 && p.blur[3].dst_h == 36, "blur offsets and targets");
     double w1[5], w2[5];
     gauss9(soft.sig1, w1); gauss9(soft.sig2, w2);
-    ok(p.blur[0].w0 == w1[0] && p.blur[1].w[3] == w1[4] && p.blur[2].w0 == w2[0] && p.blur[3].w[0] == w2[1], "blur weights: sigma 1 then sigma 2");
+    ok(std::equal(w1, w1 + 5, p.w1) && std::equal(w2, w2 + 5, p.w2), "blur weights: sigma 1, and sigma 2");
     p = plan_passes(st, kPresets[0], 0, true);
-    ok(p.bloom && !p.wide && p.n_blur == 2 && p.u_k1 == 1.0 && p.u_k2 == 0, "crisp never wide");
+    ok(p.bloom && !p.wide && p.u_k1 == 1.0 && p.u_k2 == 0, "crisp never wide");
     DrawState off = st; off.fx = false;
     p = plan_passes(off, soft, 0, true);
-    ok(!p.bloom && !p.wide && p.n_blur == 0 && p.u_k1 == 0 && p.u_k2 == 0 && p.u_fx == 0, "fx off: no bloom, u_fx 0");
+    ok(!p.bloom && !p.wide && p.u_k1 == 0 && p.u_k2 == 0 && p.u_fx == 0, "fx off: no bloom, u_fx 0");
     p = plan_passes(st, soft, 0, false);
     ok(!p.bloom && !p.wide && p.u_k1 == 0 && p.u_k2 == 0 && p.u_fx == 1, "bloom_ok false: k = 0");
     DrawState s2 = st; s2.s = 2;

@@ -1,8 +1,8 @@
 // sema_guard.hpp - a bound on the dearest thing a source can ask of the compiler: the "did you mean" of every unknown name.
-// sema looks for the nearest known name with an edit distance against every known one, for each error. 2,000 unknown calls in 160 KB
-// took 6 s, one name of 400,000 letters more than 40 s. src/ stays as it is (it is an input of the console's web modules), so
-// window/CMakeLists.txt puts this file in front of the language's own sources (-include), and the one function gets a budget here.
-// Up to the budget every message is exactly the language's own. Plan section 2.1.
+// 2,000 unknown calls in 160 KB took 6 s, one name of 400,000 letters more than 40 s. Since 2027-01 the language has a bound of its own
+// (src/suggest.hpp, NameSearch: after it the messages go on without a hint). This one is the Window's rule on top: after thousands of unknown
+// names the compile ends, so that no source makes an engine write them all down. window/CMakeLists.txt puts this file in front of the
+// language's own sources (-include). Up to the budget every message is exactly the language's own. Plan section 2.1.
 #pragma once
 #ifdef __cplusplus
 #include "../../src/suggest.hpp"

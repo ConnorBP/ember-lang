@@ -1,0 +1,5 @@
+// expect-error: two views (i64[] and i64[]) cannot be compared as a whole
+// It compared the two addresses (never the lengths): two views of the same numbers were "not equal", and a[0..1] == a[0..4] was true.
+global a: i64[4];
+global b: i64[4];
+fn main() -> i64 { if (a[..] == b[..]) { return 1; } return 2; }

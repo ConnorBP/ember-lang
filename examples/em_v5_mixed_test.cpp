@@ -8,15 +8,15 @@
 // combination (src/em_loader.cpp, src/em_file.hpp:42-66) (audit finding D8,
 // docs/audit/AUDIT_2026-07-11_DOCS_TESTS.md).
 //
-// SECURITY MODEL (the fix this test pins): the secure default
-// (EmLoadPolicy == nullptr, i.e. allow_raw_x86 = false) accepts ONLY all-IR
-// v5 modules. A v5 module that contains ANY raw-x86 fallback function
-// (is_ir=0) is an arbitrary-code-execution surface by construction — exactly
-// the surface FIX 3 rejects for v1-v4 — so the secure default REJECTS it
-// BEFORE any executable allocation, with a clear "raw x86 ... rejected by
-// default ... allow_raw_x86=true" error and NO exec page. A host that needs
-// to load mixed/raw v5 artifacts passes EmLoadPolicy{allow_raw_x86=true} for
-// back-compat (the explicit opt-in); under that policy the raw-x86 functions
+// SECURITY MODEL (what this test pins): the secure default (EmLoadPolicy ==
+// nullptr) refuses every unsigned module, all-IR or not. A host that trusts the
+// maker passes EmLoadPolicy{allow_unsigned_ir=true} and gets ONLY all-IR v5
+// modules: one that contains ANY raw-x86 fallback function (is_ir=0) is an
+// arbitrary-code-execution surface by construction — exactly the surface FIX 3
+// rejects for v1-v4 — and is REJECTED BEFORE any executable allocation, with a
+// clear "raw x86 ... rejected by default ... allow_raw_x86=true" error and NO
+// exec page. A host that needs to load mixed/raw v5 artifacts passes
+// EmLoadPolicy{allow_raw_x86=true}; under that policy the raw-x86 functions
 // load as raw x86 and the IR functions re-emit as usual.
 //
 // This test builds a 2-function v5 module:
@@ -25,12 +25,12 @@
 //
 // and asserts, in order:
 //   Part 1: the mixed module is well-formed (IR fn + raw-x86 fn).
-//   Part 2: the SECURE DEFAULT (no EmLoadPolicy) REJECTS the mixed module —
-//           load fails with a "raw x86 ... rejected by default" error and NO
-//           exec page is allocated.
-//   Part 2b: the secure default ACCEPTS an all-IR v5 module (only `add`) —
-//           proving the secure default distinguishes all-IR v5 loading from
-//           raw-x86-bearing v5 loading.
+//   Part 2: allow_unsigned_ir REJECTS the mixed module — load fails with a
+//           "raw x86 ... rejected by default" error and NO exec page is
+//           allocated. No policy at all rejects it as unsigned.
+//   Part 2b: an all-IR v5 module (only `add`) is REJECTED by the secure default
+//           and by an explicit allow_unsigned_ir=false, and LOADS under
+//           allow_unsigned_ir=true.
 //   Part 3: the mixed module LOADS under explicit EmLoadPolicy{allow_raw_x86=true}
 //           (back-compat opt-in); both functions are callable and
 //           value-equivalent (add(3,4)==7, double(21)==42).
@@ -76,6 +76,8 @@
 #include <vector>
 
 using namespace ember;
+// The loader refuses an unsigned IR module unless the host says so; these tests load what they wrote themselves.
+static const ember::EmLoadPolicy IR_POLICY = [] { ember::EmLoadPolicy p; p.allow_unsigned_ir = true; return p; }();
 
 static int failures = 0;
 static void check(bool ok, const char* msg) {
@@ -233,41 +235,40 @@ int main(int argc, char** argv) {
     check(true, "write_em_file_v5 succeeded for mixed module");
 
     // ============================================================
-    // Part 2: SECURE DEFAULT (no EmLoadPolicy) REJECTS the mixed module.
+    // Part 2: allow_unsigned_ir alone REJECTS the mixed module.
     // The mixed module contains a raw-x86 function (double, is_ir=0) — an
-    // arbitrary-code-execution surface. The secure default (allow_raw_x86 =
-    // false) must reject it BEFORE any executable allocation, with a clear
+    // arbitrary-code-execution surface. Without allow_raw_x86 the loader
+    // must reject it BEFORE any executable allocation, with a clear
     // error and NO exec page. This is the v5 mixed-mode raw-x86 secure-default
     // gate (the fix this test pins).
     // ============================================================
-    std::printf("\nPart 2: secure default rejects mixed (raw-x86-bearing) v5 module\n");
+    std::printf("\nPart 2: allow_unsigned_ir rejects a mixed (raw-x86-bearing) v5 module\n");
     {
         LoadedModule lm;
         std::string lerr;
-        // NO EmLoadPolicy (nullptr == secure default: allow_raw_x86 = false).
+        check(!load_em_file(mixed_path.string().c_str(), lm, &lerr, nullptr, &natives) && lm.pages.empty() &&
+              lerr.find("unsigned v5 module refused by default") != std::string::npos,
+              "mixed v5 module rejected by the secure default as unsigned");
         bool loaded = load_em_file(mixed_path.string().c_str(), lm, &lerr,
-                                   nullptr, &natives, nullptr, nullptr);
+                                   nullptr, &natives, nullptr, &IR_POLICY);
         bool rejected = !loaded && lm.pages.empty();
         bool clear = !loaded &&
                      lerr.find("raw x86") != std::string::npos &&
                      lerr.find("rejected by default") != std::string::npos &&
                      lerr.find("allow_raw_x86") != std::string::npos;
-        check(rejected, "mixed v5 module rejected by secure default (no exec page)");
+        check(rejected, "mixed v5 module rejected under allow_unsigned_ir (no exec page)");
         check(clear, "rejection error names 'raw x86', 'rejected by default', 'allow_raw_x86'");
         if (!loaded && !clear)
             std::printf("    err: %s\n", lerr.c_str());
         if (loaded)
-            std::printf("    UNEXPECTED: secure default loaded a raw-x86-bearing v5 module\n");
+            std::printf("    UNEXPECTED: allow_unsigned_ir loaded a raw-x86-bearing v5 module\n");
     }
 
     // ============================================================
-    // Part 2b: SECURE DEFAULT ACCEPTS an all-IR v5 module.
-    // The secure default must distinguish all-IR v5 loading (safe — every
-    // function re-emitted from validated IR) from raw-x86-bearing v5 loading
-    // (the Part 2 rejection). Build a module with ONLY the IR `add` function
-    // and load it with no policy — it must be accepted, and add must work.
+    // Part 2b: an all-IR v5 module nobody signed. The secure default refuses
+    // it before parsing; the host's explicit word lets it in, and it works.
     // ============================================================
-    std::printf("\nPart 2b: secure default accepts all-IR v5 module\n");
+    std::printf("\nPart 2b: an unsigned all-IR v5 module loads only under allow_unsigned_ir\n");
     {
         EmModule ir_only;
         {
@@ -294,11 +295,17 @@ int main(int argc, char** argv) {
 
         LoadedModule lm;
         std::string lerr;
-        // NO EmLoadPolicy (secure default) — all-IR v5 must be accepted.
+        const EmLoadPolicy closed{};
+        for (const EmLoadPolicy* p : {static_cast<const EmLoadPolicy*>(nullptr), &closed}) {
+            bool in = load_em_file(ir_path.string().c_str(), lm, &lerr, nullptr, &natives, nullptr, p);
+            check(!in && lm.pages.empty() && lm.dispatch.empty() &&
+                  lerr.find("unsigned v5 module refused by default") != std::string::npos,
+                  p ? "all-IR v5 module rejected with allow_unsigned_ir=false" : "all-IR v5 module rejected by the secure default");
+        }
         bool loaded = load_em_file(ir_path.string().c_str(), lm, &lerr,
-                                   nullptr, &natives, nullptr, nullptr);
+                                   nullptr, &natives, nullptr, &IR_POLICY);
         check(loaded && lm.format_version == EM_VERSION_V5,
-              "all-IR v5 module accepted by secure default (v5)");
+              "all-IR v5 module accepted under allow_unsigned_ir (v5)");
         check(loaded && !lm.pages.empty(),
               "all-IR v5 module got an exec page (IR re-emit)");
         if (!loaded) {
@@ -310,8 +317,8 @@ int main(int argc, char** argv) {
         void* ir_add = lm.entry_by_name("add");
         check(ir_add != nullptr, "entry_by_name(add) resolved (all-IR)");
         if (ir_add) {
-            check(call2_i64(ir_add, 3, 4) == 7, "all-IR: add(3,4) == 7 (secure default)");
-            check(call2_i64(ir_add, -10, 25) == 15, "all-IR: add(-10,25) == 15 (secure default)");
+            check(call2_i64(ir_add, 3, 4) == 7, "all-IR: add(3,4) == 7");
+            check(call2_i64(ir_add, -10, 25) == 15, "all-IR: add(-10,25) == 15");
         }
         std::filesystem::remove(ir_path);
     }

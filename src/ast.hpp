@@ -156,18 +156,31 @@ using NodePtr = std::unique_ptr<Node>;
 // expressions
 struct Expr;
 using ExprPtr = std::unique_ptr<Expr>;
+namespace ast_detail { class DeadList; }
 struct Expr : Node {
-    const Type* ty = nullptr;  // ty filled by sema
+    union {
+        const Type* ty = nullptr;  // ty filled by sema
+        Expr* next_dead;           // while a tree is taken down (ast_detail::teardown), and only then
+    };
     // Moves every directly-owned child expression into `out`, leaving this
     // node's child slots null. Overridden by every node that owns child
     // expressions; used by ast_detail::teardown (below) so destroying an
     // arbitrarily long chain (`1+1+...+1`, `x as T as T ...`, `a[0][0]...`)
     // does not recurse once per node and overflow the native stack.
-    virtual void release_children(std::vector<ExprPtr>& /*out*/) {}
+    virtual void release_children(ast_detail::DeadList& /*out*/) {}
 };
 
 namespace ast_detail {
-inline void take(std::vector<ExprPtr>& out, ExprPtr& p) { if (p) out.push_back(std::move(p)); }
+// The nodes that wait to be destroyed, the last one first. They are chained through the nodes themselves (a node that waits needs its type no
+// more): a destructor may not fail, so it must not ask for memory, least of all when a compile ends because there was none.
+class DeadList {
+public:
+    void add(ExprPtr& p) { if (Expr* n = p.release()) { n->next_dead = head_; head_ = n; } }
+    ExprPtr take() { Expr* n = head_; if (n) { head_ = n->next_dead; n->ty = nullptr; } return ExprPtr(n); }
+private:
+    Expr* head_ = nullptr;
+};
+inline void take(DeadList& out, ExprPtr& p) { out.add(p); }
 // Iterative teardown of `self`'s expression subtree. Called from the
 // destructor body of every child-owning Expr node (before its members are
 // destroyed): the children are detached onto an explicit worklist and freed
@@ -175,13 +188,9 @@ inline void take(std::vector<ExprPtr>& out, ExprPtr& p) { if (p) out.push_back(s
 // destructor recursion depth is O(1) regardless of tree shape. (Expression
 // trees never own statements — a lambda's body lives in Program::funcs.)
 inline void teardown(Expr& self) noexcept {
-    std::vector<ExprPtr> work;
+    DeadList work;
     self.release_children(work);
-    while (!work.empty()) {
-        ExprPtr n = std::move(work.back());
-        work.pop_back();
-        n->release_children(work);
-    }   // `n` is destroyed childless at the end of each iteration
+    while (ExprPtr n = work.take()) n->release_children(work);   // `n` is destroyed childless at the end of each round
 }
 } // namespace ast_detail
 
@@ -247,11 +256,11 @@ struct BinExpr final  : Expr { enum class Op {
     struct Overload { void* fn = nullptr; std::string name; Type ret; std::vector<Type> params; };
     std::unique_ptr<Overload> overload;   // set exactly when is_overload is
     EMBER_AST_ITERATIVE_TEARDOWN(BinExpr)
-    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, lhs); ast_detail::take(o, rhs); }
+    void release_children(ast_detail::DeadList& o) override { ast_detail::take(o, lhs); ast_detail::take(o, rhs); }
 };
 struct UnaryExpr final: Expr { enum class Op { Neg,Not,BitNot } op; ExprPtr operand;
     EMBER_AST_ITERATIVE_TEARDOWN(UnaryExpr)
-    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, operand); } };
+    void release_children(ast_detail::DeadList& o) override { ast_detail::take(o, operand); } };
 struct CastExpr final : Expr { ExprPtr operand; std::shared_ptr<Type> to;
     // A whole number cast to a typed enum (`n as E`) that is not a constant: sema fills the
     // sorted, merged ranges of E's values and the trap text; every back end tests the number
@@ -262,7 +271,7 @@ struct CastExpr final : Expr { ExprPtr operand; std::shared_ptr<Type> to;
     std::vector<std::pair<int64_t, int64_t>> enum_ranges;
     std::string enum_trap;
     EMBER_AST_ITERATIVE_TEARDOWN(CastExpr)
-    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, operand); } };
+    void release_children(ast_detail::DeadList& o) override { ast_detail::take(o, operand); } };
 // `n as E` for a number known when compiling: is the number (its 64-bit pattern `bits`, read as unsigned when
 // from_u64) a value of the enum? A u64 above i64's largest only equals a value of a u64-backed enum, and a negative
 // number never equals one.
@@ -330,7 +339,7 @@ struct FnHandleExpr final : Expr {
     // linking to a keyed target.
     uint8_t cross_module_target_mode = 0;  // DispatchMode::Identity = 0
     EMBER_AST_ITERATIVE_TEARDOWN(FnHandleExpr)
-    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, operand); }
+    void release_children(ast_detail::DeadList& o) override { ast_detail::take(o, operand); }
 };
 struct CallExpr final : Expr { std::string name; std::vector<ExprPtr> args;
                          // sema-resolved target (native fn ptr or script slot)
@@ -397,7 +406,7 @@ struct CallExpr final : Expr { std::string name; std::vector<ExprPtr> args;
                          // lowered expression replaces this node before lowering (see Checker::tc_swap).
                          ExprPtr tc_lowered;
     EMBER_AST_ITERATIVE_TEARDOWN(CallExpr)
-    void release_children(std::vector<ExprPtr>& o) override {
+    void release_children(ast_detail::DeadList& o) override {
         for (auto& a : args) ast_detail::take(o, a);
         ast_detail::take(o, receiver); ast_detail::take(o, indirect_target); ast_detail::take(o, lambda_target);
         ast_detail::take(o, tc_lowered);
@@ -424,7 +433,7 @@ struct IndexExpr final: Expr { ExprPtr base, index;
                          // Checker::tc_swap puts it in the place of this node before lowering (like a CallExpr's tc_lowered).
                          ExprPtr tc_lowered;
     EMBER_AST_ITERATIVE_TEARDOWN(IndexExpr)
-    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, base); ast_detail::take(o, index); ast_detail::take(o, tc_lowered); } };
+    void release_children(ast_detail::DeadList& o) override { ast_detail::take(o, base); ast_detail::take(o, index); ast_detail::take(o, tc_lowered); } };
 struct FieldExpr final: Expr { ExprPtr base; std::string field;
     // `len(x)` / `x.len()` / `x.len` on a slice, fixed array or string literal
     // (GA-LANG-04). Sema's len rewrite turns the calls into a FieldExpr with
@@ -436,7 +445,7 @@ struct FieldExpr final: Expr { ExprPtr base; std::string field;
     bool is_len = false;
     int64_t len_const = -1;
     EMBER_AST_ITERATIVE_TEARDOWN(FieldExpr)
-    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, base); } };
+    void release_children(ast_detail::DeadList& o) override { ast_detail::take(o, base); } };
 struct ViewExpr final : Expr { ExprPtr base;              // arr[..]
     // GA-LANG-04 sub-slice: base[lo..hi], base[lo..], base[..hi]. Plain base[..]
     // has lo == hi == null. bounds_proven: base is a fixed array and every
@@ -448,22 +457,22 @@ struct ViewExpr final : Expr { ExprPtr base;              // arr[..]
     // set by sema when this view is the direct base of an IndexExpr, so no slice value outlives the access.
     bool indexed = false;
     EMBER_AST_ITERATIVE_TEARDOWN(ViewExpr)
-    void release_children(std::vector<ExprPtr>& o) override {
+    void release_children(ast_detail::DeadList& o) override {
         ast_detail::take(o, base); ast_detail::take(o, lo); ast_detail::take(o, hi); } };
 struct AssignExpr final: Expr { ExprPtr target; std::optional<BinExpr::Op> compound; ExprPtr value; bool postfix = false;
     // compiler-generated initializer store (typed-containers desugar); a deep-const rule exempts it.
     bool tc_init_store = false;
     EMBER_AST_ITERATIVE_TEARDOWN(AssignExpr)
-    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, target); ast_detail::take(o, value); } };
+    void release_children(ast_detail::DeadList& o) override { ast_detail::take(o, target); ast_detail::take(o, value); } };
 struct TernaryExpr final: Expr { ExprPtr cond, then_e, else_e;
     EMBER_AST_ITERATIVE_TEARDOWN(TernaryExpr)
-    void release_children(std::vector<ExprPtr>& o) override {
+    void release_children(ast_detail::DeadList& o) override {
         ast_detail::take(o, cond); ast_detail::take(o, then_e); ast_detail::take(o, else_e); } };
 struct SizeofExpr final: Expr { std::shared_ptr<Type> ty; uint64_t resolved = 0; };
 struct OffsetofExpr final: Expr { std::shared_ptr<Type> ty; std::string field; uint64_t resolved = 0; };
 struct StructLit final : Expr { std::string type_name; std::vector<std::pair<std::string,ExprPtr>> fields;
     EMBER_AST_ITERATIVE_TEARDOWN(StructLit)
-    void release_children(std::vector<ExprPtr>& o) override { for (auto& f : fields) ast_detail::take(o, f.second); } };
+    void release_children(ast_detail::DeadList& o) override { for (auto& f : fields) ast_detail::take(o, f.second); } };
 // Array literal `[ expr, expr, ... ]` as a first-class expression (chunk c2).
 // Parsed in the PRIMARY position (parse_primary's LBracket case); the postfix
 // `[` at parse_postfix stays the index/view operator, so `arr[0]` still indexes
@@ -477,7 +486,7 @@ struct ArrayLit final : Expr { std::vector<ExprPtr> elements;
     // 0 = ordinary list; >0 = repeat literal `[elements[0]; repeat]` (elements.size() == 1).
     uint32_t repeat = 0;
     EMBER_AST_ITERATIVE_TEARDOWN(ArrayLit)
-    void release_children(std::vector<ExprPtr>& o) override { for (auto& e : elements) ast_detail::take(o, e); } };
+    void release_children(ast_detail::DeadList& o) override { for (auto& e : elements) ast_detail::take(o, e); } };
 // E::A - enum-variant access. Exists only between parse and sema's check_expr:
 // sema rewrites this node IN PLACE to an IntLit carrying the variant's i32
 // value (see docs/planning/plan_ENUMS.md Section 5 - the switch case-value literal-check
@@ -492,7 +501,7 @@ struct NewExpr final : Expr {
     std::vector<std::pair<std::string, ExprPtr>> fields;
     std::vector<ExprPtr> args;
     EMBER_AST_ITERATIVE_TEARDOWN(NewExpr)
-    void release_children(std::vector<ExprPtr>& o) override {
+    void release_children(ast_detail::DeadList& o) override {
         for (auto& f : fields) ast_detail::take(o, f.second);
         for (auto& a : args) ast_detail::take(o, a);
     }
@@ -501,7 +510,7 @@ struct NewExpr final : Expr {
 struct DerefExpr final : Expr {
     ExprPtr operand;
     EMBER_AST_ITERATIVE_TEARDOWN(DerefExpr)
-    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, operand); }
+    void release_children(ast_detail::DeadList& o) override { ast_detail::take(o, operand); }
 };
 // LambdaExpr is defined below (after Param) — it carries declared params.
 

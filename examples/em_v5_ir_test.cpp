@@ -41,6 +41,8 @@
 #include <vector>
 
 using namespace ember;
+// The loader refuses an unsigned IR module unless the host says so; these tests load what they wrote themselves.
+static const ember::EmLoadPolicy IR_POLICY = [] { ember::EmLoadPolicy p; p.allow_unsigned_ir = true; return p; }();
 
 static int failures = 0;
 static void check(bool ok, const char* msg) {
@@ -140,7 +142,7 @@ int main() {
     std::string lerr;
     // v5 is unsigned -> dev mode (no verify policy). No natives needed (fib
     // has no native calls), but pass the empty table for the re-emit path.
-    bool loaded = load_em_file(tmp.string().c_str(), lm, &lerr, nullptr, &natives);
+    bool loaded = load_em_file(tmp.string().c_str(), lm, &lerr, nullptr, &natives, nullptr, &IR_POLICY);
     if (!loaded) {
         std::printf("FAIL: load_em_file: %s\n", lerr.c_str());
         std::filesystem::remove(tmp);
@@ -203,7 +205,7 @@ int main() {
         }
         LoadedModule bad_lm;
         std::string le;
-        bool ok = load_em_file(path.string().c_str(), bad_lm, &le, nullptr, &nat_table);
+        bool ok = load_em_file(path.string().c_str(), bad_lm, &le, nullptr, &nat_table, nullptr, &IR_POLICY);
         std::filesystem::remove(path);
         // PASS: load returned false AND no exec page was allocated.
         bool pass = !ok && bad_lm.pages.empty();
@@ -311,7 +313,7 @@ int main() {
             LoadedModule bad_lm2;
             std::string le2;
             // Pass nullptr for native_bindings — the Item 2 fix must reject.
-            bool ok2 = load_em_file(path2.string().c_str(), bad_lm2, &le2, nullptr, nullptr);
+            bool ok2 = load_em_file(path2.string().c_str(), bad_lm2, &le2, nullptr, nullptr, nullptr, &IR_POLICY);
             std::filesystem::remove(path2);
             bool pass2 = !ok2 && bad_lm2.pages.empty();
             check(pass2, "natives==nullptr + CallNative -> rejected, no exec page (Item 2 fix)");
@@ -425,7 +427,7 @@ int main() {
                 LoadedModule bad_lm;
                 std::string le;
                 bool ok = load_em_file(xpath.string().c_str(), bad_lm, &le,
-                                       &reg, &empty_natives, nullptr, nullptr);
+                                       &reg, &empty_natives, nullptr, &IR_POLICY);
                 std::filesystem::remove(xpath);
                 bool pass = !ok && bad_lm.pages.empty();
                 check(pass, "X1: CallCrossModule slot=5 vs 1-slot target -> rejected, no exec page");
@@ -480,7 +482,7 @@ int main() {
                 std::string le;
                 // registry == nullptr -> registry_size == 0 -> validator rejects.
                 bool ok = load_em_file(xpath.string().c_str(), bad_lm, &le,
-                                       nullptr, &empty_natives, nullptr, nullptr);
+                                       nullptr, &empty_natives, nullptr, &IR_POLICY);
                 std::filesystem::remove(xpath);
                 bool pass = !ok && bad_lm.pages.empty();
                 check(pass, "X1: CallCrossModule with no registry -> rejected, no exec page (fail-closed)");

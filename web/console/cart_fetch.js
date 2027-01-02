@@ -24,7 +24,7 @@
           if (!j || j.format !== 1 || !Array.isArray(j.carts)) throw new Error('the list of games is not in a form this page knows');
           const m = new Map();
           j.carts.forEach(function (c) {
-            if (c && /^[a-z0-9_]{1,40}$/.test(c.id) && Number.isInteger(c.len) && c.len >= 0 && c.len <= MAX_CART_BYTES && isHex64(c.sha256)) m.set(c.id, { id: c.id, len: c.len, sha256: c.sha256, title: typeof c.title === 'string' ? c.title.slice(0, 80) : c.id, group: typeof c.group === 'string' ? c.group.slice(0, 20) : '' });
+            if (c && /^[a-z0-9_]{1,40}$/.test(c.id) && Number.isInteger(c.len) && c.len >= 0 && c.len <= MAX_CART_BYTES && isHex64(c.sha256)) m.set(c.id, { id: c.id, len: c.len, sha256: c.sha256, title: typeof c.title === 'string' ? c.title.slice(0, 80) : c.id, group: typeof c.group === 'string' ? c.group.slice(0, 20) : '', boards: c.boards && typeof c.boards === 'object' ? c.boards : null });
           });
           return m;
         });

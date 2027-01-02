@@ -225,7 +225,7 @@
   }
 
   var CALL_LABEL = { WARNING: 'Warning', TIP: 'Tip', NOTE: 'Note', STALENESS: 'Out of date', CORRECTED: 'Corrected' };
-  var LEAD = { none: 'Not in carts:', some: 'In a cart:', swap: 'In a cart:', stale: 'Out of date:' };
+  var LEAD = { none: 'Not in games:', some: 'In a game:', swap: 'In a game:', stale: 'Out of date:' };
   var RE_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
   // render(ast, doc, highlight, opts) -> DocumentFragment.  highlight(codeText) -> escaped lexer html (EP.Lex.lexBlock)

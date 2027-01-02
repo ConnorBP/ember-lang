@@ -1,5 +1,5 @@
-// Ember Pocket Bootloader - Cart Market category filter + version helpers.
-// Filter 0 ALL, 1 OFFICIAL, 2 UPDATES, 3 INSTALLED. g_m_sel / g_m_scroll index the FILTERED list;
+// Which games the Market lists, and how a version is written.
+// g_m_filter: 0 all, 1 official, 2 those with an update, 3 those that are here. g_m_sel / g_m_scroll index the FILTERED list;
 // mkt_nth() maps a filtered position back to the real market index used by every market_* native.
 
 global g_m_filter: i64 = 0;

@@ -1,0 +1,22 @@
+// expect: 0
+// Two `string` handles are ordered by their letters too (they were refused before, and compared their numbers before that).
+fn sign(a: string, b: string) -> i64 {
+    if (a < b && a <= b && !(a > b) && !(a >= b) && a != b) { return -1; }
+    if (a > b && a >= b && !(a < b) && !(a <= b) && a != b) { return 1; }
+    if (a == b && a <= b && a >= b && !(a < b) && !(a > b)) { return 0; }
+    return 100;
+}
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    let z: string = "zebra"; let a: string = "apple"; let e: string = "";
+    if (sign(a, z) != -1) { bad += 1; }
+    if (sign(z, a) != 1) { bad += 2; }
+    if (sign(a, "apple") != 0) { bad += 4; }
+    if (sign(a, a + "s") != -1) { bad += 8; }
+    if (sign(e, a) != -1) { bad += 16; }
+    if (!(a < "b") || !("b" > a)) { bad += 32; }
+    if (f"{10}" > f"{9}") { bad += 64; }
+    let h: string = a < z ? "handle" : "";           // a literal beside a handle is one, on either side and in a conditional
+    if (!("handle" == h) || "other" == h || !((a < z ? "handle" : "x") == h)) { bad += 128; }
+    return bad;
+}

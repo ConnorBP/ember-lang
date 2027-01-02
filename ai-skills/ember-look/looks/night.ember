@@ -1,0 +1,37 @@
+// LOOK: night sky with a pool of light round the player.   Use: import "night.ember";
+//   boot():  night_palette();        every tick, BEFORE you draw the player and things:  night_draw(px, py);
+// px, py is where the light is (the player, a lamp). night_reach is how far it shines. Colours 0..9 are the look's; 10..15 are yours.
+// Cost: one full-screen shader, 1 of the 8 shade calls of a tick; about 0.3 ms on the handheld.
+
+global night_t: f32 = 0.0;
+global night_x: f32 = 80.0;
+global night_y: f32 = 90.0;
+global night_reach: f32 = 44.0;
+
+fn night_palette() {
+    palette("05060f 0b1030 16204a 223066 1b2a22 2f4a3a e8ecf0 c9d4ff fff1b0 ffd670 ffa040 ff5a36 8fd0f0 6fe0a0 ffffff 0a0a14");
+}
+
+@shader
+fn night_sky(x: f32, y: f32) -> i64 {
+    let reach: f32 = length(vec2(x - night_x, y - night_y)) / night_reach;
+    let pool: f32 = clamp(1.0 - reach, 0.0, 1.0);
+    let hill: f32 = 92.0 + layers(3, noise(x * 0.035, 4.0)) * 26.0;
+    if (y > hill) {                                                  // the land: a far ridge and a near one
+        let near: bool = y > hill + 9.0 + noise(x * 0.09, 9.0) * 6.0;
+        return lit(near ? 5 : 4, 22 + (pool * pool * 78.0) as i64);
+    }
+    let mx: f32 = x - 124.0;
+    let my: f32 = y - 24.0;
+    if (mx * mx + my * my < 64.0) { return lit(6, 100); }             // the moon
+    if (mx * mx + my * my < 150.0) { return lit(7, 70); }            // its halo
+    let s: i64 = hash(x as i64, y as i64, 7) % 220;
+    if (s == 0) { return lit(6, 55 + hash(x as i64, y as i64, frame() / 24) % 45); }   // a star that twinkles
+    return lit(1 + ((y * 3.0 / 96.0) as i64), 62 + (pool * 38.0) as i64);
+}
+
+fn night_draw(px: i64, py: i64) {
+    night_x = px as f32; night_y = py as f32;
+    night_t += 0.02;
+    shade(night_sky);
+}

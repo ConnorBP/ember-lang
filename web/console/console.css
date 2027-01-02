@@ -34,6 +34,9 @@
   --hl-ann: #b91c1c;
   --hl-const: #334155;
   --hl-def: #92400e;
+  --rank-1: #7a5600;
+  --rank-2: #4b5568;
+  --rank-3: #92400e;
 }
 /* 2. OS dark */
 @media (prefers-color-scheme: dark) {
@@ -70,6 +73,9 @@
     --hl-ann: #d4401c;
     --hl-const: #a5b2c4;
     --hl-def: #ffe38b;
+    --rank-1: #ffb53d;
+    --rank-2: #e2e8f0;
+    --rank-3: #fdba74;
   }
 }
 /* 3. explicit light (beats the media block: specificity 0,2,0) */
@@ -106,6 +112,9 @@
   --hl-ann: #b91c1c;
   --hl-const: #334155;
   --hl-def: #92400e;
+  --rank-1: #7a5600;
+  --rank-2: #4b5568;
+  --rank-3: #92400e;
 }
 /* 4. explicit dark */
 :root[data-theme=dark] {
@@ -141,6 +150,9 @@
   --hl-ann: #d4401c;
   --hl-const: #a5b2c4;
   --hl-def: #ffe38b;
+  --rank-1: #ffb53d;
+  --rank-2: #e2e8f0;
+  --rank-3: #fdba74;
 }
 
 /* ---- base ---- */
@@ -162,7 +174,15 @@ body { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) en
 .top p { margin: 0; color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .top-auth { display: flex; align-items: center; gap: 4px; flex: none; }
 .auth-offline-note { font: 600 12px var(--sans); color: var(--muted); }
-.foot { margin: 28px 0 8px; color: var(--muted); font-size: 13px; text-align: center; }
+.top-agent { margin-left: auto; padding: 0 6px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+@media (max-width: 899px) { .top-agent { display: none; } }          /* (narrow: in the menu of the three dots) */
+/* a phone has the phone's page from its first picture on: the head of index.html says so by the window's size, and phone_shell.js takes over when it runs (html.ph) */
+html.ph-soon:not(.ph) body { overflow: hidden; }
+html.ph-soon:not(.ph) .page { padding: 0; }
+html.ph-soon:not(.ph) .top, html.ph-soon:not(.ph) .work-col, html.ph-soon:not(.ph) .code-chip { display: none; }
+html.ph-soon:not(.ph) .grid { display: block; }
+html.ph-soon:not(.ph) .shell { --sw: min(calc(100vw - 12px), calc((100vh - 76px) / 1.585)); margin: 6px auto; }
+@media (orientation: portrait) { html.ph-soon:not(.ph) body::after { content: ''; position: fixed; left: 0; right: 0; bottom: 0; height: 58px; background: var(--bezel); } }
 .noscript { padding: 12px; color: var(--accent); }
 button { font: inherit; color: inherit; }
 button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
@@ -240,6 +260,7 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
   text-align: center; color: #dde5ee; font: 600 12px/1.35 var(--mono); padding: 8px; gap: 6px; overflow: auto;
 }
 .ov-loading { background: #0b0e14; color: #ffb53d; font: 800 14px var(--sans); letter-spacing: .3em; }
+.ov-far { font-size: 13px; letter-spacing: .08em; }
 .ov-loading::after { content: ''; display: block; width: 28px; height: 3px; background: #d4401c; animation: led-blink .8s step-end infinite; }
 .ov-pause { background: rgba(0,0,0,.55); font: 800 22px var(--sans); letter-spacing: .3em; color: #ffe38b; pointer-events: none; }
 .ov-trap, .ov-crash, .ov-nosupport { background: rgba(0,0,0,.9); }
@@ -857,6 +878,7 @@ html:not(.ph):not(.embed) .statusbar .status-text { align-self: flex-end; z-inde
 .mk-note { margin: 2px 0; font: 600 12px var(--sans); }
 .mk-sound, .mk-err { color: color-mix(in srgb, var(--text) 60%, var(--accent)); }
 .mk-err:empty { display: none; }
+.mk-also { color: var(--muted); font: 400 13px/1.4 var(--read); }
 .mk-hint { margin: 2px 0; font: 400 11px/1.35 var(--sans); color: var(--muted); }
 
 /* Zone 2: tonal context & song structure bar */
@@ -1063,7 +1085,7 @@ html:not(.ph):not(.embed) .statusbar .status-text { align-self: flex-end; z-inde
 html.ph, html.ph body { height: 100vh; height: 100dvh; height: var(--ph-h, 100dvh); overflow: hidden; overscroll-behavior: none; touch-action: manipulation; padding: 0; }
 html.ph-bar, html.ph-bar body { background: var(--bezel); }   /* Safari 26 tints its bars from the html and body background: the bar's colour, opaque */
 html.ph .page { background: var(--page); display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden; height: 100vh; height: 100dvh; height: var(--ph-h, 100dvh); max-width: none; margin: 0; padding: var(--ph-t, 0px) var(--ph-r, 0px) 0 var(--ph-l, 0px); }
-html.ph .top, html.ph .foot { display: none; }
+html.ph .top { display: none; }
 html.ph .grid { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; max-width: none; margin: 0; }
 html.ph .console-col { position: static; flex: 1 1 0; min-height: 0; margin: 0; align-items: center; box-sizing: border-box; padding-bottom: var(--ph-pad-bottom, 0px); }
 html.ph .shell { --sw: var(--ph-sw, calc(100vw - 2 * var(--ph-margin, 6px))); z-index: 1; }
@@ -1084,9 +1106,9 @@ html.ph-bar .ph-bar-el { display: flex; flex: none; box-sizing: border-box; heig
 .ph-badge { position: absolute; top: 5px; left: calc(50% + 6px); box-sizing: border-box; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #ffb53d; color: #0b0e14; font: 800 10px/16px var(--sans); text-align: center; }
 .ph-badge:empty { display: none; }
 html[data-ph-bar-gone] .ph-bar-el { display: none; }
-html.ph-float .ph-fab { display: inline-flex; position: fixed; z-index: 30; right: calc(12px + var(--ph-r, 0px)); bottom: calc(12px + var(--ph-b, 0px) + var(--ph-kb-b, 0px)); align-items: center; gap: 6px; height: 48px; padding: 0 20px; border: 0; border-radius: 999px; background: #d4401c; color: #fff8e7; font: 800 13px var(--sans); cursor: pointer; box-shadow: 0 6px 18px rgba(0,0,0,.45); touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-.ph-fab .ph-ico { width: 18px; height: 18px; }
-.ph-fab .ph-badge { top: -6px; left: auto; right: -4px; }
+html.ph-float .ph-fab { display: inline-flex; position: fixed; z-index: 30; right: calc(12px + var(--ph-r, 0px)); bottom: calc(12px + var(--ph-b, 0px) + var(--ph-kb-b, 0px)); align-items: center; justify-content: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; background: var(--dpad); color: var(--label); cursor: pointer; box-shadow: 0 2px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.2); touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.ph-fab .ph-ico { width: 22px; height: 22px; }
+.ph-fab .ph-badge { top: -4px; left: auto; right: -4px; z-index: 2; }
 
 /* the editor sheet: the work column, fixed, over the console */
 html.ph .work-col { height: auto; position: fixed; inset: var(--ph-kb-t, 0px) 0 var(--ph-kb-b, 0px); z-index: 35; display: flex; flex-direction: column; box-sizing: border-box; padding: var(--ph-t, 0px) var(--ph-r, 0px) 0 var(--ph-l, 0px); background: var(--page);
@@ -1100,12 +1122,14 @@ html.ph .work-col > .statusbar { flex: none; flex-wrap: nowrap; gap: 8px; margin
 html.ph .work-col > .statusbar .status-text { flex: 1 1 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 html.ph .work-col > .statusbar .status-text.with-note { white-space: normal; overflow: visible; text-overflow: clip; }
 html.ph .work-col > .statusbar .perf { display: none; }
-html.ph .work-col > .statusbar .status-text:has(.link) { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+html.ph .work-col > .statusbar .status-text:has(.link) { white-space: normal; overflow: visible; text-overflow: clip; max-height: 30vh; overflow-y: auto; }
+html.ph .statusbar .st-help { display: block; font-weight: 700; }
 html.ph[data-ph-kb] .work-col > .statusbar { padding-bottom: 6px; }   /* the home indicator is under the keyboard */
 html.ph[data-ph-kb]:has(.ide-find:focus-within, .ide-pick:focus-within) .work-col > .statusbar { display: none; }   /* Find and Go to take the rows the keyboard left */
 .ph-errjump { display: none; }
 html.ph .work-col > .statusbar.ph-has-errors { cursor: pointer; }
-html.ph .statusbar.ph-has-errors .ph-errjump { display: inline-flex; align-items: center; flex: none; min-height: 36px; margin: -4px 0; padding: 0 14px; border: 0; border-radius: 18px; background: #b8340f; color: #fff8e7; font: 800 13px var(--sans); cursor: pointer; touch-action: manipulation; }
+html.ph .statusbar.ph-has-errors .ph-errjump { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: #b8340f; color: #fff8e7; font-size: 0; cursor: pointer; touch-action: manipulation; }
+html.ph .statusbar.ph-has-errors .ph-errjump::after { content: '\2192'; font: 800 20px/1 var(--sans); }
 html.ph:has(.ide-strip:not([hidden])) .work-col > .statusbar { margin-bottom: 44px; padding-bottom: 6px; }
 html.ph:not([data-ph-kb]):has(.ide-strip:not([hidden])) .work-col > .statusbar { margin-bottom: calc(44px + var(--ph-b, 0px)); }
 /* where the status line gives way to the key strip, the editor ends above the strip: its last line must scroll clear of it */
@@ -1118,7 +1142,6 @@ html.ph[data-ph-tight]:has(.ide-strip:not([hidden])) .work-col { padding-bottom:
 html.ph[data-ph-tight][data-ph-kb]:has(.ide-strip:not([hidden])) .work-col { padding-bottom: 44px; }
 html.ph[data-ph-tight]:has(.ide-strip:not([hidden])) .ph-head .ph-herr.ph-on { display: inline-flex; }
 @media (orientation: landscape) { html.ph:has(.ide-strip:not([hidden])) .ph-head .ph-herr.ph-on { display: inline-flex; } }
-@media (max-width: 339px) { html.ph .statusbar.ph-has-errors .ph-errjump { font-size: 0; } html.ph .statusbar.ph-has-errors .ph-errjump::after { content: 'Go to'; font-size: 13px; } }
 html.ph .work-col > .statusbar.ph-has-errors { min-height: 44px; }
 html.ph .statusbar.ph-has-errors #statusChip { display: none; }
 html.ph .ed-nums, html.ph .ed-hl, html.ph .ed-in, html.ph .ed-marks, html.ph .ed-mirror { font-size: 16px; line-height: 22px; }
@@ -1251,7 +1274,7 @@ html.ph .ed-bubble-nav button { min-width: 40px; min-height: 36px; touch-action:
 html.embed, html.embed body { margin: 0; padding: 0; overflow: hidden; }
 html.embed-game:not(.embed-shell) body { background: #0b0e14; }
 html.embed body { width: var(--ew, 100vw); height: var(--eh, 100vh); }
-html.embed .top, html.embed .foot, html.embed .ws-row { display: none; }
+html.embed .top, html.embed .ws-row { display: none; }
 html.embed:not(.embed-shell) .stripe, html.embed:not(.embed-shell) .brand, html.embed:not(.embed-shell) .controls { display: none; }
 html.embed .page { padding: 0; max-width: none; width: 100%; height: 100%; margin: 0; }
 html.embed .grid { display: flex; align-items: stretch; flex-direction: column; max-width: none; height: 100%; margin: 0; gap: 0; }
@@ -1450,14 +1473,17 @@ html.ph-float[data-ph-place=side] .ph-chip:not([hidden]) { max-width: calc((100v
 .ep-mkt-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
 .ep-mkt-search { flex: 1 1 180px; min-width: 140px; }
 .ep-mkt-filter { flex: 0 1 auto; width: auto; max-width: 220px; }
-.ep-mkt-board-in { flex: 1 1 120px; max-width: 180px; }
+.ep-mkt-choice { display: contents; }   /* the board of a game: a list, a field, or nothing (auth_publish_ui.js) */
+.ep-mkt-board-pick { display: flex; flex: 0 1 300px; align-items: center; gap: 10px; min-width: 0; font: 700 13.5px var(--sans); }
+.ep-mkt-board-pick .dlg-input { flex: 1 1 auto; width: auto; min-width: 0; }
+@media (max-width: 599px) { .ep-mkt-board-pick { flex-basis: 100%; } }
 .ep-mkt-star-on { color: #b36a00; }
 :root[data-theme=dark] .ep-mkt-star-on { color: #ffb53d; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme=light]) .ep-mkt-star-on { color: #ffb53d; } }
 .ep-mkt-linkbox { width: 100%; margin-top: 6px; }
-.ep-mkt-rank-1 td { color: #ffb53d; font-weight: 700; }
-.ep-mkt-rank-2 td { color: #e2e8f0; font-weight: 700; }
-.ep-mkt-rank-3 td { color: #fdba74; font-weight: 700; }
+.ep-mkt-rank-1 td { color: var(--rank-1); font-weight: 700; }
+.ep-mkt-rank-2 td { color: var(--rank-2); font-weight: 700; }
+.ep-mkt-rank-3 td { color: var(--rank-3); font-weight: 700; }
 .mono { font-family: var(--mono); }
 .keymap .km-mouse { margin: 6px 0 2px; font-size: 12px; }
 .keymap .km-mouse[hidden] { display: none; }
@@ -1896,103 +1922,121 @@ html.ph .shell.shell-plus:focus-within:not(:has(:focus-visible)) > .shell-body {
   width: max(20px, calc(var(--u) * 6));
   height: max(20px, calc(var(--u) * 6));
 }
-.shell.shell-plus .set-btn { right: auto; left: calc(var(--u) * 41.3 - max(10px, var(--u) * 3)); top: calc(var(--u) * 15.3 - max(10px, var(--u) * 3)); }
-.shell.shell-plus.pw .controls .set-btn { display: none; }   /* (held sideways: in the More sheet) */
+.shell.shell-plus .set-btn { right: auto; left: calc(var(--u) * 35.9 - max(10px, var(--u) * 3)); top: calc(var(--u) * 49.2 - max(10px, var(--u) * 3)); }   /* between the D-pad and R3 */
 .shell.shell-plus .mute-btn { right: auto; left: calc(var(--u) * 50.3 - max(10px, var(--u) * 3)); top: calc(var(--u) * 5.3 - max(10px, var(--u) * 3)); }   /* between L3 and the face buttons */
 .shell.shell-plus .keymap {
   right: calc(var(--u) * -3);
   width: calc(var(--u) * 98);
 }
 
-/* ---- Ember Pocket Plus sideways: a wide handheld (plus_shell.js wideLayout puts every box inline; html.plus-wide, .shell.pw) ----
+/* ---- A handheld held sideways, the Plus and the classic one (plus_shell.js wideLayout puts every box inline; html.plus-wide, .shell.pw) ----
    The shell fills the safe area. Its body, the bezel, the shoulder buttons and the controls are placed by left, top, width and height from the layout:
    the shell body, the controls and the wings take no box of their own (display: contents) and everything sits in the shell. Small controls keep a
-   whole tap zone (the element's box) and draw their nub inside it (--dw by --dh). Only under .shell-plus.pw: the classic shell and the upright Plus are not touched. */
-.shell.shell-plus.pw {
+   whole tap zone (the element's box) and draw their nub inside it (--dw by --dh). Only under .pw (written twice, to weigh as much as the rules of the upright handhelds): upright nothing is touched. */
+.shell.pw.pw {
   --u: 4px;
   position: fixed; z-index: 1; box-sizing: border-box; border-radius: 0; margin: 0;
 }
-.shell.shell-plus.pw::before {
+.shell.pw.pw::before {
   content: ''; position: absolute; left: var(--pw-bx); top: var(--pw-by); width: var(--pw-bw); height: var(--pw-bh); z-index: 0;
   border-radius: 22px 22px 30px 30px;
   background: linear-gradient(180deg, var(--body-hi), var(--body));
   box-shadow: inset 0 2px 0 rgba(255,255,255,.52), inset 0 -3px 0 rgba(0,0,0,.18), inset 1px 0 0 rgba(255,255,255,.16), inset -1px 0 0 rgba(0,0,0,.16), 0 2px 0 rgba(0,0,0,.22), 0 10px 26px rgba(0,0,0,.32);
 }
-.shell.shell-plus.pw .shell-body, .shell.shell-plus.pw .controls, .shell.shell-plus.pw .plus-wing { display: contents; }
-.shell.shell-plus.pw .bezel {
+.shell.pw.pw .shell-body, .shell.pw.pw .controls, .shell.pw.pw .plus-wing { display: contents; }
+.shell.pw.pw .bezel {
   position: absolute; z-index: 1; box-sizing: border-box; padding: 8px 4px 5px; margin: 0;
   border-radius: 8px 8px 14px 8px;
 }
 /* in an embed frame the page's own two buttons stand in the free corner at the lower right (no Code button there), not on L2 and R2 */
-html.embed-shell .shell.shell-plus.pw .controls #btnSound { top: auto; bottom: 8px; right: 14px; }
-html.embed-shell .shell.shell-plus.pw .controls .embed-open { top: auto; bottom: 8px; left: auto; right: 88px; }
-.shell.shell-plus.pw .stripe { position: absolute; left: 7px; top: 1px; height: 6px; margin: 0; }
-.shell.shell-plus.pw .stripe-name, .shell.shell-plus.pw .stripe-lines, .shell.shell-plus.pw .stripe-label { display: none; }
-.shell.shell-plus.pw .well { width: auto; aspect-ratio: auto; }
-.shell.shell-plus.pw .brand {
+html.embed-shell .shell.pw.pw .controls #btnSound { top: auto; bottom: 8px; right: 14px; }
+html.embed-shell .shell.pw.pw .controls .embed-open { top: auto; bottom: 8px; left: auto; right: 88px; }
+.shell.pw.pw .stripe { position: absolute; left: 7px; top: 1px; height: 6px; margin: 0; }
+.shell.pw.pw .stripe-name, .shell.pw.pw .stripe-lines, .shell.pw.pw .stripe-label { display: none; }
+.shell.pw.pw .well { width: auto; aspect-ratio: auto; }
+.shell.pw.pw .brand {
   position: absolute; z-index: 1; box-sizing: border-box; padding: 0 2px; container-type: inline-size; display: flex; align-items: center;
 }
-.shell.shell-plus.pw.pw-nobrand .brand { display: none; }
-.shell.shell-plus.pw .brand .wordmark { width: 100%; gap: 6px; justify-content: center; }
-.shell.shell-plus.pw .brand .wm-model { margin-left: 10px; }
-.shell.shell-plus.pw .brand .flame { width: 14px; }
-.shell.shell-plus.pw .brand .wm-ember { font-size: 21px; }
-.shell.shell-plus.pw .brand .wm-pocket { font-size: 9px; }
-.shell.shell-plus.pw .brand .wm-model { font-size: 8px; }
-.shell.shell-plus.pw .brand .tagline { display: none; }
-@container (max-width: 230px) { .shell.shell-plus.pw .brand .wm-ember { font-size: 15px; } .shell.shell-plus.pw .brand .wm-pocket { font-size: 7px; } .shell.shell-plus.pw .brand .wm-model { font-size: 7px; margin-left: 4px; } .shell.shell-plus.pw .brand .flame { width: 11px; } }
-@container (max-width: 150px) { .shell.shell-plus.pw .brand .wm-model { display: none; } }
-.shell.shell-plus.pw .grille { display: none; }
+.shell.pw.pw.pw-nobrand .brand { display: none; }
+.shell.pw.pw .brand .wordmark { width: 100%; gap: 6px; justify-content: center; }
+.shell.pw.pw .brand .wm-model { margin-left: 10px; }
+.shell.pw.pw .brand .flame { width: 14px; }
+.shell.pw.pw .brand .wm-ember { font-size: 21px; }
+.shell.pw.pw .brand .wm-pocket { font-size: 9px; }
+.shell.pw.pw .brand .wm-model { font-size: 8px; }
+.shell.pw.pw .brand .tagline { display: none; }
+@container (max-width: 230px) { .shell.pw.pw .brand .wm-ember { font-size: 15px; } .shell.pw.pw .brand .wm-pocket { font-size: 7px; } .shell.pw.pw .brand .wm-model { font-size: 7px; margin-left: 4px; } .shell.pw.pw .brand .flame { width: 11px; } }
+@container (max-width: 150px) { .shell.pw.pw .brand .wm-model { display: none; } }
+.shell.pw.pw .grille { display: none; }
 
 /* shoulder buttons: tabs on the top edge */
-.shell.shell-plus.pw .wing-btn {
+.shell.pw.pw .wing-btn {
   position: absolute; z-index: 2; box-sizing: border-box; margin: 0; flex: none; padding: 0; gap: 3px;
   border: 1px solid color-mix(in srgb, var(--bezel) 55%, rgba(0,0,0,.45)); border-top: 0;
   border-radius: 0 0 14px 14px;
   box-shadow: inset 0 -1px 0 rgba(255,255,255,.14), inset 0 -4px 8px rgba(0,0,0,.4), 0 3px 6px rgba(0,0,0,.32);
 }
-.shell.shell-plus.pw .wing-btn::before { top: 4px; bottom: auto; left: 24%; right: 24%; width: auto; height: 3px; }
-.shell.shell-plus.pw .plus-wing-l .wing-btn::before, .shell.shell-plus.pw .plus-wing-r .wing-btn::before { left: 24%; right: 24%; }
-.shell.shell-plus.pw .wing-key { display: none; }
-.shell.shell-plus.pw .wing-lbl { margin-top: 7px; }
-.shell.shell-plus.pw .plus-wing-l .wing-btn, .shell.shell-plus.pw .plus-wing-r .wing-btn, .shell.shell-plus.pw .plus-wing-l .wing-shld, .shell.shell-plus.pw .plus-wing-r .wing-shld {
+.shell.pw.pw .wing-btn::before { top: 4px; bottom: auto; left: 24%; right: 24%; width: auto; height: 3px; }
+.shell.pw.pw .plus-wing-l .wing-btn::before, .shell.pw.pw .plus-wing-r .wing-btn::before { left: 24%; right: 24%; }
+.shell.pw.pw .wing-key { display: none; }
+.shell.pw.pw .wing-lbl { margin-top: 7px; }
+.shell.pw.pw .plus-wing-l .wing-btn, .shell.pw.pw .plus-wing-r .wing-btn, .shell.pw.pw .plus-wing-l .wing-shld, .shell.pw.pw .plus-wing-r .wing-shld {
   padding: 0; border-radius: 0 0 14px 14px; border-left: 1px solid color-mix(in srgb, var(--bezel) 55%, rgba(0,0,0,.45)); border-right: 1px solid color-mix(in srgb, var(--bezel) 55%, rgba(0,0,0,.45));
 }
-.shell.shell-plus.pw .plus-wing-l .wing-btn.down, .shell.shell-plus.pw .plus-wing-l .wing-btn.is-active, .shell.shell-plus.pw .plus-wing-l .wing-btn:active,
-.shell.shell-plus.pw .plus-wing-r .wing-btn.down, .shell.shell-plus.pw .plus-wing-r .wing-btn.is-active, .shell.shell-plus.pw .plus-wing-r .wing-btn:active {
+.shell.pw.pw .plus-wing-l .wing-btn.down, .shell.pw.pw .plus-wing-l .wing-btn.is-active, .shell.pw.pw .plus-wing-l .wing-btn:active,
+.shell.pw.pw .plus-wing-r .wing-btn.down, .shell.pw.pw .plus-wing-r .wing-btn.is-active, .shell.pw.pw .plus-wing-r .wing-btn:active {
   transform: translateY(1px); box-shadow: inset 0 3px 7px rgba(0,0,0,.6);
 }
 
 /* sticks, D-pad and the face buttons keep their drawing; the box is the layout's */
-.shell.shell-plus.pw .analog-stick, .shell.shell-plus.pw .dpad, .shell.shell-plus.pw .abtn { z-index: 2; margin: 0; }
-.shell.shell-plus.pw .analog-stick { padding: 5px; box-sizing: border-box; }
-.shell.shell-plus.pw .abtn { box-sizing: border-box; font-size: 17px; }
+.shell.pw.pw .analog-stick, .shell.pw.pw .dpad, .shell.pw.pw .abtn { z-index: 2; margin: 0; }
+.shell.pw.pw .analog-stick { padding: 5px; box-sizing: border-box; }
+.shell.pw.pw .abtn { box-sizing: border-box; font-size: 17px; }
 
 /* L3 R3 SELECT START and the ? button: the element is the tap zone, the nub is drawn inside it */
-.shell.shell-plus.pw .stick-click, .shell.shell-plus.pw .pill, .shell.shell-plus.pw .controls .info-btn {
+.shell.pw.pw .stick-click, .shell.pw.pw .pill, .shell.pw.pw .controls .info-btn {
   z-index: 2; margin: 0; padding: 0; box-sizing: border-box; background: none; border: 0; box-shadow: none; transform: none; filter: none;
 }
-.shell.shell-plus.pw .stick-click::before, .shell.shell-plus.pw .pill::before, .shell.shell-plus.pw .controls .info-btn::before {
+.shell.pw.pw .stick-click::before, .shell.pw.pw .pill::before, .shell.pw.pw .controls .info-btn::before {
   content: ''; position: absolute; left: 50%; top: 50%; width: var(--dw); height: var(--dh); margin: 0; box-sizing: border-box; transform: translate(-50%, -50%); border-radius: 999px;
   background: var(--dpad); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 2px 0 rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.16);
   transition: transform 70ms ease, box-shadow 90ms ease;
 }
-.shell.shell-plus.pw .pill::before { top: 13px; background: var(--pill); border: 0; box-shadow: 0 2px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.2); }
-.shell.shell-plus.pw .pill::after, .shell.shell-plus.pw .info-btn::after, .shell.shell-plus.pw .stick-click::after, .shell.shell-plus.pw .abtn::after { content: none; }
-.shell.shell-plus.pw .pill i { display: none; }
-.shell.shell-plus.pw .pill span { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); font: 800 8px/1 var(--sans); letter-spacing: .1em; }
-.shell.shell-plus.pw .stick-click span, .shell.shell-plus.pw .info-btn span { position: relative; z-index: 1; }
-.shell.shell-plus.pw .stick-click { font-size: 10px; }
-.shell.shell-plus.pw .controls .info-btn { display: flex; align-items: center; justify-content: center; font-size: 15px; }
-.shell.shell-plus.pw .mute-btn svg { width: 18px; height: 18px; }
-.shell.shell-plus.pw .controls .down, .shell.shell-plus.pw .stick-click.down, .shell.shell-plus.pw .stick-click.is-active { box-shadow: none; filter: none; transform: none; }
-.shell.shell-plus.pw .stick-click.down::before, .shell.shell-plus.pw .stick-click.is-active::before, .shell.shell-plus.pw .pill.down::before { transform: translate(-50%, calc(-50% + 1px)); filter: brightness(.88); box-shadow: inset 0 2px 4px rgba(0,0,0,.6); }
-.shell.shell-plus.pw .keymap {
+.shell.pw.pw .pill::before { top: 13px; background: var(--pill); border: 0; box-shadow: 0 2px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.2); }
+.shell.pw.pw .pill::after, .shell.pw.pw .info-btn::after, .shell.pw.pw .stick-click::after, .shell.pw.pw .abtn::after { content: none; }
+.shell.pw.pw .pill i { display: none; }
+.shell.pw.pw .pill span { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); font: 800 8px/1 var(--sans); letter-spacing: .1em; }
+.shell.pw.pw .stick-click span, .shell.pw.pw .info-btn span { position: relative; z-index: 1; }
+.shell.pw.pw .stick-click { font-size: 10px; }
+.shell.pw.pw .controls .info-btn { display: flex; align-items: center; justify-content: center; font-size: 15px; }
+.shell.pw.pw .mute-btn svg { width: 18px; height: 18px; }
+.shell.pw.pw .controls .down, .shell.pw.pw .stick-click.down, .shell.pw.pw .stick-click.is-active { box-shadow: none; filter: none; transform: none; }
+.shell.pw.pw .stick-click.down::before, .shell.pw.pw .stick-click.is-active::before, .shell.pw.pw .pill.down::before { transform: translate(-50%, calc(-50% + 1px)); filter: brightness(.88); box-shadow: inset 0 2px 4px rgba(0,0,0,.6); }
+.shell.pw.pw .keymap {
   left: 50%; top: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: min(460px, calc(100% - 24px)); max-height: calc(100% - 16px); z-index: 40;
 }
 
-/* the floating Code button of the phone shell sits in the right hand's lower corner (the layout keeps it free) */
-html.plus-wide.ph-float .ph-fab { right: calc(6px + var(--ph-r, 0px)); bottom: calc(4px + var(--ph-b, 0px) + var(--ph-kb-b, 0px)); height: 44px; padding: 0 16px; }
+/* the classic one: bigger buttons, the keys' card in the middle, the line about the sound under the picture's upper edge */
+.shell:not(.shell-plus).pw.pw .abtn { font-size: 24px; }
+.shell.pw.pw .controls .set-btn .ico { width: 18px; height: 18px; }
+.shell:not(.shell-plus).pw.pw .pill::before { top: 14px; }
+.shell:not(.shell-plus).pw.pw .pill span { top: 29px; font-size: 9px; }
+html.ph .shell.pw.pw .controls .tb-note { top: 14px; right: auto; left: 50%; transform: translateX(-50%); }
+
+/* the Code button and the line of a link's game, where the layout puts them: the button looks like the other small ones, the line is a quiet one */
+html.plus-wide.ph-float .ph-fab { left: var(--pw-fab-x); top: var(--pw-fab-y); right: auto; bottom: auto; width: var(--pw-fab-w); height: var(--pw-fab-h); background: none; box-shadow: none; }
+html.plus-wide .ph-fab::before {
+  content: ''; position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; box-sizing: border-box; transform: translate(-50%, -50%); border-radius: 50%;
+  background: var(--dpad); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 2px 0 rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.16);
+}
+html.plus-wide .ph-fab .ph-ico { position: relative; z-index: 1; width: 18px; height: 18px; }
+html.plus-wide .ph-fab .ph-badge { top: 0; right: 0; }
+html.plus-wide.ph-float .ph-chip:not([hidden]) { left: var(--pw-line-x); top: var(--pw-line-y); bottom: auto; height: var(--pw-line-h); width: var(--pw-line-w); max-width: none; padding: 0 2px; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; background: none; box-shadow: none; color: var(--ink); text-align: left; font-size: 12px; line-height: 1.2; }
+html.plus-wide .ph-chip-t { max-width: 100%; }
+html.plus-wide .ph-chip-p, html.plus-wide .ph-chip-d { display: none; }
+html.plus-wide .ph-chip-s { margin: 0; text-decoration: underline; text-underline-offset: 2px; font-size: 11px; }
+html.pw-noline.ph-float .ph-chip:not([hidden]) { display: none; }
+html.ph-chipped:not(.pw-noline) .shell.shell-plus.pw .brand { display: none; }
 
 /* ---- the Palette panel (ide_palette.js): the cart's 16 colours ---- */
 .pl { padding: 8px 4px; }
@@ -2025,6 +2069,7 @@ html.plus-wide.ph-float .ph-fab { right: calc(6px + var(--ph-r, 0px)); bottom: c
 .gpu-try { min-height: 40px; padding: 4px 14px; border-radius: 6px; border: 1px solid #ffb53d; background: #d4401c; color: #fff; font: 800 12px var(--sans); letter-spacing: .06em; cursor: pointer; }
 .gpu-carry { background: transparent; border-color: rgba(244,246,250,.55); }
 html.ph .gpu-try { min-height: 44px; }
+html.embed-game:not(.embed-shell) .gpu-note { top: 6px; bottom: auto; }   /* in another site's page the Sound button stands at the bottom of the picture: the note leaves it free */
 
 /* a newer build of the page is out (one_version.js) */
 .newer-build { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 60; max-width: calc(100vw - 24px); display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: #0b0e14; color: #ffb53d; border: 1px solid #d4401c; border-radius: 6px; font: 600 13px var(--sans); }
@@ -2035,6 +2080,7 @@ html.ph .gpu-try { min-height: 44px; }
 .store-line span { flex: 1 1 220px; }
 html.ph .store-line { top: calc(8px + env(safe-area-inset-top)); bottom: auto; }
 @media (orientation: landscape) { html.ph .store-line { top: auto; bottom: calc(8px + env(safe-area-inset-bottom)); max-width: 47vw; } }   /* below the top HUD strip and no wider than the picture: the shoulder buttons stand beside it */
+html.ph.plus-wide .store-line { left: var(--pw-pic-x); width: var(--pw-pic-w); max-width: none; transform: none; }   /* exactly as wide as the picture: SELECT and START stand beside it */
 .newer-build:not([hidden]) ~ .window-line { bottom: 96px; }   /* the line about another window (app.js windowLine) above one that is shown already */
 html.ph .newer-build:not([hidden]) ~ .window-line { top: calc(96px + env(safe-area-inset-top)); bottom: auto; }
 @media (pointer: coarse) { .store-line button { min-height: 44px; padding: 4px 14px; } }

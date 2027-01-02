@@ -196,7 +196,7 @@ bool sem_requires_src1(ThinOp op) {
 
 template <typename Fn>
 void sem_for_each_use(const ThinInstr& in, Fn&& fn) {
-    if (in.src1) fn(in.src1);
+    if (const VReg s1 = thin_src1_use(in)) fn(s1);
     if (in.src2) fn(in.src2);
     for (VReg a : in.args) if (a) fn(a);
     if (in.op == ThinOp::CopyBytes && in.dst) fn(in.dst);  // dest-pointer use
