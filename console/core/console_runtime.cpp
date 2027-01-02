@@ -678,7 +678,9 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
 // ------------------------------------------------------------------ the image of a compiled cart (cart_image.hpp)
 #if defined(EMBER_CART_IMAGES)
 CartImageStore* g_image_store = nullptr;
+#if !defined(__EMSCRIPTEN__)
 constexpr size_t kImageLeastText = 32 * 1024;   // a smaller cart is compiled as fast as its image is fetched
+#endif
 // Everything besides the text that the front end and the lowering look at: an image is only right for the same. (The program itself is the store's business: it binds the bytes to its build.)
 std::string image_switches() {
     return std::to_string(kCartImageFormat) + "," + std::to_string(g_shader_see_gpu) + "," + std::to_string(int(glsl_text_kind())) + "," + std::to_string(g_layout_check) + "," + std::to_string(native_is_overridable("stick")) + "," + std::to_string(std::getenv("EMBER_SHADER_KEEP_PICTURE") != nullptr);
