@@ -967,6 +967,10 @@ static int compare_window(Egl& egl, const std::string& ppm_path, const std::stri
   Rig rig;
   std::string err, missing;
   if (!rig.g.load(egl_loader, &egl, missing)) return no_gl("GLES2 entry points missing: " + missing);
+  {   // the way the program takes on this driver
+    auto str = [&](unsigned n) { const gl::GLubyte* v = rig.g.GetString(n); return std::string(v ? (const char*)v : ""); };
+    rig.dg.set_way(way_wish(std::getenv("EMBER_HALO"), nullptr, str(gl::RENDERER), str(gl::VERSION)));
+  }
   if (!rig.dg.init(rig.g, err)) { std::printf("compare-window: FAIL: DisplayGl::init: %s\n", err.c_str()); rig.dg.destroy(); return 1; }
   struct Cleanup { DisplayGl& d; ~Cleanup() { d.destroy(); } } cleanup{rig.dg};
 

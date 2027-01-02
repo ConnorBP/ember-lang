@@ -42,7 +42,6 @@ class GlPresenter {
   // before open(): this machine's own number (the card may go to another one: what one of them learned is not the other's), and what is to be done before the program starts again in its own place
   void set_device(const std::string& d) { device_ = d; }
   void set_before_restart(std::function<void()> f) { before_restart_ = std::move(f); }
-  void set_may_try(bool on) { may_try_ = on; }   // before open: a chip nobody has tried may find out its way (not in a run of a fixed number of ticks: a test's pictures must not hang on a measured time)
   void swap();   // the picture to the screen, and the display is told that it is there
   static void* get_proc(const char* name, void*) { return SDL_GL_GetProcAddress(name); }
 
@@ -51,7 +50,7 @@ class GlPresenter {
   bool bring_up(std::string& stage, std::string& reason);
   void watch();
   static constexpr int kStepMs = 15000;
-  bool may_try_ = false, running_ = false;   // running_: a picture of a game may have been shown (recover): never start again
+  bool running_ = false;   // running_: a picture of a game may have been shown (recover): never start again
   std::string device_;
   std::function<void()> before_restart_;
   std::unique_ptr<ProgramRestart> restart_;

@@ -3,7 +3,7 @@
 **Status:** plan, 2026-12-23, changed the same day after its review. Built the same day on `feat/arm-speed` (section 10): steps 1, 3, 4, 5a, 6, the halo of step 2 and 5b without G4. Not merged. Open: the user's yes on the picture pairs (step 2), the battery run (M), G4, and section 4.3 before level 2 becomes the default. In the sections above, every number is from a prototype
 or a bench program on the user's handheld unless it says otherwise.
 
-**Since 2027-01-01 step 2 is closed another way:** the halo stays on the chip, in one dispatch where a chip can, in three passes elsewhere (`plan_DISPLAY.md`, section 19). On this chip the dispatch costs 0.6 to 0.9 ms a picture less than the halo on the processor, which remains as a switch (`EMBER_HALO=cpu`).
+**Since 2027-01-01 step 2 is closed another way:** the halo stays on the chip, in one dispatch on the driver it was measured on, in the seven passes elsewhere until a trial was asked for (`plan_DISPLAY.md`, section 19.2). On this chip the dispatch costs 0.6 to 0.9 ms a picture less than the halo on the processor, which remains as a switch (`EMBER_HALO=cpu`).
 
 **Why:** the user, 2026-12-23: "I bet that the arm chips that these game consoles use have modern instructions for matrix multiplication and other such optimizations we can use", and after the first results: "Shaving off 1ms is HUGE! and a 5% win is not nothing. Are there any tradeoffs? Maybe we can make it an optional compiler flag?"
 

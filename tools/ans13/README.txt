@@ -59,6 +59,12 @@ The safety timer (why the game may close by itself in the first 90 seconds, but 
     - The pad does not work: wait for the timer, then run "Ember Pocket Probe.sh" and send probe.txt.
   Change the time, or switch it off, with  EMBER_POCKET_TRIAL_SECS=120  (0 = off)  in emberpocket/ember.conf.
 
+The glow of the screen (optional)
+  The ANS13 draws it in the fastest way already. On another handheld the line EMBER_HALO=try in emberpocket/ember.conf lets the program
+  find out whether it can, too: the first start takes some seconds longer, log.txt says what came of it ("DISPLAY halo="). If the screen
+  stays dark or stands still, wait half a minute or switch off and on: the next start takes the old way. Without the line everything is
+  as before.
+
 If something does not work
   Black or wrong screen: create/edit emberpocket/ember.conf (plain text; Windows line endings and a BOM are fine) with the line
          EMBER_POCKET_DISPLAY=off

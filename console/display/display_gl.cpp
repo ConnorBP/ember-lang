@@ -538,11 +538,11 @@ bool DisplayGl::find_way(std::string& err) {
     if (!build_way(way_, err) || !make_things(err)) { free_all(); return false; }
     if (wish_.mode == WayWish::Pinned) {
       if (halo_cs_) make_halo_compute(true);
-      way_why_ = "asked for";
+      way_why_ = wish_.why;
       return true;
     }
     if (!can_dispatch()) { way_why_ = "no compute shaders"; return true; }
-    const WayNote n = keeper_.open(wish_.dir, wish_.device, driver_tag(), way_texts());
+    const WayNote n = keeper_.open(wish_.dir, wish_.device, driver_tag(), "known\n" + way_texts());   // (a note of its own: what a trial found here is the trial's)
     const bool told = !keeper_.fresh() && n.good && int(n.way) >= int(Way::Three);
     halo_cs_ = told ? n.way == Way::Dispatch && make_halo_compute(false) : make_halo_compute(true);
     way_why_ = told ? n.why : (halo_cs_ ? "known, " : "") + apart();
