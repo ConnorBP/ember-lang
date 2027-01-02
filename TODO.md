@@ -2147,8 +2147,9 @@ How it works, the rule of the rivers, costs: `docs/planning/plan_LONG_LAND.md`, 
 - [x] Rings: whoever comes into the water, whoever wades, what falls in, the oars, sleet all over. They lie on no lattice.
 - [x] The boat one rows draws a wake that bends with its way; a boat in which nobody rows goes with the river, slowly, also without a graphics chip.
 - [x] `cairnlight_water_life_test`, each claim with a control; river views in `shader_gl_test`; rivers in `cairnlight_water_seam_test`.
-- [ ] On the handheld: the bench is prepared (lake, tower, along a river, sleet, rowing; the old and the new game in turn) and has not been run. Expected: 0 to 0.5 ms of chip a picture over a lake (code that is not taken has cost that before), 0.3 to 0.8 along a river, 0.3 to 0.6 more in sleet close over the water. Part `c` of the bench shows the new game with a part taken out each time, in case it is more.
-- [ ] `land` may take 7,218 of the 8,000 steps a pixel is allowed (5,687 before): about 800 are left for the weather and whatever else comes into the picture.
+- [x] On the handheld (2027-01-01): no view is dearer than with the water before (milliseconds of the chip a picture: lake 16.79 to 15.40, from a tower 22.11 to 21.09, along a river 17.37 to 16.01, rowing 14.63 to 14.60). The first version cost 1.7 along a river: one look instead of two, one box round the rings, one question before all that lives on the water, the sun's shadow asked in one place.
+- [ ] Sleet close over the water has not been measured with the final version. A lake from a tower is still over the 16.6 ms of a 60th of a second (21.09), as it was before.
+- [ ] `land` may take 6,597 of the 8,000 steps a pixel is allowed (5,687 before): about 1,400 are left for the weather and whatever else comes into the picture.
 - [ ] Heaps do not drift with a river: they sink, and the console carries bodies in running water only.
 - [ ] No drops in the air while it sleets: that belongs to the weather package (`ll-air`).
 - [ ] Nobody has judged yet whether a river should run faster in the middle than at its banks.

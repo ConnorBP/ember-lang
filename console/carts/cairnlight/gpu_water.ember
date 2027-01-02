@@ -6,6 +6,7 @@
 // One number says what water it is, gl_wide (water_tick): a pond hardly moves, a lake has the wind's patches, the open sea has swell and lines of foam.
 // What lives on it (the game's half is long_drift.ember): in a river the ripples drift along the bed, rings spread where something falls in or wades and where sleet falls, the boat you row draws its wake.
 // (What it costs on the handheld's chip is decided less by these sums than by how many numbers live at once in `land`: the water has a way of its own there, beside the land's.)
+// (How long the chip BUILDS it, about six seconds, is measured with one version of `land` a start: several in one cart build one after another, and then one of them takes 20 to 29 s whatever its text is.)
 
 global gl_wide: f32;           // the water round the player: 0 a pond, 1 a lake or a river, 2 the open sea; it changes slowly
 global gl_wind: f32;           // (from it) how strongly the wind ruffles the water

@@ -392,6 +392,10 @@ fn land(x: f32, y: f32) -> i64 {
     // far land: a lamp stands in the cell (the far map's fourth byte): at night a spark, amber at full strength, through the haze
     let farlamp: bool = h.land == 1 && (h.farx & 256) != 0 && gl_day < 0.5 && far_spark(h);
     let pool: bool = !farlamp && (h.id == B_WATER || h.id == B_RUN);
+    // the sun or the moon: only where nothing stands in its way (the map of the shadows, vox_sunlit; far land has its own, the far map's third byte). Water asks where the path of the sun can lie on it
+    let facing: f32 = min(dot(n, gl_beam) * 1.7, 1.0);
+    let mut seen: f32 = 0.0;
+    if (pool ? gl_sun.y > 0.0 && dot(vec3(d.x, 0.0 - d.y, d.z), gl_shine) > 0.7 : facing > 0.02 && gl_beams > 0.0) { seen = h.land == 1 ? far_seen(h.farx) : vox_sunlit(h); }
     let mut lamp: f32 = 0.0;
     if (lp > 0.0) {
         let flick: f32 = plain ? 1.0 : 1.0 + 0.035 * sin(t * 7.3 + (((h.x + hx) * 3 + (h.z + hz) * 5) & 1023) as f32 * 1.7) + 0.02 * sin(t * 13.1 + ((h.y * 7 + h.x + hx) & 1023) as f32);
@@ -502,10 +506,6 @@ fn land(x: f32, y: f32) -> i64 {
             // the lantern you carry (in the Long Land it is the first of the lamps that move)
             let lan: f32 = g_world == 3 ? 0.0 : max(1.0 - h.far / gl_lantern, 0.0);
             let carried: f32 = lan * lan * 0.5 * (0.35 + 0.65 * (1.0 - gl_day)) * (0.55 + 0.45 * face);
-            // the sun or the moon: only where nothing stands in its way (the map of the shadows, vox_sunlit)
-            let mut seen: f32 = 0.0;
-            let facing: f32 = min(dot(n, gl_beam) * 1.7, 1.0);
-            if (facing > 0.02 && gl_beams > 0.0) { seen = h.land == 1 ? far_seen(h.farx) : vox_sunlit(h); }   // far land has its own map (the far map's third byte)
             let sun: f32 = facing * seen * gl_beams * (0.55 + 0.45 * ao);
             // and a little fill in the day's shade (a shaded face is never black)
             let fill: f32 = 0.10 * gl_day * clamp(sk * 2.0, 0.0, 1.0);
@@ -552,7 +552,7 @@ fn land(x: f32, y: f32) -> i64 {
             if (shine > 0.995 || (shine > 0.976 && gl_dusk > 0.2)) {
                 // Gate the sun path with the existing sun shadow map (hills, cliffs, overhangs); leave the moon path untouched.
                 // vox_sun clamps low-sun slope to 0.4, so very distant low hills beyond 2.5x height remain unshadowed without a per-pixel raymarch.
-                let svis: f32 = gl_sun.y > 0.0 ? (h.land == 1 ? far_seen(h.farx) : vox_sunlit(h)) : 1.0;
+                let svis: f32 = gl_sun.y > 0.0 ? seen : 1.0;
                 if (svis > 0.0) {
                     if (shine > 0.995) { if (svis > 0.5) { col = C_FROST; } b = mix(b, 1.0, svis); }
                     else { if (svis > 0.5) { col = C_SAND; } b = mix(b, 0.95, svis); }
