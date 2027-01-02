@@ -325,9 +325,10 @@ interpreter, tick by tick) is part of the gate; `console/tests/cart_wasm_browser
 ## Files
 
 `index.html`, `console.css`, `ui_kit.css`, `ui_kit.js`, `ui_workspace.js`, `ui_open.js`, `ui_sprites.js`, `ui_publish.js`, `game_faces.js`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
-plus the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js`, `music_find.js` and `ide_music.js` (classic scripts, no external code;
+plus the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js`, `music_find.js`, `music_ear.js` and `ide_music.js` (classic scripts, no external code;
 no external requests: the fonts are `fonts.css` and `fonts/*.woff2` (Archivo and JetBrains Mono, Latin and Latin Extended, OFL licences alongside), with system font fallbacks).
-**Music panel.** The Music tab loads `music_kit.js`, `music_find.js` and then `ide_music.js` the first time it is opened, and not before.
+**Music panel.** The Music tab loads `music_kit.js`, `music_find.js`, `music_ear.js` and then `ide_music.js` the first time it is opened, and not before.
+What one hears there is the console itself (`music_ear.js`): a second one, the one that checks the examples of the Docs, runs a small game that plays the tune, and its sounds go through `drainAudio` and `audio.js` like the game's.
 It begins with every tune of the game: the blocks it wrote itself (`// @tune`) and every text `r"""tune NAME ..."""` in a function of the author's own, in any file (`EP.MusicFind`). Each can be heard, changed in place and found in the code.
 A change is made in the text as it stands (`EP.Music.rewrite`): only the words that changed are written, and what the tool has no knob for (`pad`, `reverb`, `send`, `glue`, `duck`) is read, named and kept. `console/tests/music_rewrite_test.cjs` does it with every tune of every shipped game, and takes the list of words out of the engine's own reader.
 It generates a tune, shows it as a piano roll and as text, auditions it through the page's own synth (the console is paused while it plays), and

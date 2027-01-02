@@ -289,6 +289,9 @@ wave1_music_wasm_and_fast() {
   # music_rewrite_test: a tune is changed in the text it stands in and nothing else is touched; every word of the engine's reader is read and kept; node only
   node "$ROOT/console/tests/music_rewrite_test.cjs" "$ROOT" > "$LOGDIR/music_rewrite.log" 2>&1 || { show_log 40 "$LOGDIR/music_rewrite.log"; echo "::error::music_rewrite_test failed"; sub_rc=1; }
   grep -q '^music_rewrite_test: PASS' "$LOGDIR/music_rewrite.log" || { show_log 20 "$LOGDIR/music_rewrite.log"; echo "::error::music_rewrite_test printed no PASS line"; sub_rc=1; }
+  # music_ear_test: what the Music tab plays is what a game plays: the first tune of every shipped game in two consoles of its own, every sound compared
+  node "$ROOT/console/tests/music_ear_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/music_ear.log" 2>&1 || { show_log 40 "$LOGDIR/music_ear.log"; echo "::error::music_ear_test failed"; sub_rc=1; }
+  grep -q '^music_ear_test: PASS' "$LOGDIR/music_ear.log" || { show_log 20 "$LOGDIR/music_ear.log"; echo "::error::music_ear_test printed no PASS line"; sub_rc=1; }
   # publish_words_test: every answer of the Market to a game that is sent has a sentence of its own on the publish page; node only
   node "$ROOT/console/tests/publish_words_test.cjs" "$ROOT" > "$LOGDIR/publish_words.log" 2>&1 || { show_log 40 "$LOGDIR/publish_words.log"; echo "::error::publish_words_test failed"; sub_rc=1; }
   grep -q '^publish_words_test: PASS' "$LOGDIR/publish_words.log" || { show_log 20 "$LOGDIR/publish_words.log"; echo "::error::publish_words_test printed no PASS line"; sub_rc=1; }

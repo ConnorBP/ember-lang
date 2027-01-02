@@ -2316,6 +2316,6 @@ The user, about a game an agent had written: "the music format wasn't the right 
 - [x] The tool reads every word the engine reads. What it has no knob for it names ("Also in this tune: reverb 8 5 4") and keeps.
 - [x] A change is written into the text as it stands: one note changed is one letter changed (`music_rewrite_test`, all 246 tunes of the shipped games).
 - [x] What was changed and not written into the code is set aside when another tune is opened, and offered again.
-- [ ] The tool does not play `pad`, `reverb`, `send`, `glue` and `duck` when one listens in the tab; the game does. Its player (`createVaryPlayer`) would have to learn them, or the tab could listen to the engine itself.
+- [x] What one hears in the tab is the engine (`music_ear.js`): a second console plays the tune, its sounds go the way of the game's. Pad, reverb, sends, glue and ducking are heard.
 - [ ] Knobs for them: a pad lane in the roll first.
 - [ ] A game opened from a link keeps its small saves for the last 30 such games; the big ones (`blob_save`) it does not.

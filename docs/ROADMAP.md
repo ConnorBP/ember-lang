@@ -4361,6 +4361,7 @@ Open points: `TODO.md`, "The console page, laid out anew".
 Agents write music as `music(r"""tune NAME ...""")` in a function of their own, and use all the engine can do. The tab only knew what it had written itself.
 - **Lesson about two readers of one format:** the tool's copy of the engine's reader had fallen behind by five words, and nothing noticed, because both were only tested with the tool's own tunes. The list of words is now taken out of the engine's source by the test.
 - **Lesson about writing into somebody's text:** printing it anew is easy and loses what one did not know was there. Comparing what the tune said before with what it says now, and changing only those words, keeps the rest without having to understand it.
-- **Next:** hearing in the tab what the game plays, with pad and reverb.
+- **Lesson about a second player:** the tab had its own, and it had fallen behind as well. Now a second console plays the tune (16 ms to make, 32 MB), and there is nothing left to keep in step. Comparing the two found an old fault: a section that says nothing about the bass was printed with a triangle.
+- **Next:** knobs for the pad, the reverb and the glue.
 
 Open points: `TODO.md`, "The Music tab knows every tune of a game".

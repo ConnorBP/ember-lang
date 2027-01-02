@@ -391,6 +391,7 @@
     if (on) el.blChip.textContent = 'backlight ' + lv + '%' + (d.plane ? ' + light' : '');
     if (on !== blChipOn) { blChipOn = on; el.blChip.hidden = !on; }
   }
+  function gameConsole() { return M; }
   function framebuffer() {
     const p = M._ec_framebuffer();
     return M.HEAPU8.subarray(p, p + 160 * 144);
@@ -398,7 +399,9 @@
   // tick: true when the call was a tick (option A passes the frame counter; a load or reset window passes none).
   // Option B reads the first music record and, with the toolbar's Music switch off, drops the music records.
   // Field 0 of a record is the wave in bits 0-2 and, on the music lead, slide flags above it (plan_MUSIC_SLIDE 5.1); the records pass through raw.
-  function drainAudio(tick) {
+  // other: the second console, which plays a tune in the Music tab (music_ear.js); the switch for the music is about the game's.
+  function drainAudio(tick, other) {
+    const M = other || gameConsole();
     const p = M._ec_audio_ptr() >> 2;
     let n = M._ec_audio_count();
     if (n <= 0) return;
@@ -406,7 +409,7 @@
     let mf;
     if (MFIRST && typeof M._ec_audio_music === 'function') {
       mf = Math.min(M._ec_audio_music(), n);
-      if (!prefs.music) n = mf;
+      if (!prefs.music && !other) n = mf;
     }
     if (n <= 0) return;
     const recs = M.HEAP32.slice(p, p + n * 5);
@@ -3733,6 +3736,8 @@
     var musicHost = {
       audio: {
         play: function (ev) { var audio = env.getAudio(); if (audio) audio.play(ev); },
+        console: function () { return env.secondConsole ? env.secondConsole() : Promise.resolve(null); },      // a console of its own for the tune: what one hears is the engine
+        drain: function (M2) { if (env.drain) env.drain(M2); },
         running: function () { var audio = env.getAudio(); return !!audio && audio.running(); },
         muted: function () { return !!env.getPrefs().muted; },
         musicOff: function () { return !!env.getMusicOff && !!env.getMusicOff(); }       // option B's toolbar switch is off (the audition plays anyway)
@@ -3754,7 +3759,7 @@
       if (musicUI) { musicUI.show(); return; }
       if (musicLoading) return;
       musicLoading = true;
-      env.loadScript('music_kit.js').then(function () { return env.loadScript('music_find.js'); }).then(function () { return env.loadScript('ide_music.js'); }).then(function () {
+      env.loadScript('music_kit.js').then(function () { return env.loadScript('music_find.js'); }).then(function () { return env.loadScript('music_ear.js'); }).then(function () { return env.loadScript('ide_music.js'); }).then(function () {
         musicUI = EP.MusicUI.mount(el.musicBody, env.editor.ext, musicHost);
         if (el.musicPanel.open) musicUI.show();                      // the panel may have closed while loading
       }).catch(function (e) {
@@ -5431,7 +5436,8 @@
       getPaused: function () { return paused; }, setPaused: function (v) { paused = v; }, refreshChip: refreshChip,
       editor: editor, getCartId: function () { return cartId; }, addLog: addLog, palette: palette,
       otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },
-      openFile: function (path, then) { switchTo(path); then(); }, goTo: function (path, line) { openAt(path, line, 0); } });
+      openFile: function (path, then) { switchTo(path); then(); }, goTo: function (path, line) { openAt(path, line, 0); },
+      secondConsole: function () { return loadChecker().then(function (c) { return c ? c.M : null; }); }, drain: function (M2) { drainAudio(true, M2); } });
     paletteHook = installPaletteHook({ EP: EP, el: el, isEmbed: !!EMBED, loadScript: loadScript, editor: editor, addLog: addLog, palette: palette,
       consoleColours: function () { return { rgb: CONSOLE_RGB.slice(), names: PALETTE_NAMES.slice() }; },
       otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },

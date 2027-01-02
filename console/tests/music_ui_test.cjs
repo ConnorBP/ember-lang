@@ -844,19 +844,19 @@ section('palette_and_theme', () => {
     E.panel.open = true; E.panel.fire();
     eq(E.calls.loads, ['music_kit.js'], 'music_kit.js first');
     E.panel.open = false; E.panel.fire();
-    E.pending.shift().res(); await tick(); E.pending.shift().res(); await tick();
-    eq(E.calls.loads, ['music_kit.js', 'music_find.js', 'ide_music.js'], 'then music_find.js and ide_music.js');
+    for (let i = 0; i < 3; i++) { E.pending.shift().res(); await tick(); }
+    eq(E.calls.loads, ['music_kit.js', 'music_find.js', 'music_ear.js', 'ide_music.js'], 'then music_find.js, music_ear.js and ide_music.js');
     E.pending.shift().res(); await tick();
     eq([E.calls.mount, E.calls.show], [1, 0], 'mounted once, show() NOT called after a close during the load');
     E.panel.open = true; E.panel.fire();
-    eq([E.calls.mount, E.calls.show, E.calls.loads.length], [1, 1, 3], 'reopen: show once, nothing loaded again');
+    eq([E.calls.mount, E.calls.show, E.calls.loads.length], [1, 1, 4], 'reopen: show once, nothing loaded again');
     E.panel.open = false; E.panel.fire();
     eq(E.calls.hide, 1, 'close hides');
     // 2. open and stay open: show after the load; a second toggle during the load loads nothing twice
     E = env();
     E.panel.open = true; E.panel.fire(); E.panel.fire();
-    for (let i = 0; i < 3; i++) { E.pending.shift().res(); await tick(); }
-    eq([E.calls.loads.length, E.calls.mount, E.calls.show], [3, 1, 1], 'load once, show once');
+    for (let i = 0; i < 4; i++) { E.pending.shift().res(); await tick(); }
+    eq([E.calls.loads.length, E.calls.mount, E.calls.show], [4, 1, 1], 'load once, show once');
     // 3. a load failure shows the message and allows a retry
     E = env();
     E.panel.open = true; E.panel.fire();
