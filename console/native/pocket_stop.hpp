@@ -37,7 +37,7 @@ Message pause_message(bool can_menu);
 
 // The settings screen (opened from the pause screen with SELECT): one row per choice, Left and Right change it, A changes it too, B and BACK return.
 // Row i has the id kSetRowBase + i; the rows' texts come from the values in `v` (what the rows show right now).
-constexpr int kSetVolume = 0, kSetLook = 1, kSetBorder = 2, kSetCalm = 3, kSetSpeed = 4, kSetBack = 5, kSetRows = 6;
+constexpr int kSetVolume = 0, kSetLook = 1, kSetBorder = 2, kSetCalm = 3, kSetSpeed = 4, kSetGlow = 5, kSetBack = 6, kSetRows = 7;
 constexpr int kSetRowBase = kMsgUserBase + 40;
 struct SettingsView {
     int volume = 7;                  // 0..10
@@ -45,6 +45,8 @@ struct SettingsView {
     std::string border = "full";     // handheld full
     bool calm = false;
     bool speed = false;
+    int glow_steps = 0;              // how many steps the chip takes for the glow in this start: 1, 3, 7; 0: none of its own (the flat picture)
+    std::string glow_next;           // what the player asked for the next start: "" (as it is), "again" (a new trial), "old" (back to the way of an untried driver)
 };
 // The text of row `i` (label, value) for the view: the screen is built from it, and set_row() redraws one row with it.
 void settings_row_text(const SettingsView& v, int i, std::string& label, std::string& value);

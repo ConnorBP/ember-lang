@@ -46,7 +46,10 @@ struct WayWish {
   Mode mode = Pinned;
   Way most = Way::Three;
   std::string why = "asked for";   // (Pinned: for the log)
+  int fails = 0;             // (Learn: failures in a row, as that start counted them)
+  bool anew = false;         // (Learn: whatever the note says, a new trial: the player asked for it)
   std::string dir, device;   // where the note lies (the folder of the saved programs; empty: no note), and this machine's own number
+  uint32_t build = 0;        // this program's own number: an update tries a lost way again
 };
 // The wish of a native host. `env` is EMBER_HALO. Unset: the chip and driver that were measured and looked at, a Mali-G31 with r13p0, draw with the dispatch; EVERY OTHER DRIVER DRAWS WITH THE SEVEN
 // PASSES, as every handheld did until the end of 2026: no trial, no note, no watch. "try" asks for the trial, on any chip (emberpocket/ember.conf on a handheld). A way's name ("compute" the dispatch,
@@ -57,7 +60,11 @@ inline WayWish way_wish(const char* env, const char* most_env, const std::string
   if (e == "try") {
     w.mode = WayWish::Learn;
     w.most = Way::Dispatch;
-    if (most_env) way_from(most_env, w.most);
+    if (most_env) {          // "three,1"
+      const std::string m = most_env;
+      way_from(m.substr(0, m.find(',')), w.most);
+      if (m.find(',') != std::string::npos) w.fails = std::atoi(m.c_str() + m.find(',') + 1);
+    }
   } else if (e == "compute") w.most = Way::Dispatch;
   else if (!e.empty()) way_from(e, w.most);
   else if (renderer.find("Mali-G31") != std::string::npos && version.find(".r13p0-") != std::string::npos) { w.mode = WayWish::Known; w.most = Way::Dispatch; }
@@ -86,15 +93,17 @@ class DisplayGl : public Sink {
   // Which way the pictures are drawn (display_way.hpp), before init. Without a word: the three passes, pinned.
   void set_way(const WayWish& w) { wish_ = w; }
   Way way() const { return halo_compute_on() ? Way::Dispatch : way_; }
+  bool known() const { return wish_.mode == WayWish::Known; }
   const std::string& way_why() const { return way_why_; }                                      // why, in words for the log
   // The note, for the watch. `step`: called when the thread that draws goes into a step of the display's that may not come back (what it is), and with nullptr when it is out of it again. Set
   // only for a chip that learns (WayWish::Learn); a step inside a step is the same step, and each new part of init() is a step of its own.
   WayKeeper& keeper() { return keeper_; }
   void set_step(std::function<void(const char* what)> f) { step_ = std::move(f); }
-  void step(const char* what) { if (step_) { WayKeeper::inside(what != nullptr); step_(what); } }   // (the host's own part of a picture: the swap)
+  void step(const char* what) { if (step_) { at_step_ = what; WayKeeper::inside(what != nullptr); step_(what); } }   // (the host's own part of a picture: the swap)
   // The picture drawn last has come to the screen (after the swap). Only then a way counts as good.
   void shown();
-  // The context was lost: everything on it is given up, and the next init() (the new context, in a game that runs) takes one step down where the chip learns, tries and compares nothing.
+  // The context was lost: everything on it is given up, and the next init() (the new context, in a game that runs) tries and compares nothing. Where the chip learns, the second loss of a way in
+  // one start takes it one way down; the first may be anything, a wake from sleep or a cart's own shader.
   void context_lost();
   void drop();   // the GL objects only: a new context that did not come up (the note stays as it is)
   static constexpr int kThreeOff = 8;   // of 255, in the made-up picture with the strongest halo: what the three passes may be from the seven on a chip nobody has looked at
@@ -264,6 +273,7 @@ class DisplayGl : public Sink {
   void halo_compute(const PassPlan& pl, unsigned idx, unsigned lvl, bool cells);
   void small_passes(const PassPlan& pl, unsigned idx, unsigned lvl);
   PassPlan plan(const DrawState& st, bool glows);
+  void tell(const PassPlan& pl);
   void passes(const PassPlan& pl, unsigned idx, unsigned lvl, bool hook = false);
   void draw_cpu(const DrawState& st, const uint8_t* fb, const uint8_t* plane);
   void draw_window();
@@ -305,6 +315,15 @@ class DisplayGl : public Sink {
   std::string way_why_;
   Seven seven_;
   std::function<void(const char*)> step_;
+  const char* at_step_ = nullptr;
+  // What is asked of the card is no step of the driver's: a slow card may take its time.
+  template <class F> auto on_card(F f) {
+    const char* was = at_step_;
+    if (was) step(nullptr);
+    struct Back { DisplayGl& d; const char* was; ~Back() { if (was) d.step(was); } } back{*this, was};
+    return f();
+  }
+  int losses_ = 0;           // the contexts this way has lost in this start
   int in_step_ = 0;
   struct Step {              // a step of the display's, as long as it lives
     DisplayGl& d;

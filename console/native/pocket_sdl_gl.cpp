@@ -2,6 +2,8 @@
 #include "load_timing.hpp"
 #include "pocket_sdl_gl.hpp"
 
+#include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 
@@ -93,9 +95,12 @@ bool GlPresenter::bring_up(std::string& stage, std::string& reason) {
   // Which way this chip draws (console/display/display_way.hpp): known, learned by the note, or pinned by a word.
   {
     auto str = [&](unsigned name) { const unsigned char* v = gl.GetString(name); return std::string(v ? reinterpret_cast<const char*>(v) : ""); };
-    ember::display::WayWish w = ember::display::way_wish(std::getenv("EMBER_HALO"), std::getenv("EMBER_HALO_MOST"), str(ember::display::gl::RENDERER), str(ember::display::gl::VERSION));
+    ember::display::WayWish w = ember::display::way_wish(std::getenv("EMBER_HALO") && *std::getenv("EMBER_HALO") ? std::getenv("EMBER_HALO") : asks_ ? "try" : nullptr, std::getenv("EMBER_HALO_MOST"), str(ember::display::gl::RENDERER), str(ember::display::gl::VERSION));
     w.dir = program_dir_;
     w.device = device_;
+    w.build = build_;
+    w.anew = anew_;
+    anew_ = false;      // (one new trial, not one for each new context)
     if (w.mode == ember::display::WayWish::Learn) watch();
     dg.set_way(w);
   }
@@ -120,21 +125,32 @@ bool GlPresenter::bring_up(std::string& stage, std::string& reason) {
   return true;
 }
 
-// A driver that learns is watched for as long as the program runs: closely until its way has proved itself, then once in ten seconds. What hangs is noted, so that the next start takes a surer
-// way; and as long as nothing of this start was ever on the screen, the program starts again at once. A game that runs is never started again.
+// A driver on trial is watched for as long as the program runs: closely until its way has proved itself, then less so. What stands still is noted, so that the next start knows of it; and as long as
+// nothing of this start was ever on the screen, the program starts again at once. A game that runs is never started again.
 // The time a step may take (each program's build, the first pictures, the clocks, each later picture): see docs/planning/plan_DISPLAY.md 19.2 for how it was chosen.
 void GlPresenter::watch() {
   if (watch_) return;
   restart_ = std::make_unique<ProgramRestart>();
-  watch_ = std::make_unique<DriverWatch>(
-      kStepMs,
-      [this](const char* what, const DriverWatch::Still& still) {
-        ember::display::Way next = ember::display::Way::Flat;
-        if (!dg.keeper().hung(what, still, next) || dg.keeper().any_shown() || running_) return;
-        if (before_restart_) before_restart_();
-        restart_->go(what, next);
-      },
-      [this] { dg.keeper().came_back(); });
+  int ms = kStepMs;
+  if (const char* e = std::getenv("EMBER_HALO_STEP_MS")) ms = std::max(1000, std::atoi(e));   // tests
+  DriverWatch::Acts a;
+  a.stands = [this](const DriverWatch::Still& still) { dg.keeper().stands(still); };
+  a.hung = [this](const char* what, const DriverWatch::Still& still) {
+    ember::display::Way next = ember::display::Way::Flat;
+    int fails = 0;
+    if (!dg.keeper().hung(what, still, next, fails)) return;
+    if (before_restart_) before_restart_();   // (also when nothing is started again: the player will switch this off, and it is not the cart's doing)
+    if (dg.keeper().any_shown() || running_) return;
+    restart_->go(what, next, fails);
+  };
+  a.back = [this] { dg.keeper().came_back(); };
+  a.idle = [this] {
+    dg.keeper().time(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    dg.keeper().flush();
+    if (dg.keeper().settled()) watch_->calm();
+  };
+  watch_ = std::make_unique<DriverWatch>(ms, a, std::min(ms / 2, DriverWatch::kStandsMs));
+  if (watch_->runs()) dg.keeper().set_later([this] { watch_->poke(); });
   if (!ember::lt_on()) { dg.set_step([this](const char* what) { watch_->step(what); }); return; }
   dg.set_step([this, was = (const char*)nullptr, t = ember::lt_now(), n = 0](const char* what) mutable {   // EMBER_LOAD_TIMING: what each step of the first pictures took
     watch_->step(what);
@@ -150,7 +166,6 @@ void GlPresenter::swap() {
   SDL_GL_SwapWindow(win);
   dg.step(nullptr);
   dg.shown();
-  if (watch_ && dg.keeper().settled()) watch_->calm();
 }
 
 // A lost context (a GPU reset, a driver that dropped it): every object on it is gone. Drop ours (the driver ignores deletes on a dead context), make a new

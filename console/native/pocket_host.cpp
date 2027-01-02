@@ -1592,6 +1592,7 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
         if (opt.calm_explicit) c_cli = opt.calm;
         if (const auto e = env("EMBER_POCKET_CALM"); e && (*e == "0" || *e == "1")) c_env = (*e == "1");
         opt.calm = pick<bool>(c_cli, c_env, st.calm, false);
+        opt.glow = st.glow.value_or("");
 
         std::optional<int> v_cli, v_env;
         int vv = 0;

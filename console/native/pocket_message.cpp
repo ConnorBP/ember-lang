@@ -93,7 +93,7 @@ const uint8_t* MessageScreen::glow() {
 void MessageScreen::open(const Message& m, const uint8_t* fb, const uint8_t* pal_rgba, int held_bits) {
     msg_ = m;
     if (msg_.choices.empty()) msg_.choices.push_back({"OK", kMsgResume});
-    const size_t cap = msg_.adjustable ? 6 : 3;
+    const size_t cap = msg_.adjustable ? 7 : 3;
     if (msg_.choices.size() > cap) msg_.choices.resize(cap);
     adjust_ = 0;
     sel_ = std::clamp(msg_.first, 0, int(msg_.choices.size()) - 1);

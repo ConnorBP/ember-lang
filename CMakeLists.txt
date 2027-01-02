@@ -4389,6 +4389,18 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                     COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_display_gl.sh
                             $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test>)
                 set_tests_properties(pocket_display_e2e PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+                # The trial of the display in the real program, on a graphics driver that hangs, crashes and refuses on demand: a library that stands where SDL looks for libEGL.
+                find_library(EMBER_TEST_EGL NAMES EGL libEGL.so.1)
+                if(EMBER_TEST_EGL AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
+                    add_library(fault_egl SHARED console/tests/fault_egl.cpp)
+                    target_include_directories(fault_egl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/display)
+                    target_link_options(fault_egl PRIVATE -Wl,--no-as-needed)
+                    target_link_libraries(fault_egl PRIVATE ${EMBER_TEST_EGL} ${CMAKE_DL_LIBS})
+                    add_test(NAME pocket_halo_trial_e2e
+                        COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_halo_trial.sh
+                                $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> $<TARGET_FILE:fault_egl>)
+                    set_tests_properties(pocket_halo_trial_e2e PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
+                endif()
                 add_test(NAME pocket_shader_e2e
                     COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_shader_native.sh
                             $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> ${CMAKE_CURRENT_SOURCE_DIR})

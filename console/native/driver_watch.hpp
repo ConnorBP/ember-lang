@@ -1,6 +1,6 @@
-// DriverWatch: a graphics driver that does not come back. While the display's way is still on trial in a start (console/display/display_way.hpp), the thread that draws says when it goes into a step
-// of the display's and when it is out of it again: two numbers in memory, no call of the system. A thread of its own looks at them once a second, later once in ten, and when one step
-// takes longer than it was given, `act` is called from that thread.
+// DriverWatch: a graphics driver that does not come back. While a way of the display is on trial (console/display/display_way.hpp), the thread that draws says when it goes into a step of the
+// display's and when it is out of it again: two numbers in memory, no call of the system. A thread of its own looks at them once a second, later once in two. When one step takes longer than
+// any should, `stands` is called from that thread; when it takes longer than it was given, `hung`. The same thread does the writing that nobody need wait for (`idle`, and poke() wakes it).
 // ProgramRestart: this program again in its own place, for a start that hangs before it showed a picture: the player would otherwise sit before a dark screen with nothing to do but to switch the
 // handheld off. Everything it needs is made ready beforehand; go() asks for no memory and no lock that the hung thread may hold.
 #pragma once
@@ -34,28 +34,31 @@ namespace ember::pocket {
 
 class DriverWatch {
  public:
-  using Still = std::function<bool()>;
-  // `ms`: what one step may take. act(what, still): `still()` is false as soon as the step is over after all. `back`: called by the thread that draws when a step that was given up comes back.
-  DriverWatch(int ms, std::function<void(const char* what, const Still& still)> act, std::function<void()> back)
-      : ms_(ms), act_(std::move(act)), back_(std::move(back)) {
+  using Still = std::function<bool()>;   // false as soon as the step is over after all
+  struct Acts {
+    std::function<void(const Still&)> stands;
+    std::function<void(const char* what, const Still&)> hung;
+    std::function<void()> back;          // called by the thread that draws, when a step that stood comes back
+    std::function<void()> idle;          // at every look when nothing stands still
+  };
+  static constexpr int kStandsMs = 3000;
+  // `ms`: what one step may take; `stands_ms`: after this long the note is to say that it stands.
+  DriverWatch(int ms, Acts acts, int stands_ms = kStandsMs) : ms_(ms), stands_ms_(std::min(stands_ms, ms)), acts_(std::move(acts)) {
 #if !defined(_WIN32)
     if (::pipe(end_) != 0) { end_[0] = end_[1] = -1; return; }
-    for (int fd : end_) ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+    for (int fd : end_) { ::fcntl(fd, F_SETFD, FD_CLOEXEC); ::fcntl(fd, F_SETFL, O_NONBLOCK); }
 #endif
     thread_ = std::thread([this] { run(); });
   }
   ~DriverWatch() {
-#if defined(_WIN32)
-    { std::lock_guard<std::mutex> l(m_); done_ = true; }
-    cv_.notify_all();
-#else
-    if (end_[1] >= 0) ::close(end_[1]);
-#endif
+    done_.store(true);
+    poke();
     if (thread_.joinable()) thread_.join();
 #if !defined(_WIN32)
-    if (end_[0] >= 0) ::close(end_[0]);
+    for (int fd : end_) if (fd >= 0) ::close(fd);
 #endif
   }
+  bool runs() const { return thread_.joinable(); }
   DriverWatch(const DriverWatch&) = delete;
   DriverWatch& operator=(const DriverWatch&) = delete;
 
@@ -64,53 +67,66 @@ class DriverWatch {
     const int64_t t = now();
     if (const int64_t s = since_.load(); s != 0) longest_ = std::max(longest_, t - s);
     since_.store(0);      // (out of the old one first: after this `still()` is false, whatever the watch is about)
-    if (acted_.exchange(false)) back_();
+    if (acted_.exchange(false)) acts_.back();
     if (!what) return;
     what_.store(what);
     since_.store(t);
   }
-  void calm() { calm_.store(true); }          // the way has proved itself: one look in ten seconds is enough from here on
+  void calm() { calm_.store(true); }          // the way has proved itself: one look in two seconds is enough from here on
+  void poke() {                               // the thread looks now
+#if defined(_WIN32)
+    { std::lock_guard<std::mutex> l(m_); poked_ = true; }
+    cv_.notify_all();
+#else
+    const char c = 0;
+    if (end_[1] >= 0) { const ssize_t r = ::write(end_[1], &c, 1); (void)r; }
+#endif
+  }
   int64_t longest_ms() const { return longest_; }
 
  private:
   static int64_t now() { return std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
-  bool over(int ms) {   // waits; true: the watch is over. (poll counts on the clock that nobody sets; a wait for a condition does not on every system)
+  void wait(int ms) {   // (poll counts on the clock that nobody sets; a wait for a condition does not on every system)
 #if defined(_WIN32)
     std::unique_lock<std::mutex> l(m_);
-    return cv_.wait_for(l, std::chrono::milliseconds(ms), [this] { return done_; });
+    cv_.wait_for(l, std::chrono::milliseconds(ms), [this] { return poked_; });
+    poked_ = false;
 #else
     pollfd p = {end_[0], POLLIN, 0};
-    return ::poll(&p, 1, ms) > 0;
+    char b[64];
+    if (::poll(&p, 1, ms) > 0) while (::read(end_[0], b, sizeof b) > 0) {}
 #endif
   }
   void run() {
-    while (!over(calm_.load() ? std::max(ms_ / 2, 10000) : std::clamp(ms_ / 4, 1, 1000))) {
-      const int64_t s = since_.load();
-      if (s == 0 || s == seen_ || now() - s < ms_) continue;
-      seen_ = s;   // (one step is given up once)
-      acted_.store(true);
-      act_(what_.load(), [this, s] { return since_.load() == s; });
+    while (!done_.load()) {
+      const int close_by = std::clamp(stands_ms_ / 3, 1, 1000);
+      wait(calm_.load() ? 2 * close_by : close_by);
+      if (done_.load()) break;
+      const int64_t s = since_.load(), took = s ? now() - s : 0;
+      const Still still = [this, s] { return since_.load() == s; };
+      if (s && took >= stands_ms_ && s != stood_) { stood_ = s; acted_.store(true); acts_.stands(still); }   // (once for each step)
+      if (s && took >= ms_ && s != seen_) { seen_ = s; acted_.store(true); acts_.hung(what_.load(), still); }
+      if (took < stands_ms_) acts_.idle();
     }
   }
-  const int ms_;
-  std::function<void(const char*, const Still&)> act_;
-  std::function<void()> back_;
+  const int ms_, stands_ms_;
+  const Acts acts_;
   std::atomic<int64_t> since_{0};
   std::atomic<const char*> what_{""};
-  std::atomic<bool> acted_{false}, calm_{false};
-  int64_t seen_ = 0, longest_ = 0;
+  std::atomic<bool> acted_{false}, calm_{false}, done_{false};
+  int64_t seen_ = 0, stood_ = 0, longest_ = 0;
 #if defined(_WIN32)
   std::mutex m_;
   std::condition_variable cv_;
-  bool done_ = false;
+  bool poked_ = false;
 #else
-  int end_[2] = {-1, -1};   // closed at one end: the watch is over
+  int end_[2] = {-1, -1};
 #endif
   std::thread thread_;
 };
 
 // The same program with the same arguments in this process' place, from any thread; nothing of this run is closed or saved (it is for a start that never got as far as a picture). The new one
-// finds EMBER_HALO_MOST=<way> and goes no higher, whatever the card says. Where that cannot be done the program ends with the code 86, which at least gives the screen back to whoever
+// finds EMBER_HALO_MOST=<way>,<failures in a row> and goes no higher, whatever the card says. Where that cannot be done the program ends with the code 86, which at least gives the screen back to whoever
 // started it.
 class ProgramRestart {
  public:
@@ -128,19 +144,20 @@ class ProgramRestart {
   ProgramRestart(const ProgramRestart&) = delete;
   ProgramRestart& operator=(const ProgramRestart&) = delete;
 
-  [[noreturn]] void go(const char* what, ember::display::Way next) {
+  [[noreturn]] void go(const char* what, ember::display::Way next, int fails) {
     char t[240];
-    const int n = std::snprintf(t, sizeof t, "display: the graphics driver hangs in this step: %s. The program starts again and draws another way (%s)\n", what, ember::display::way_name(next));
+    const int n = std::snprintf(t, sizeof t, "display: the graphics driver hangs in this step: %s. The program starts again and draws this way: %s\n", what, ember::display::way_name(next));
 #if defined(_WIN32)
     if (n > 0) std::fputs(t, stderr);
 #else
     if (n > 0) { const ssize_t r = ::write(2, t, std::min(size_t(n), sizeof t - 1)); (void)r; }
 #endif
 #if defined(__linux__)
-    std::snprintf(most_, sizeof most_, "%s%s", kMost, ember::display::way_name(next));
+    std::snprintf(most_, sizeof most_, "%s%s,%d", kMost, ember::display::way_name(next), fails);
     for (int fd = 3; fd < 1024; ++fd) ::fcntl(fd, F_SETFD, FD_CLOEXEC);   // the display, the pads and the sound of this run are let go
     if (args_.size() > 1) ::execve("/proc/self/exe", args_.data(), env_.data());
 #endif
+    (void)fails;
     std::_Exit(86);
   }
 

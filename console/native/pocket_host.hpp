@@ -88,6 +88,7 @@ struct Options {
     bool volume_explicit = false;  // --volume was given
     bool show_speed = false;       // --show-speed on|off / EMBER_POCKET_SHOW_SPEED / settings file: the speed counter
     bool speed_explicit = false;   // --show-speed was given
+    std::string glow;              // the settings file's word about the trial of the display: "", "old", "try" or "again" (EMBER_HALO wins)
     std::string watch_path;        // --watch: the game file whose changes are swapped into the running game (empty: off)
     bool watch = false;
     int watch_ms = 200;            // how often the file's time and size are looked at (EMBER_POCKET_WATCH_MS, tests)

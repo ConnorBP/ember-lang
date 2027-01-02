@@ -1141,9 +1141,8 @@ Measured in the real program on the ANS13 (RK3326, Mali-G31, driver r13p0), proc
 
 The rest of this section's gain is everybody's: only the rows that changed are sent, the border is one draw, no uniform twice, a picture that did not change does not go to the chip.
 
-**The trial below runs only where it is asked for:** `EMBER_HALO=try` in the environment, or as a line in `emberpocket/ember.conf` on a handheld. Without the line the old way is back with the next start, whatever the trial found; its note
-stays on the card for the next time. It is not for everybody yet, because a healthy driver can lose a way in it without need and for good: by a power switch in the wrong tenth of a second, a slow card, one lost context. What is missing stands
-in `TODO.md`, "The glow in few stages".
+**The trial below runs only where it is asked for:** `EMBER_HALO=try` in the environment, or as a line in `emberpocket/ember.conf` on a handheld, or the row GLOW on the settings screen (`glow=try` in `settings.txt`). Without the word the
+old way is back with the next start, whatever the trial found; its note stays on the card for the next time. It becomes the rule for everybody when the two ArkOS handhelds have been through it (one line in `way_wish()`).
 
 *The trial:*
 
@@ -1154,44 +1153,54 @@ the seven passes since there is a display, and with nothing else. So there are f
 |---|---|---|
 | dispatch | the glow in one dispatch, the rest in the passes of `three` | where it is the same picture for clearly less |
 | three | three small passes and the window (19.3) | where the dispatch is not to be had |
-| seven | the seven passes of 2026, their texts frozen (`display_seven.inc`), the same bytes as the old program's; built only when they are needed | where the three hung, were refused, lost the context or drew something else; where no note can be written |
+| seven | the seven passes of 2026, their texts frozen (`display_seven.inc`), the same bytes as the old program's | where the three are not to be had; where no note can be written |
 | flat | no programs of ours: the picture without a look, as with `--display off` | where the seven hang, too |
 
-**The rule: whatever hangs or fails costs the player one start, never two, and never a file deleted by hand.**
+**The rule: whatever hangs or fails the first time costs the player one start, and never a file deleted by hand; and a driver that is well loses nothing for good.**
 
-*The note.* One line of 220 bytes in `shader_programs/dw_*.txt`, one file for each device, driver and text of the programs. A start writes what it is about to do before it does it, and waits until the card has it:
+*The note.* One line of 260 bytes in `shader_programs/dw_*.txt`, one file for each device, driver and text of the programs. A start writes what it is about to do before it does it:
 
 | `at=` | Meaning | If the start ends here without a word |
 |---|---|---|
-| `build` | the way's programs are built; the first time its whole picture is drawn once, and held against the surer way's | one way down |
+| `build` | the way's programs are built; the first time its whole picture is drawn once, and held against the surer way's | a failure |
 | `compare` | the seven are built only to hold the three against them | the three stay, not compared |
 | `ready` | built, no picture in hand: the cart loads, or a game without any light is played | nothing |
-| `draw` | the first picture is in hand, or the first with a glow | one way down |
-| `shown` | a picture with a glow came to the screen and the chip was through with it | counted: the third such start in a row goes one way down |
-| `done` | 60 of them, or an orderly end after at least one: now the way is *good* | - |
-| `hung`, `crashed`, `refused`, `lost` | a fault that was seen | one way down at once |
+| `draw` | the first picture is in hand (for a way that is new here the first with a glow, too) | a failure |
+| `shown` | a picture with a glow came to the screen and the chip was through with it | nothing for a way that was good; for a new one three in a row are a failure |
+| `done` | 60 of them, or five seconds since the first (a picture that stands still), or an orderly end: the way is *good* | - |
+| `hung`, `crashed`, `refused`, `lost` | a fault that was seen | a failure |
+| `slow=1` | a step has stood for three seconds | a failure, wherever: who switches off now has not switched off a game |
 
-- **Nothing tells the power switch from a machine that stood still altogether.** So `build` and `draw` take the safe side. They stand for a few hundredths of a second in a start that has its programs on the card, and the player's switch
-  seldom meets them; what it costs then is some milliseconds a picture, not the picture. The one exception: the seven, once good, go down only for a fault that was seen or the third start in a row, because below them the looks are gone.
-- **A refused program costs nothing:** the next way is taken in the same start. Of the seven it is asked again at each start.
-- **A lost context** goes one way down in the game that runs: the new context builds the surer way, tries and compares nothing. Never below the seven.
+- **A new way goes one way down with its first failure. A way that was good goes with the second in a row,** no good start between them. The first may be the power switch in the wrong tenth of a second or a battery that gave up; nothing
+  tells these from a machine that stood still altogether. When a new way fails, the ones below it are not charged for it.
+- **The seven count as good from the beginning:** every handheld drew with them.
+- **Up again.** A way that was lost is tried once more after twenty good starts on the lower one, three times at most, and after an update of the program (its build number is in the note), which begins the count anew. A lost way
+  that hangs again costs what it cost the first time. What was *measured* (not cheaper, not the same picture) is no loss and not tried again. The player can ask for a new trial at any time: settings screen, GLOW, TRY ANEW.
+- **A lost context** costs nothing the first time in a start: a wake from sleep, a cart's own shader. The same way draws the new one, and nothing is tried or compared in a game that runs. The second time in the same start takes it one way
+  down, never below the seven.
+- **The card is never held against the driver.** Nothing that is asked of it, the note or a saved program, lies inside a step that is watched. Only `build` and `draw` are waited for: two syncs in a start with a good way. `ready`, `shown` and
+  `done` are written by the watch's thread. A card that takes six seconds for each sync makes the start longer and changes nothing else.
+- **Two programs on one folder:** the first has the note (a lock that goes with the program); the second draws with what is known to be good, tries nothing and writes nothing.
+- **A crash** in a step of the display's is noted by the program's handler for crashes, and not written against the cart (the JIT guard). The second in a row is, too: a cart that spoils memory can crash the driver. A crash anywhere
+  else, a cart that dies while it is loaded, says so in the note, and the start it ended counts for nothing.
 - **A new driver or new texts** have a note of their own. So has the other handheld when the card moves: the device's number is in the name.
-- **A note that cannot be read** means the seven, and is written anew. Where none can be written (a full card, one that is read only) nothing is tried: the seven.
+- **A note that cannot be read** means the seven, and up again from there. Where none can be written (a full card, one that is read only) nothing is tried: the seven.
 
 *The first start on a chip nobody has tried:* the three passes are built and drawn once; the seven are built and the same made-up picture held against them (at most 8 of 255 apart; it is 2); the dispatch is built and held against the
 three (at most 4); both are timed ten times in turn. The dispatch is taken when its time and its work for the processor together are at most four fifths of the passes' and nobody waits more than a quarter longer. Later starts build their
 own way and compare nothing.
 
-*The watch.* While a way is on trial the drawing thread says when it goes into a step of the display's and when it is out again: two numbers in memory. A thread looks at them once a second, after the first 60 pictures once in ten. Each
-program's build, each comparison, each picture and each swap is a step of its own. When one takes longer than fifteen seconds the thread writes `hung`; and as long as this start has shown no picture at all, it starts the program again in its own
-place (`execve`, every file of the old one closed), which then goes no higher than the next way, whatever the card says. Nobody has to switch the handheld off before a dark screen. A game that runs is never started again: its next start
+*The watch.* While a way is on trial the drawing thread says when it goes into a step of the display's and when it is out again: two numbers in memory. A thread looks at them once a second, later once in two. Each
+program's build, each comparison, each picture and each swap is a step of its own. When one has stood for three seconds the thread writes that down; when it takes longer than fifteen it writes `hung`, and as long as this start has shown no
+picture at all, it starts the program again in its own place (`execve`, every file of the old one closed): with the same way once more when that was good, else with the next. A good way that hangs for ever is through after two of these, the whole
+ladder after four or five. Nobody has to switch the handheld off before a dark screen. A game that runs is never started again: its next start
 takes the surer way. A step that comes back after all takes the word back. A crash of the drawing thread inside a step is noted by the program's handler for crashes. What a cart's own
 shader does, also in the one pass it shares with the display, is no step of the display's and is never held against its way; but a context that is lost over it is, for nothing tells the two apart.
 
 *Why fifteen seconds.* Measured on the ANS13 as on a chip nobody has tried, with no saved program, nothing of the card in memory and the chip at rest: the longest step is the build of the dispatch, 1.2 s; the next are the builds of the
 three passes, 0.2 to 0.25 s each; the whole first start of the display 2.5 s. With six endless loops on its four cores the longest took 1.8 s, with twelve 4.1 s. So a step has thirteen times what it takes, and nearly four times the worst that could be made;
 what is left is for an older compiler and for a card that rests for some seconds while a program is saved. A step that is given up although it would have come back costs a start of the program's own and one way down. Every step has the whole time for itself: how many there are does not matter.
-A later start on such a chip brings the display up in 15 ms (13 on the known one) and writes its note five times; what that takes on a slow card was not measured, for the bench writes nothing to the card.
+A later start on such a chip brings the display up in 15 ms (13 on the known one) and waits twice for its note; what that takes on a slow card was not measured, for the bench writes nothing to the card.
 
 *The known chip* (Mali-G31 with r13p0) is compared once, at its first start, and that is all that is ever written. There is no watch, and nothing takes the dispatch back: not the switch, and not a lost context (a cart's own shader
 that takes too long loses it just as well, and here the dispatch has been measured and looked at).
@@ -1199,10 +1208,15 @@ It has a note of its own: what a trial found on this chip (`EMBER_HALO=try`) cou
 
 *Words:* `EMBER_HALO=compute`, `=gpu` (the three), `=seven` or `=flat` says the way and nothing is noted; `=try` learns on any chip. `DISPLAY halo=...` in the log says what was chosen and why.
 
-*Tests.* `display_way_test` has a made-up driver. It stands a start on every rung, lets it hang at every call, seen by the watch and seen by nobody, in the first, second and third start of a row, and asks the next start for its pictures;
-lets each thing of the driver hang in every start; ends, kills and crashes; loses contexts at every age; spoils notes and cards in every way; and lets the real watch start a real process again. `pocket_display_gl_test` holds the seven to
-the reference's limits. Where the rule does not hold: a machine that stands still altogether, the
-watch with it, between the second picture with a glow and the sixtieth costs three starts, and one that does so later is never found out, for both look like a player who has had enough. Each of these starts showed pictures.
+*Tests.* `display_way_test` has a made-up driver. It stands a start on every rung, lets it hang at every call, seen by the watch and seen by nobody, in the first, second and third start of a row, and asks the next start for its pictures and
+for its way; lets each thing of the driver hang in a hundred starts; switches off in every state of the note; kills and crashes; loses contexts at every age; spoils notes and cards; counts the good starts up to the next try; puts two
+programs on one folder. `test_halo_trial.sh` runs the real program on a graphics driver with faults on demand (`fault_egl.cpp`, a library that stands where SDL looks for libEGL; nothing of it is in the program): the start in its own place,
+a running game that is never started again, the marks of the cart and the launcher, the power switch, a card of six seconds a sync, the settings screen. `pocket_display_gl_test` holds the seven to the reference's limits.
+*On the handheld* (ANS13, real screen, the driver's faults made by a layer before it): a first and a later start; a way that was good and hangs once (the program starts again with the same way and goes on); a lost context; a swap that hangs
+in a running game (it stands until it is switched off); the window's own program hanging for good, where the way had been good and where nothing was ever tried: down to the flat picture by itself, and flat at once in the next start. Only
+on a desk computer: a good way that hangs after a first dark picture was shown, so that the start stands and the next one finds it out. On the handheld the launcher had shown nothing yet when it hung, and it started again by itself.
+Where the rule does not hold: a machine that stands still altogether, the watch with it, costs two starts where the way was good, three when it happens between a new way's first picture with a glow and its settling, and is never found out
+later, for that looks like a player who has had enough. And a driver whose swap hangs leaves nothing to draw with: the flat picture is swapped, too.
 
 On the real chip, told to forget that it is known (`EMBER_HALO=try`): the same picture to 2 of 255, and 1.8 ms (0.6 of them work of the drawing thread) against 2.9 (1.8) of the three passes; against the seven it was 1.7 to 3.4.
 

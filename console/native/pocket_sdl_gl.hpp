@@ -41,6 +41,8 @@ class GlPresenter {
   void set_program_dir(const std::string& d) { program_dir_ = d; }
   // before open(): this machine's own number (the card may go to another one: what one of them learned is not the other's), and what is to be done before the program starts again in its own place
   void set_device(const std::string& d) { device_ = d; }
+  void set_build(uint32_t b) { build_ = b; }                       // this program's own number (0: none): an update tries again what was lost
+  void set_trial(bool asks, bool anew) { asks_ = asks; anew_ = anew; }   // the settings screen's word: the trial is on; a new one, whatever the old one said. (EMBER_HALO wins.)
   void set_before_restart(std::function<void()> f) { before_restart_ = std::move(f); }
   void swap();   // the picture to the screen, and the display is told that it is there
   static void* get_proc(const char* name, void*) { return SDL_GL_GetProcAddress(name); }
@@ -52,6 +54,8 @@ class GlPresenter {
   static constexpr int kStepMs = 15000;
   bool running_ = false;   // running_: a picture of a game may have been shown (recover): never start again
   std::string device_;
+  uint32_t build_ = 0;
+  bool asks_ = false, anew_ = false;
   std::function<void()> before_restart_;
   std::unique_ptr<ProgramRestart> restart_;
   std::unique_ptr<DriverWatch> watch_;   // (last: its thread looks at the others)

@@ -204,7 +204,7 @@ bool DisplayGl::link_cached(const std::string& vs, const std::string& fs, unsign
     key = cache_key(vs, fs);
     uint32_t format = 0;
     std::vector<uint8_t> bin;
-    if (cache_.load(key, driver_tag(), format, bin) && binary_format_ok(format)) {
+    if (on_card([&] { return cache_.load(key, driver_tag(), format, bin); }) && binary_format_ok(format)) {
       const unsigned p = g_.CreateProgram();
       g_.GetError();
       g_.ProgramBinary(p, format, bin.data(), (GLsizei)bin.size());
@@ -253,7 +253,7 @@ bool DisplayGl::link_cached(const std::string& vs, const std::string& fs, unsign
       GLsizei got = 0;
       GLenum format = 0;
       g_.GetProgramBinary(p, len, &got, &format, bin.data());
-      if (got > 0 && g_.GetError() == NO_ERROR_ && cache_.store(key, driver_tag(), (uint32_t)format, bin.data(), (size_t)got)) ++cstats_.stored;
+      if (got > 0 && g_.GetError() == NO_ERROR_ && on_card([&] { return cache_.store(key, driver_tag(), (uint32_t)format, bin.data(), (size_t)got); })) ++cstats_.stored;
     }
     g_.GetError();
   }
@@ -507,8 +507,7 @@ int DisplayGl::three_off(std::string& err) {
     small_passes(pl, idx_.now(), lvl_.now());
     if (!read_pixels(down_.fbo, 0, 0, 80, 72, a) || !read_pixels(first_.fbo, 0, 0, kW, kH, c)) return;
     off = -1;
-    step("the note");
-    if (!keeper_.comparing()) return;
+    if (!on_card([&] { return keeper_.comparing(); })) return;
     step("the seven passes, for the comparison");
     Seven s;
     if (build_seven(s, err) && seven_targets(s)) {
@@ -543,81 +542,85 @@ bool DisplayGl::find_way(std::string& err) {
     }
     if (!can_dispatch()) { way_why_ = "no compute shaders"; return true; }
     const WayNote n = keeper_.open(wish_.dir, wish_.device, driver_tag(), "known\n" + way_texts());   // (a note of its own: what a trial found here is the trial's)
-    const bool told = !keeper_.fresh() && n.good && int(n.way) >= int(Way::Three);
+    const bool told = !keeper_.fresh() && int(n.way) >= int(Way::Three) && (n.good & bit(n.way));
     halo_cs_ = told ? n.way == Way::Dispatch && make_halo_compute(false) : make_halo_compute(true);
     way_why_ = told ? n.why : (halo_cs_ ? "known, " : "") + apart();
-    if (!told) keeper_.record(halo_cs_ ? Way::Dispatch : Way::Three, way_why_);
+    if (!told) on_card([&] { keeper_.record(halo_cs_ ? Way::Dispatch : Way::Three, way_why_); return 0; });
     return true;
   }
   halo_cs_ = false;
-  WayNote n = lost_ ? keeper_.now() : keeper_.open(wish_.dir, wish_.device, driver_tag(), way_texts());
-  auto lower = [&](Way w, const std::string& why) { n = WayNote(); n.way = w; n.held = true; n.why = why; };
-  if (int(n.way) > int(wish_.most)) lower(wish_.most, std::string("the start before this one hung above the way ") + way_name(wish_.most));
+  WayNote n = on_card([&] { return lost_ ? keeper_.now() : keeper_.open(wish_.dir, wish_.device, driver_tag(), way_texts(), wish_.build, wish_.anew); });
+  n.fails = std::max(n.fails, wish_.fails);
+  if (int(n.way) > int(wish_.most)) { n.way = wish_.most; n.why = std::string("the start before this one hung above the way ") + way_name(wish_.most); }
+  if (keeper_.others() && !(n.good & bit(n.way))) { n.way = Way::Seven; n.why = "another program is at it with the same folder: nothing is tried"; }
+  auto good = [&](Way w) { return (n.good & bit(w)) != 0; };
+  auto add = [](const std::string& a, const std::string& b) { return a.empty() ? b : b.empty() ? a : a + "; " + b; };
+  auto noted = [&](Way risk) { return on_card([&] { return keeper_.begin(n, risk); }) || (good(n.way) && (keeper_.others() || lost_)); };   // (what is known to be good needs no note to be used)
+  auto fault = [&](const std::string& words) { std::fprintf(stderr, "display: %s\n", words.c_str()); n = on_card([&] { return keeper_.fault(WayNote::Refused, words); }); };
   std::string seen;   // what the comparisons and clocks of this start say
   for (;;) {
     way_ = surer(n.way, Way::Three);
     way_why_ = n.why;
-    if (way_ == Way::Flat) { err = "none of the display's programs is used on this driver: " + n.why; return false; }
-    WayNote b = n;   // the dispatch stands on the three passes: they are at risk first
-    if (way_ != n.way) { b = WayNote(); b.way = way_; b.held = n.held; }
-    step("the note");
-    if (!keeper_.begin(b) && int(n.way) > int(Way::Seven)) { lower(Way::Seven, "no place for a note, and nothing is tried without one"); continue; }
+    if (way_ == Way::Flat) { on_card([&] { keeper_.flat(); return 0; }); err = "none of the display's programs is used on this driver: " + n.why; return false; }
+    // The dispatch stands on the three passes: where it is new here, they are at risk first. Where both have drawn before, one word is enough.
+    if (!noted(good(n.way) ? n.way : way_) && int(n.way) > int(Way::Seven)) { n.way = Way::Seven; n.why = "no place for a note, and nothing is tried without one"; continue; }
     std::string e;
     if (!build_way(way_, e) || !make_things(e)) {
       free_all();
-      std::fprintf(stderr, "display: %s\n", e.c_str());
       const bool last = way_ == Way::Seven;
-      n = keeper_.fault(WayNote::Refused, e);
+      fault(e);
       if (last) { err = e; return false; }
       continue;
     }
-    const bool been = b.good || (way_ != n.way && n.held) || lost_;   // (under a dispatch that was tried the three passes have been through this)
-    if (!been && !first_picture() && way_ == Way::Three) {
-      free_all();
-      n = keeper_.fault(WayNote::Refused, "a GL error in its first picture");
-      continue;
-    }
-    if (way_ == Way::Three && !b.held) {   // nobody has seen these passes here
+    // The whole way once before anything is shown: where it is new, and after a failure, so that a driver that has given up is found out while the program can still start again by itself.
+    const bool seen_here = (n.held & bit(way_)) || lost_ || keeper_.others();
+    if ((!seen_here || (n.fails > 0 && !lost_ && !keeper_.others())) && !first_picture() && way_ == Way::Three) { free_all(); fault("a GL error in its first picture"); continue; }
+    if (way_ == Way::Seven) n.held |= bit(Way::Seven);
+    if (way_ == Way::Three && !seen_here) {   // nobody has seen these passes here
       const int off = three_off(e);
       if (off > kThreeOff) {
         free_all();
-        lower(Way::Seven, off > 255 ? std::string("the three passes end in a GL error") : "the three passes are " + std::to_string(off) + " of 255 from the seven");
+        n.way = n.top = Way::Seven;
+        n.why = off > 255 ? std::string("the three passes end in a GL error") : "the three passes are " + std::to_string(off) + " of 255 from the seven";
         continue;
       }
       seen = off < 0 ? "three not compared, the seven cannot be had" : "three passes " + std::to_string(off) + " of 255 from the seven";
-      b.held = true;
-      step("the note");
-      keeper_.begin(b);
+      n.held |= bit(Way::Three);
+      if (n.way == Way::Three) noted(Way::Three);
     }
     break;
   }
-  Way way = n.way;
-  std::string why = n.why;
-  auto add = [](const std::string& a, const std::string& b) { return a.empty() ? b : b.empty() ? a : a + "; " + b; };
-  if (way == Way::Dispatch && !can_dispatch()) { way = Way::Three; why = add(seen, "no compute shaders"); }
-  if (way == Way::Dispatch) {
-    step("the note");
-    if (!keeper_.begin(n)) { way = Way::Three; why = add(seen, "no place for a note, and nothing is tried without one"); }
-  }
-  if (way == Way::Dispatch) {
+  while (n.way == Way::Dispatch) {   // (once more when a dispatch that was good is refused, for that is forgiven once)
+    auto stay = [&](const std::string& words) { n.way = n.top = Way::Three; n.why = add(words, seen); };   // a decision, no fault: it is not tried again
+    if (!can_dispatch()) { stay("no compute shaders"); break; }
+    if (!good(Way::Dispatch) && !noted(Way::Dispatch)) { n.way = Way::Three; n.why = add("no place for a note, and nothing is tried without one", seen); break; }
     step("the halo in one dispatch");
-    halo_cs_ = make_halo_compute(!n.held);
-    if (!halo_cs_) why = add(seen, "the dispatch: " + apart());
-    else if (!n.held) {
+    const bool held = (n.held & bit(Way::Dispatch)) || good(Way::Dispatch) || lost_;
+    cs_state_ = 0;
+    halo_cs_ = make_halo_compute(!held || (n.fails > 0 && !lost_ && !keeper_.others()));
+    if (!halo_cs_) {
+      if (cs_apart_ >= 0) { stay("the dispatch: " + apart()); break; }
+      fault("the dispatch: not built");
+      n.why = add(n.why, seen);
+      continue;
+    }
+    if (!held) {
       step("the clocks of the dispatch and the passes");
       WayCost p, d;
       time_halo_ways(p, d);
       halo_cs_ = clearly_cheaper(p, d) && g_.GetError() == NO_ERROR_;
       char t[128];
       std::snprintf(t, sizeof t, "dispatch %d of 255 from the passes, %.2f ms (%.2f at work), the passes %.2f ms (%.2f)", cs_apart_, d.wall_ms, d.cpu_ms, p.wall_ms, p.cpu_ms);
-      why = add(t, seen);
+      if (!halo_cs_) { stay(t); break; }
+      n.held |= bit(Way::Dispatch);
+      n.why = add(t, seen);
     }
-    if (!halo_cs_) way = Way::Three;
-  } else if (why.empty()) why = seen;
-  way_why_ = why;
-  step("the note");
-  keeper_.ready(way, why);
-  counts_ = true;
+    break;
+  }
+  if (n.why.empty()) n.why = seen;
+  way_why_ = n.why;
+  on_card([&] { keeper_.ready(n); return 0; });
+  counts_ = !keeper_.others();
   return true;
 }
 
@@ -638,12 +641,15 @@ void DisplayGl::shown() {
     std::vector<uint8_t> px;
     read_pixels(0, 0, 0, 1, 1, px);
   }
-  keeper_.shown(last_.bloom);
+  keeper_.shown(last_.bloom, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
   if (keeper_.settled()) counts_ = false;
 }
 
 void DisplayGl::context_lost() {
-  if (ready_ && wish_.mode == WayWish::Learn) keeper_.fault(WayNote::Lost, "after " + std::to_string(pictures_) + " pictures of this start");
+  if (ready_ && wish_.mode == WayWish::Learn && ++losses_ >= 2) {
+    losses_ = 0;
+    keeper_.fault(WayNote::Lost, "the second time after " + std::to_string(pictures_) + " pictures");
+  }
   lost_ = true;
   drop();
 }
@@ -905,6 +911,7 @@ void DisplayGl::free_all() {
 void DisplayGl::destroy() {
   keeper_.close();
   counts_ = lost_ = false;
+  losses_ = 0;
   drop();
 }
 
@@ -1027,7 +1034,7 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
   g_.PixelStorei(UNPACK_ALIGNMENT, 1);
   if (halo_cpu_ && !force_bloom_ && way_ != Way::Seven) { draw_cpu(st, fb, plane); return; }
   const PassPlan pl = plan(st, st.fx && (force_bloom_ ? lut_glow_ : glows(lut_.data(), fb, st.level, st.plane ? plane : nullptr)));
-  if (counts_) keeper_.drawing(pl.bloom);   // (the note says what is in hand before the driver hears of it)
+  tell(pl);
   send_plane(idx_, kTexUnitIdx, fb);
   if (st.plane) send_plane(lvl_, kTexUnitLvl, plane);
   passes(pl, idx_.now(), lvl_.now());
@@ -1089,6 +1096,11 @@ void DisplayGl::draw_gpu(const DrawState& st_in, unsigned idx, unsigned lvl, boo
   passes(plan(st, glows), idx, lvl ? lvl : idx, lvl != 0);
 }
 
+// The note says what is in hand before the driver hears of it.
+void DisplayGl::tell(const PassPlan& pl) {
+  if (counts_ && keeper_.tells(pl.bloom)) on_card([&] { keeper_.drawing(); return 0; });
+}
+
 // What this picture takes.
 PassPlan DisplayGl::plan(const DrawState& st, bool glows) {
   const PassPlan pl = plan_passes(st, P_, floor_, info_.bloom_ok && glows);
@@ -1107,7 +1119,7 @@ void DisplayGl::passes(const PassPlan& pl, unsigned idx, unsigned lvl, bool hook
     fused = p0_hook_(t_lut_, pl.u_level);
     step("a picture of the display's");
   }
-  if (counts_) keeper_.drawing(pl.bloom);
+  tell(pl);
   cells_src_ = fused;
   halo_src_ = 0;
   if (way_ == Way::Seven) {

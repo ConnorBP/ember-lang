@@ -761,6 +761,20 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             }
         }
         glp.set_device(device_number());
+        { const std::string b = program_build(); glp.set_build(b.empty() ? 0 : ember::display::fnv1a32(reinterpret_cast<const uint8_t*>(b.data()), b.size())); }
+        {   // The settings screen's word. A new trial is asked for once: the file says `try` again before it begins, so that the start after one that hung reads what that one left.
+            bool anew = opt.glow == "again" && !std::getenv("EMBER_HALO_MOST");
+            if (anew) {
+                ember::pocket::SettingsFile f;
+                const std::string path = ember::pocket::settings_path(opt.saves_dir);
+                ember::pocket::load_settings(path, &f);
+                ember::pocket::StoredSettings st;
+                const char* word = std::getenv("EMBER_HALO");
+                st.glow = word && std::strcmp(word, "try") == 0 ? "old" : "try";   // (where ember.conf has the trial on, it is off again when the line goes)
+                anew = ember::pocket::save_settings(path, st, f);
+            }
+            glp.set_trial(opt.glow == "try" || opt.glow == "again", anew);
+        }
         glp.set_before_restart(&ember::pocket::forget_marker);   // (the driver hangs, not the cart's code)
         ember::pocket::set_crash_note(&ember::display::WayKeeper::crashed);
         use_gl = glp.open("Ember Pocket", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, init_w, init_h, win_flags, stage, reason);
@@ -1769,6 +1783,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
     };
     // ---- the settings screen (opened from the pause screen with SELECT, or F2) ----
+    // The trial of the display (plan_DISPLAY 19.2): what it says now is how many steps the glow takes; what is asked for here begins with the next start. The chip that was measured has nothing to
+    // ask for, and where EMBER_HALO says the way the file has no voice.
+    std::string glow_next;
+    const char* glow_word = std::getenv("EMBER_HALO");
+    const bool glow_asks = !(glow_word && *glow_word && std::strcmp(glow_word, "try") != 0) && !(use_gl && glp.dg.known());
+    const bool glow_on = opt.glow == "try" || opt.glow == "again" || (glow_word && std::strcmp(glow_word, "try") == 0);
     auto settings_view = [&]() {
         SettingsView v;
         v.volume = volume_now;
@@ -1776,6 +1796,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         v.border = border_now == sh::Border::Handheld ? "handheld" : "full";
         v.calm = calm_now;
         v.speed = speed_now;
+        v.glow_steps = !use_gl ? 0 : glp.dg.way() == ember::display::Way::Dispatch ? 1 : glp.dg.way() == ember::display::Way::Three ? 3 : 7;
+        v.glow_next = glow_next;
         return v;
     };
     auto persist_settings = [&](int row) {   // only the row that changed: a start script's one-off choice (--calm, an environment variable) is not stored by touching another row
@@ -1789,6 +1811,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             case kSetBorder: st.border = border_now == sh::Border::Handheld ? "handheld" : "full"; break;
             case kSetCalm: st.calm = calm_now; break;
             case kSetSpeed: st.speed = speed_now; break;
+            case kSetGlow: st.glow = glow_next == "again" ? "again" : glow_next == "old" || (opt.glow != "try" && opt.glow != "again") ? "old" : "try"; break;
             default: return;
         }
         std::error_code mk;
@@ -1828,6 +1851,15 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 speed_now = !speed_now;
                 model.mark_dirty();
                 break;
+            case kSetGlow: {   // as it is, a new trial, and, when the trial is on by the file, the old way again
+                if (!glow_asks) return;
+                const int n = glow_on && !(glow_word && *glow_word) ? 3 : 2, at = glow_next.empty() ? 0 : glow_next == "again" ? 1 : 2;
+                const int to = (at + (delta > 0 ? 1 : n - 1)) % n;
+                glow_next = to == 0 ? "" : to == 1 ? "again" : "old";
+                if (!opt.quiet) { std::printf("SETTING glow next=%s\n", glow_next.empty() ? "as it is" : glow_next.c_str()); std::fflush(stdout); }
+                persist_settings(row);
+                return;
+            }
             default: return;
         }
         if (!opt.quiet) { std::printf("SETTING row=%d volume=%d look=%s border=%s calm=%d speed=%d\n", row, volume_now, ember::display::look_name(look_now),

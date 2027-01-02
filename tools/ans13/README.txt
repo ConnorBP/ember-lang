@@ -60,10 +60,10 @@ The safety timer (why the game may close by itself in the first 90 seconds, but 
   Change the time, or switch it off, with  EMBER_POCKET_TRIAL_SECS=120  (0 = off)  in emberpocket/ember.conf.
 
 The glow of the screen (optional)
-  The ANS13 draws it in the fastest way already. On another handheld the line EMBER_HALO=try in emberpocket/ember.conf lets the program
-  find out whether it can, too: the first start takes some seconds longer, log.txt says what came of it ("DISPLAY halo="). If the screen
-  stays dark or stands still, wait half a minute or switch off and on: the next start takes the old way. Without the line everything is
-  as before.
+  The ANS13 draws it in the fastest way already (settings screen: GLOW DRAWN IN 1 STEP). On another handheld choose GLOW there and press
+  Right (TRY ANEW), or write the line EMBER_HALO=try into emberpocket/ember.conf: the program finds out at its next start whether it can,
+  too. That start takes some seconds longer. If the screen stays dark or stands still, wait half a minute or switch off and on. Back:
+  GLOW, OLD WAY (or take the line out again).
 
 If something does not work
   Black or wrong screen: create/edit emberpocket/ember.conf (plain text; Windows line endings and a BOM are fine) with the line
