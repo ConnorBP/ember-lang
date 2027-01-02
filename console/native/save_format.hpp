@@ -509,7 +509,8 @@ inline bool save_save_slots(const SaveTarget& target, const int32_t* slots, int 
     std::error_code ec;
     const bool first = !target.prefer_sibling && !fs::exists(folder, ec);
     if (!first && !write_epsav_file(paths.primary, slots, nslots)) return false;
-    // the note, after the save (before the first one, which nothing speaks for yet): a program that ends between the two never finds an older save in the place of a newer one
+    // the note, after the save (before the first one, which nothing speaks for yet): a program that ends between the two has lost this one save at most, and never takes one from long ago
+    // for the newest
     const SaveNote n = read_save_note(folder);
     const std::string game = game_path_of(target);
     const bool mine = n.any && n.game == game;
