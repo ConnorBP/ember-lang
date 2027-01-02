@@ -361,7 +361,7 @@
   function compileStep(spent) {
     if (!M || crashed || !loaded || typeof M._ec_wasm_step !== 'function') return;
     const st = safe(function () { return M._ec_wasm_step(Math.max(4, Math.min(10, Math.floor(13 - spent)))); });
-    if (st !== 1 && st !== ABORT && madeGames) safe(function () { madeGames.step(M, 2); });
+    if (st !== 1 && st !== ABORT && madeGames) safe(function () { madeGames.step(M, 4); });
     if (st !== 2 && st !== 3) return;
     const key = cartId + ':' + st;
     if (key === backendLogged) return;

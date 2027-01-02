@@ -167,6 +167,7 @@ async function visit(g, cart, label, rate) {
   }
   if (PROF) { const p = await g.send('Profiler.stop'); fs.writeFileSync(path.join(OUT, 'prof_' + cart + '_' + label + '_' + rate + '.json'), JSON.stringify({ first, profile: p.result.profile })); }
   rec.t = JSON.parse(await g.ev("(function () { var T = window.__t; T.res = performance.getEntriesByType('resource').map(function (e) { return { n: e.name.replace(/^.*?\\/\\/[^/]*\\//, '').replace(/\\?.*$/, ''), a: Math.round(e.startTime), b: Math.round(e.responseEnd), size: e.transferSize }; }); var p = performance.getEntriesByType('paint'); T.fcp = p.length ? p[p.length - 1].startTime : 0; return JSON.stringify(T); })()"));
+  rec.image = await g.ev("(function () { var M = window.EP && EP.App && EP.App.M; return M && M._ec_image_used ? M._ec_image_used() : 0; })()");   // the game came from its kept form
   if (trace) rec.trace = summary(trace);
   return rec;
 }
@@ -225,7 +226,7 @@ for (const [k, g] of groups) {
   const res = (n) => t.res.find((e) => e.n === n), mod = t.res.filter((e) => /^ember_console/.test(e.n)), cartRes = res('carts/' + c.cart + '.ember');
   console.log(k.padEnd(30) + ' first picture ' + String(Math.round(c.first)).padStart(6) + ' ms (' + g.map((x) => Math.round(x.first)).join(', ') + ')  line ' + kb(c.atFirst) + ' KB' + (c.total ? ' of ' + kb(c.total) : '') +
     ' | page shown ' + Math.round(t.fcp) + ', scripts run ' + Math.round(m['page read'] || 0) + ', program fetched ' + mod.map((e) => e.a + '-' + e.b).join(' ') + ', compiled ' + Math.round(p.at) + '-' + Math.round(p.end) + ', ready ' + Math.round(m['program ready'] || 0) +
-    (cartRes ? ', game fetched ' + cartRes.a + '-' + cartRes.b : '') + ', game compiled in ' + Math.round(ld.ms) + ' | KB ' + Object.entries(c.asked).map(([n, v]) => n + ' ' + v).join(', '));
+    (cartRes ? ', game fetched ' + cartRes.a + '-' + cartRes.b : '') + (c.image ? ', game from its kept form in ' : ', game compiled in ') + Math.round(ld.ms) + ' | KB ' + Object.entries(c.asked).map(([n, v]) => n + ' ' + v).join(', '));
   if (PLAY) {
     const inPlay = t.tasks.filter((x) => x.at > c.first), over = inPlay.filter((x) => x.ms > 50);
     console.log('   play: tick p50 ' + q(t.ticks, 0.5).toFixed(2) + ' p99 ' + q(t.ticks, 0.99).toFixed(2) + ' ms; page turn p50 ' + q(t.turns, 0.5).toFixed(1) + ' p99 ' + q(t.turns, 0.99).toFixed(1) + '; picture to picture p50 ' + q(t.frames, 0.5).toFixed(1) + ' p99 ' + q(t.frames, 0.99).toFixed(1) + ' max ' + q(t.frames, 1).toFixed(0) +

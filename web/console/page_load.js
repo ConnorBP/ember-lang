@@ -71,8 +71,13 @@
         .then(function (r) { return r ? r.arrayBuffer() : null; }).then(function (b) { if (b && b.byteLength) have.set(id, new Uint8Array(b)); }).catch(function () { /* there is none */ });
       return Promise.race([read, new Promise(function (ok) { root.setTimeout(ok, 1000); })]);
     }
+    let engine = null;
+    // who leaves before the entry is made: the rest of it at once, for nobody looks at the page now
+    if (!off && root.document && root.document.addEventListener) root.document.addEventListener('visibilitychange', function () {
+      try { if (root.document.visibilityState === 'hidden' && now && engine && engine._ec_stat(0) > 0) while (step(engine, 1000) === 0) { /* on */ } } catch (e) { now = null; }
+    });
     function offer(M, id) {
-      now = null;
+      now = null; engine = M;
       if (off || id === null || typeof M._ec_image_buffer !== 'function') return;
       now = { id: id, build: -1 };
       const b = have.get(id), p = b ? M._ec_image_buffer(b.length) : 0;

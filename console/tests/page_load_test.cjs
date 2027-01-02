@@ -119,6 +119,10 @@ function page(program, glue) {   // a window with the start script's results; gl
     { const bad = shelf(); bad.fail = 'match'; const e = load(win(bad)).made('b1'), E = engine(); check((await why(e.ready('hello'))) === '', 'a storage that cannot be read is no error'); e.offer(E, 'hello'); check(E.offered === null, 'and gives nothing'); }
     { const slow = shelf(); slow.slow = true; check((await why(load(win(slow)).made('b1').ready('hello'))) === '', 'one that never answers is not waited for'); }
     { const box = win(shelf()); box.top = {}; box.self = box; const f = load(box).made('b1'), E = engine(); await f.ready('hello'); f.offer(E, 'hello'); check(f.step(E, 2) === -1 && E.steps === 0, 'a page in a frame keeps nothing'); }
+    { const sh2 = shelf(), w2 = win(sh2), ears = []; w2.document = { visibilityState: 'visible', addEventListener: (n, f) => ears.push(f) };
+      const e = load(w2).made('b1'), E = engine(); E.left = 50; await e.ready('hello'); e.offer(E, 'hello'); e.step(E, 2);
+      ears[0](); check(E.steps === 1, 'a page that comes into view finishes nothing at once'); w2.document.visibilityState = 'hidden'; ears[0](); await rest();
+      check(E.steps === 51 && sh2.all.has('ember-made-b1') && e.step(E, 2) === -1, 'one that is left finishes the entry'); }
     { const none = load(win(null)).made('b1'), E = engine(); await none.ready('hello'); none.offer(E, 'hello'); check(none.step(E, 2) === -1 && E.steps === 0, 'a browser without such a storage makes none'); }
   }
   console.log(checks + ' checks, ' + fails + ' failed');
