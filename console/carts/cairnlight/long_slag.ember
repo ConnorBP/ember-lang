@@ -13,7 +13,8 @@ const SL_TAKE: i64 = 600;              // so long after it a flame is taken
 const SL_FIRST: i64 = 900;             // the first one after one has come within SL_NEAR blocks
 const SL_NEAR: i64 = 40;
 const SL_LOOSE: i64 = 12;              // so much sand in the stair does not matter
-const SL_WIND: i64 = 18;               // ticks from one gap of the rim to the next
+const SL_WIND: i64 = 60;               // ticks from one gap of the rim to the next, less SL_DRAW for each gap that is open: a rim that is open all round lets five blocks a second through (12 ticks), half of one less than one (36)
+const SL_DRAW: i64 = 4;
 // the twelve gaps between the teeth of a rim, counted from the bowl
 const SL_GX: i64[12] = [3, 0, 0 - 3, 0, 3, 2, 0 - 3, 0 - 2, 3, 0 - 2, 0 - 3, 2];
 const SL_GZ: i64[12] = [0, 3, 0, 0 - 3, 2, 3, 0 - 2, 0 - 3, 0 - 2, 3, 2, 0 - 3];
@@ -21,10 +22,11 @@ global sl_jn: i64 = 0;                 // the hour of the next jet, or of the on
 global sl_jl: i64 = 0;                 // when the last one fell back; 0: none since one came near
 global sl_hot: bool = false;           // what is offered to the bowl is slag, not a flame
 global sl_gap: i64 = 0 - 1;            // the gap the wind blows through at the moment
+global sl_wk: i64 = 0; global sl_wt: i64 = 0; global sl_wd: i64 = 1;      // the gap whose turn it is, since when, and for how many ticks
 global sl_ask: i64 = 0; global sl_ask_c: i64 = 0;          // the bucket was held over something that burns: until when a second press pours it, and where
 global sl_thrown: i64 = 0; global sl_blown: i64 = 0;       // counters (the test reads them)
 
-fn sl_new() { sl_jn = 0; sl_jl = 0; sl_gap = 0 - 1; sl_ask = 0; }
+fn sl_new() { sl_jn = 0; sl_jl = 0; sl_gap = 0 - 1; sl_ask = 0; sl_wt = 0; sl_wd = 1; }
 fn sl_beside(x: i64, y: i64, z: i64) -> bool { for (let mut d: i64 = 0; d < 6; d += 1) { if (is_slag(vox_get(x + LK_DX[d], y + LK_DY[d], z + LK_DZ[d]))) { return true; } } return false; }
 fn sl_flame() -> bool { return fl_bucket == B_SLAG && inv_count(I_BUCKET) > 0; }
 // would USE on a cold bowl pour the slag in? Before the emberstone only when the bucket is in the hand, or where an emberstone does not help
@@ -69,7 +71,7 @@ fn sl_bowl(i: i64) -> i64 {
     if (sl_held() && fl_bucket == B_WATER && v == 0 && ft_k[i] == LL_CINDER && sl_cells(i) > 0) { vox_set(x, y, z, B_WATER); fl_bucket = 0; sfx_place(); return 1; }
     if (!sl_first()) { return 0; }
     sl_hot = true;
-    if (fi_try(i, false, false)) { fl_bucket = 0; if (v == B_STONE) { ll_give(B_STONE, 1); } if (ft_k[i] == LL_CINDER) { fi_say(FM_GIFT); } }          // (an emberstone that waited there comes back)
+    if (fi_try(i, false, false)) { fl_bucket = 0; if (v == B_STONE) { ll_give(B_STONE, 1); } if (ft_k[i] == LL_CINDER && ft_g[i] == 0) { fi_say(FM_GIFT); } }          // (an emberstone that waited there comes back)
     sl_hot = false;
     return 1;
 }
@@ -101,19 +103,25 @@ fn sl_jet_tick() {
     if (sl_soaks()) { g_wet_until = max(g_wet_until, g_time + SL_TAKE + 300); if (fi_ps == FP_HAND && fi_n > 0) { fi_pot_out(1); } }
 }
 
-// ---- the wind of the Pale Sands: one gap after the other, each lets a block of sand through to the nearest column of the stair ----
+// ---- the wind of the Pale Sands: one gap after the other, each that is open lets a block of sand through into the stair. The more of them are open, the harder it blows ----
 fn sl_open(k: i64) -> bool { let v: i64 = vox_get(ft_x[12] + SL_GX[k], ft_y[12], ft_z[12] + SL_GZ[k]); return v == 0 || falls(v); }
+// a block is on its way down in this column: a second one would come to lie over the well
+fn sl_falls(x: i64, z: i64) -> bool { for (let mut f: i64 = 0; f < 8; f += 1) { if (g_fl_id[f] != 0 && cx(body_get(8 + f, 0)) == x && cx(body_get(8 + f, 2)) == z) { return true; } } return false; }
 fn sl_wind_tick() {
     if (ft_b[12] != 0 || fi_d2(12) > 144 || is_night()) { sl_gap = 0 - 1; return; }
-    if (g_play_t % SL_WIND != 7) { return; }
+    if (g_play_t >= sl_wt && g_play_t < sl_wt + sl_wd) { return; }
     let was: i64 = sl_gap; sl_gap = 0 - 1;
     let x: i64 = ft_x[12]; let y: i64 = ft_y[12]; let z: i64 = ft_z[12];
-    if (was >= 0) {
-        let wx: i64 = x + clamp(SL_GX[was], 0 - 1, 1); let wz: i64 = z + clamp(SL_GZ[was], 0 - 1, 1);
-        if (vox_get(wx, y - 1, wz) == 0 && vox_get(wx, y, wz) == 0 && vox_get(wx, y + 1, wz) == 0 && falls_busy() < 8) { vox_set(wx, y + 1, wz, B_SAND); fall_go(wx, y + 1, wz); sl_blown += 1; voice(4, 3); tone(420, 260, 50); hint_show(H_DRIFT); }
+    if (was >= 0 && falls_busy() < 8) {          // into the column beside the gap, or, where that is full, into the next one that is open
+        for (let mut q: i64 = 0 - 1; q < 9; q += 1) {
+            let n: i64 = (was + q) % 9; let wx: i64 = x + (q < 0 ? clamp(SL_GX[was], 0 - 1, 1) : n % 3 - 1); let wz: i64 = z + (q < 0 ? clamp(SL_GZ[was], 0 - 1, 1) : n / 3 - 1);
+            if ((wx == x && wz == z) || vox_get(wx, y - 1, wz) != 0 || vox_get(wx, y, wz) != 0 || vox_get(wx, y + 1, wz) != 0 || sl_falls(wx, wz)) { continue; }
+            vox_set(wx, y + 1, wz, B_SAND); fall_go(wx, y + 1, wz); sl_blown += 1; voice(4, 3); tone(420, 260, 50); hint_show(H_DRIFT); break;
+        }
     }
-    let k: i64 = (g_play_t / SL_WIND) % 12;
-    if (sl_sand(12) < 42 && sl_open(k)) { sl_gap = k; }          // (an untouched stair is full to the brim)
+    let mut o: i64 = 0; for (let mut k: i64 = 0; k < 12; k += 1) { if (sl_open(k)) { o += 1; } }
+    sl_wk = (sl_wk + 1) % 12; sl_wt = g_play_t; sl_wd = SL_WIND - SL_DRAW * o;
+    if (sl_sand(12) < 42 && sl_open(sl_wk)) { sl_gap = sl_wk; }          // (an untouched stair is full to the brim)
 }
 
 fn sl_tick() {
@@ -185,7 +193,7 @@ fn sl_draw_jet() {
     }
 }
 fn sl_draw_sand() {
-    let a: i64 = (g_play_t + SL_WIND - 7) % SL_WIND; let gx: i64 = SL_GX[sl_gap]; let gz: i64 = SL_GZ[sl_gap]; let wx: i64 = clamp(gx, 0 - 1, 1); let wz: i64 = clamp(gz, 0 - 1, 1);
-    vox_at(ft_x[12] * 256 + 128 + gx * 320 + ((wx * 256 - gx * 320) * a) / SL_WIND, ft_y[12] * 256 + 200 - a * 6, ft_z[12] * 256 + 128 + gz * 320 + ((wz * 256 - gz * 320) * a) / SL_WIND);
+    let a: i64 = g_play_t - sl_wt; let gx: i64 = SL_GX[sl_gap]; let gz: i64 = SL_GZ[sl_gap]; let wx: i64 = clamp(gx, 0 - 1, 1); let wz: i64 = clamp(gz, 0 - 1, 1);
+    vox_at(ft_x[12] * 256 + 128 + gx * 320 + ((wx * 256 - gx * 320) * a) / sl_wd, ft_y[12] * 256 + 200 - (a * 100) / sl_wd, ft_z[12] * 256 + 128 + gz * 320 + ((wz * 256 - gz * 320) * a) / sl_wd);
     vox_spr(64 + side_tex(B_SAND), 200, 150, 0);
 }

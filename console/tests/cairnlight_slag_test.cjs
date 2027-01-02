@@ -35,6 +35,7 @@ const OPS = `
     if (op == 607) { tracen(inv_count(load(51))); let mut n: i64 = 0; for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] == load(51)) { n += g_it_n[i]; } } tracen(n); }
     if (op == 608) { tracen((g_hint_seen >> load(51)) & 1); g_hint_seen = load(52) != 0 ? 0 : g_hint_seen; }
     if (op == 610) { for (let mut y: i64 = load(52) - 1; y >= load(52) - 7; y -= 1) { for (let mut k: i64 = 0; k < 9; k += 1) { tracen(vox_get(load(51) + k % 3 - 1, y, load(53) + k / 3 - 1)); } } }
+    if (op == 618) { let e: i64 = fi_find(load(51), load(52)); tracen(fi_es[e]); if (load(53) >= 0) { fi_es[e] = load(53); } }
     if (op == 611) { let e: i64 = fi_find(load(51), load(52)); if (e >= 0) { fi_es[e] = 0; } fi_flags(); fi_ban_t = 0; }
     if (op == 612) { g_wet_until = load(51) == 0 ? 0 : g_time + load(51); }
     if (op == 613) { let mut n: i64 = 0; for (let mut r: i64 = 2; r < 14 && n == 0; r += 1) { for (let mut a: i64 = 0 - r; a <= r && n == 0; a += 1) { for (let mut c: i64 = 0 - r; c <= r && n == 0; c += 1) { if (max(abs(a), abs(c)) == r && march_kind(a, c) == load(51) && is_great(a, c)) { tracen(a); tracen(c); n = 1; } } } } }
@@ -70,7 +71,7 @@ async function bag(b, list, o) {             // what it carries: [id, n] by slot
   if (o && o.tools) for (let k = 0; k < 4; k++) await b.cmd(24, k, o.tools, 500); else for (let k = 0; k < 4; k++) await b.cmd(24, k, 1, 120);
 }
 const yawOf = (dx, dz) => Math.round((Math.atan2(dx, dz) / (2 * Math.PI)) * 65536) & 65535;
-async function center(b, x, z, tol) { for (let k = 0; k < 90; k++) { const [lx, ly, d] = b.walkSticks(x + 0.5, z + 0.5, 90); if (d < (tol || 0.1)) break; await b.raw(0, lx, ly, 0, 0); } await b.idle(3); }
+async function center(b, x, z, tol, max) { for (let k = 0; k < (max || 90); k++) { const [lx, ly, d] = b.walkSticks(x + 0.5, z + 0.5, 90); if (d < (tol || 0.1)) break; await b.raw(0, lx, ly, 0, 0); } await b.idle(3); }
 // up by blocks put under the feet: a jump, and at its top one block straight down
 async function pillar(b, top, ids) {
   await b.selectAny(ids); await b.look(b.st.yaw16, -15800);
@@ -197,6 +198,7 @@ const ANSWERS = {
     },
   },
   [K.LL_SANDS]: {
+    async six(b, B) { await begin(b, B, [[K.B_LOAM, 20], [K.B_STONE, 1]], {}); return (await onDune(b, B)) || digOut(b, B, 6); },          // six gaps shut, and then as quick as can be
     async shut(b, B) { await begin(b, B, [[K.B_LOAM, 20], [K.B_STONE, 1]], {}); return (await onDune(b, B)) || digOut(b, B, 12); },         // all twelve
     async keg(b, B) {            // six gaps shut, a keg three deep in the stair, a rushlight on it; away, back, and the stone into the bowl before the sand is
       await begin(b, B, [[K.B_LOAM, 20], [K.B_STONE, 1], [K.B_KEG, 1], [K.B_RUSH, 1]], {}); const e = await onDune(b, B); if (e) return e;
@@ -247,17 +249,24 @@ async function digOut(b, B, shut) {
   const g = await shutGaps(b, B, GAPS.slice(0, shut)); if (g) return g;
   // the emberstone goes into the bowl first and waits there: it catches in the moment in which enough is out
   await center(b, B.x - 1, B.z, 0.15); await use(b, B.x + 0.3, B.y, B.z + 0.5, 2); if ((await get(b, B.x, B.y, B.z)) !== K.B_STONE) return 'the stone in the bowl';
-  // topmost sand first, of what one sees from where one stands; when there is none in reach, down into the hole on its west side, where no steps hang over it
-  let blind = new Set(), t = 0;
+  // as somebody who hurries: first round the well on its wall, and from each side whatever one sees of the sand, as little turning as can be; then down into it on the west side, where no steps hang over one,
+  // and the rest from there. Never at sand that one does not see
+  const TOP = [[-2, 0], [0, 2], [2, 0], [0, -2]], LOW = [[-1, 0], [-1, 1], [-1, 0], [-1, -1]]; let t = 0, top = true, got = 0; await center(b, B.x - 2, B.z, 0.25);
   for (let n = 0; n < (b.digs || 500); n++) {
     if ((await look(b, B)).lit === 1) break;
-    const v = await b.cmd(610, B.x, B.y, B.z);
-    const ex = b.st.px / 256, ey = b.st.py / 256 + 1.5, ez = b.st.pz / 256, open = [];
-    for (let k = 0; k < 54; k++) { if (v[k] !== K.B_SAND || blind.has(k)) continue; const c = [B.x + k % 3 - 1, B.y - 1 - Math.floor(k / 9), B.z + Math.floor((k % 9) / 3) - 1], d = Math.hypot(c[0] + 0.5 - ex, c[1] + 0.6 - ey, c[2] + 0.5 - ez); if (d < 4.7 && (k < 9 || v[k - 9] !== K.B_SAND)) open.push([d - c[1] * 2, c, k]); }
+    const v = await b.cmd(610, B.x, B.y, B.z), ex = b.st.px / 256 - B.x, ey = b.st.py / 256 + 1.5 - B.y, ez = b.st.pz / 256 - B.z, open = [];
+    const solid = (x, y, z) => { if (y >= 1) return false; if (y === 0) return x === 0 && z === 0; return Math.abs(x) > 1 || Math.abs(z) > 1 || y < -6 || v[(-1 - y) * 9 + (z + 1) * 3 + x + 1] !== 0; };
+    for (let k = 0; k < 54; k++) {
+      if (v[k] !== K.B_SAND) continue;
+      const c = [k % 3 - 1, -1 - Math.floor(k / 9), Math.floor((k % 9) / 3) - 1], dx = c[0] + 0.5 - ex, dy = c[1] + 0.6 - ey, dz = c[2] + 0.5 - ez, d = Math.hypot(dx, dy, dz); if (d > 4.7) continue;
+      let seen = true; for (let q = 0.05; q < d; q += 0.05) { const x = Math.floor(ex + dx * q / d), y = Math.floor(ey + dy * q / d), z = Math.floor(ez + dz * q / d); if (x === c[0] && y === c[1] && z === c[2]) break; if (solid(x, y, z)) { seen = false; break; } }
+      if (!seen) continue;
+      if (top && c[1] < -4) continue; const turn = Math.abs(((yawOf(dx, dz) - b.st.yaw16 + 98304) & 65535) - 32768) / 8192, own = !top && c[0] === Math.floor(ex) && c[2] === Math.floor(ez) ? 9 : 0; open.push([turn - c[1] * 0.25 + own, [c[0] + B.x, c[1] + B.y, c[2] + B.z]]);
+    }
     open.sort((p, q) => p[0] - q[0]);
-    if (open.length && (await hew(b, open[0][1], 60, true))) { blind = new Set(); }
-    else if (open.length) blind.add(open[0][2]);
-    else { const q = [[-1, 0], [-1, 1], [-1, -1]], to = q.filter(([x, z]) => v[(z + 1) * 3 + x + 1] !== K.B_SAND); blind = new Set(); const g = to.length ? to[t++ % to.length] : [-1, 0]; await center(b, B.x + g[0], B.z + g[1], 0.2); }
+    if (open.length && (await hew(b, open[0][1], 60, true))) { got++; continue; }
+    t++; if (top && t % 4 === 0) { if (got < 6) top = false; got = 0; }
+    const g = (top ? TOP : LOW)[t % 4]; await center(b, B.x + g[0], B.z + g[1], 0.3, 40);
     if (b.st.mode !== 2) return 'fell';
   }
   const o = await look(b, B); b.note = o.blown + ' blown in';
@@ -269,7 +278,7 @@ async function digOut(b, B, shut) {
 const MORE = {
   [K.LL_CINDER]: { water: (p) => (p.water ? 3 : 60), slag: () => 25, keg: (p) => (p.kegs ? 5 : 60) },
   [K.LL_KETTLE]: { wait: () => 0, plug: (p) => (p.stone ? 0 : 25), drain: () => 0 },
-  [K.LL_SANDS]: { shut: () => 0, keg: (p) => (p.kegs ? 5 : 60), night: (p) => Math.max(0, (p.hour < 27500 ? 27500 - p.hour : 0) / 60) },
+  [K.LL_SANDS]: { six: () => 0, shut: () => 0, keg: (p) => (p.kegs ? 5 : 60), night: (p) => Math.max(0, (p.hour < 27500 ? 27500 - p.hour : 0) / 60) },
 };
 function balance(rows, more, quiet) {          // more: other prices; quiet: only say whether the rule holds
   const P = more || MORE; let holds = true; if (!quiet) section('the balance');
@@ -418,8 +427,8 @@ async function wrong() {
     await b.idle(60); await b.cmd(612, 0); await b.cmd(16, B.x, B.y + 2, B.z, K.B_SLATEBRICK); const y = await offer(b, B, 'pot'); check(y.lit, 'and so does a slate brick over the bowl');
   }
   {                                          // Pale Sands: nobody digs it out with every gap open, and sand in a gap is no wall
-    const B = (await towers(b, K.LL_SANDS, 1))[0]; await begin(b, B, [[K.B_LOAM, 20], [K.B_STONE, 1]], {}); let e = await onDune(b, B); b.digs = 110; e = e || (await digOut(b, B, 0)); b.digs = 0;
-    check(/^the sand wins/.test(e), 'Pale Sands: with every gap open the sand comes back as fast as a slate spade takes it (' + b.note + ' while 110 were dug)');
+    const B = (await towers(b, K.LL_SANDS, 1))[0]; await begin(b, B, [[K.B_LOAM, 20], [K.B_STONE, 1]], {}); let e = await onDune(b, B); b.digs = 150; e = e || (await digOut(b, B, 0)); b.digs = 0; const c = await cost(b, B);
+    check(/^the sand wins/.test(e), 'Pale Sands: with every gap open the sand comes back faster than somebody who hurries takes it away (' + b.note + ', ' + b.st.mined + ' dug, ' + c.s.toFixed(0) + ' s' + (e ? '' : ', and the fire burns') + ')');
     const C = (await towers(b, K.LL_SANDS, 2))[1]; await begin(b, C, [], {}); await onDune(b, C); await b.cmd(120, C.x, C.y, C.z, 0, 0); await box(b, C.x + 1, C.y - 4, C.z - 1, C.x + 1, C.y - 1, C.z + 1, 0);
     const n0 = (await look(b, C)).blown; await b.idle(900); const n1 = (await look(b, C)).blown;
     await box(b, C.x + 1, C.y - 4, C.z - 1, C.x + 1, C.y - 1, C.z + 1, 0); for (const [x, z] of GAPS) await b.cmd(16, C.x + x, C.y, C.z + z, K.B_SAND); const n2 = (await look(b, C)).blown; await b.idle(900); const n3 = (await look(b, C)).blown;
@@ -430,7 +439,8 @@ async function wrong() {
   {                                          // wet hands that do not matter; a wind that sand in a gap stops
     const w = await play(mutate('        if (g_wet != 0 || g_time < g_wet_until) { return FM_WET; }\n', ''), 51), B = (await towers(w, K.LL_KETTLE, 1))[0]; await w.cmd(3, 6000); await ground(w, B.x - 9, B.z - 8); await until(w, B, (o) => o.jl >= 0 && o.jl < 60, 1500);
     await bag(w, [], { pot: true }); await w.cmd(612, 700); control((await w.cmd(604, B.mx, B.mz))[1] === 1, 'hands that may be wet');
-    const q = await play(mutate('return v == 0 || falls(v); }\nfn sl_wind_tick', 'return v == 0; }\nfn sl_wind_tick'), 51), C = (await towers(q, K.LL_SANDS, 1))[0]; await q.cmd(3, 6000); await ground(q, C.x - 10, C.z - 14); await q.cmd(120, C.x, C.y, C.z, 0, 0); await q.idle(20);
+    const h = await play(mutate('sl_wd = SL_WIND - SL_DRAW * o;', 'sl_wd = 6;'), 51), H = (await towers(h, K.LL_SANDS, 1))[0]; await begin(h, H, [[K.B_LOAM, 20], [K.B_STONE, 1]], {}); h.digs = 130; const u = (await onDune(h, H)) || (await digOut(h, H, 6)); control(/^the sand wins/.test(u), 'a wind that blows through six gaps as hard as through twelve (' + h.note + ')');
+    const q = await play(mutate('return v == 0 || falls(v); }', 'return v == 0; }'), 51), C = (await towers(q, K.LL_SANDS, 1))[0]; await q.cmd(3, 6000); await ground(q, C.x - 10, C.z - 14); await q.cmd(120, C.x, C.y, C.z, 0, 0); await q.idle(20);
     for (const [x, z] of GAPS) await q.cmd(16, C.x + x, C.y, C.z + z, K.B_SAND); await box(q, C.x + 1, C.y - 4, C.z - 1, C.x + 1, C.y - 1, C.z + 1, 0); const n0 = (await look(q, C)).blown; await q.idle(700); control((await look(q, C)).blown - n0 <= 1, 'a wind that loose sand in the gaps holds');
   }
   const c = await play(mutate('    if (!lk_soft(v) || (v < 64 &&', '    if (v >= 0 || (v < 64 &&'), 51), C = (await towers(c, K.LL_KETTLE, 1))[0];
@@ -498,7 +508,14 @@ async function uses() {
     const gift = async (c) => { const B = (await towers(c, K.LL_CINDER, 1))[0]; await ground(c, B.x + 5, B.z - 3); const r = await offer(c, B, 'slag'); await c.idle(90); const e = await c.cmd(146, B.mx, B.mz); return { B, r, code: e[4], lit: e[0] }; };
     const g = await gift(b), B = g.B, o = await look(b, B); await b.cmd(16, B.x + 1, B.y, B.z, K.B_WATER); await b.cmd(16, B.x - 1, B.y, B.z, K.B_WATER); await b.idle(500); const q = await b.cmd(146, B.mx, B.mz), p = await look(b, B);
     check(g.r.lit && g.lit === 1 && g.code === 0 && o.m === K.FM_GIFT && q[4] !== 0 && p.cells === 0, 'a tower lit with slag has no gift at its foot (' + g.code + ', ' + o.cells + ' slag) until the rim is cooled (' + q[4] + ', ' + p.cells + ')');
-    if (want('controls')) control((await gift(await play(mutate(' || (ft_k[i] == LL_CINDER && ft_g[i] == 0 && sl_cells(i) > 0)) { return false; }', ') { return false; }'), 61))).code !== 0, 'a gift that does not mind the slag');
+    if (want('controls')) control((await gift(await play(mutate(' || ((fi_es[e] & FI_HOT) != 0 && sl_cells(i) > 0)) { return false; }', ') { return false; }'), 61))).code !== 0, 'a gift that does not mind the slag');
+    // a fire that an older game lit there, its crate not set yet (a world of wave one has none of these places): the slag stands as ever, and the gift comes as it always did. And what a tower lit with slag waits for is kept in the save
+    const older = async (c) => { const h = c.host, T = (await towers(c, K.LL_CINDER, 2))[1]; await ground(c, T.x + 5, T.z - 3); await c.cmd(609, T.mx, T.mz); for (const [dx, dy, dz] of [[1, 0, -3], [-1, 0, -3]]) await c.cmd(16, T.x + dx, T.foot + dy, T.z + dz, 0); await c.cmd(618, T.mx, T.mz, 8); await c.idle(60); void h; const o = await look(c, T), e = await c.cmd(146, T.mx, T.mz); return { cells: o.cells, code: e[4] }; };
+    const old = await older(b); check(old.cells >= 8 && old.code !== 0, 'a fire of the Cinderlands that an older game had lit, with no crate yet, gets its gift with the slag still round its bowl (' + old.cells + ' slag, place ' + old.code + ')');
+    if (want('controls')) { const q = await older(await play(mutate('(fi_es[e] & FI_HOT) != 0 && sl_cells(i) > 0', 'ft_k[i] == LL_CINDER && ft_g[i] == 0 && sl_cells(i) > 0'), 61)); control(q.cells >= 8 && q.code === 0, 'the rule before this one, which let every such fire wait'); }
+    const host = new Host(), w = await play(CART, 63, host), W = await gift(w); const bits = (await w.cmd(618, W.B.mx, W.B.mz, -1))[0]; await w.cmd(17); await w.idle(40); await w.flush();
+    const z = new Bot(M, host, K); await z.boot(CART, { ops: OPS, seed: 64 }); await z.toTitle(); await z.idle(5); await z.press(BTN.A, 30); await z.cmd(88); await ground(z, W.B.x + 5, W.B.z - 3); await z.idle(60); const back = (await z.cmd(618, W.B.mx, W.B.mz, -1))[0], y = await z.cmd(146, W.B.mx, W.B.mz);
+    check((bits & K.FI_HOT) !== 0 && (back & K.FI_HOT) !== 0 && y[4] === 0, 'a tower lit with slag still waits after the game was closed and begun again (' + bits + ', ' + back + ', ' + y[4] + ')');
   }
   {                                          // the order for black powder: eight ash, then the slag
     const B = (await towers(b, K.LL_CINDER, 1))[0]; await ground(b, B.x + 5, B.z - 3); await bag(b, [[K.I_BUCKET, 1]], {}); await b.cmd(615, 8); const r = await b.cmd(616, K.B_SLAG), p = await b.cmd(615, 3), q = await b.cmd(616, K.B_SLAG); void p;
