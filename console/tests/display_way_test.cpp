@@ -232,6 +232,7 @@ int main(int argc, char** argv) {
     Driver d;
     d.hang_on = argv[3]; d.stop = Driver::kPause;
     if (!most) {
+      ::alarm(120);   // (it outlives the restarts: a program that started itself for ever would hold up the test)
       const int open_on_purpose = ::open("/dev/null", O_RDONLY);   // (what the first program had open: the screen, the pads)
       ::setenv("WAY_TEST_FD", std::to_string(open_on_purpose).c_str(), 1);
     } else {
