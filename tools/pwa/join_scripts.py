@@ -8,8 +8,8 @@ the page names only that one. In web/console/ nothing changes, and every file st
 
 Why: a browser that has kept a page's scripts in their compiled form reads each one on a thread of its pool, and in Chromium on Linux such a thread can wait for the page while the
 page, in the middle of a layout, waits for a font that needs a thread of the same pool. With 46 scripts every thread was taken, and now and then the page stood still for good
-(docs/planning/plan_WEB_RUNTIME.md, "One file for the page"). The smallest pool has three threads: not more than two script files may be on their way while the page has a body to lay
-out. These are app.js and the script of the program (stage_program.py); page_sign.js has run before there is a body, and the offer to install the app comes after the page is loaded.
+(docs/planning/plan_WEB_RUNTIME.md, "One file for the page"). The smallest pool has three threads: not more than two script files should be on their way while the page has a body to lay
+out. That makes it rare, it is no promise: other work of the browser's script engine can hold a thread in the same way. These are app.js and the script of the program (stage_program.py); page_sign.js has run before there is a body, and the offer to install the app comes after the page is loaded.
 
 Joining is only right for files that are closed in themselves, and this step does not hope for it: every file must be one function that is called at once and has its strict mode
 inside, or one value for window.NAME, and must not ask for its own tag. Anything else stops the staging with the name of the file. A file that throws does not take the ones after it
