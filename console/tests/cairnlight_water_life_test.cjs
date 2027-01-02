@@ -142,7 +142,7 @@ fn wa_z(i: i64) -> i64 { return (hash(i, 4) % 900 - 450) * 8 - (i % 4) * 8000000
   },
   async rings() {
     const walk = { ticks: 1300, at: { 0: 'wl_river();', 200: 'tracen(rg_n);', 330: 'tracen(rg_n);', 460: 'tracen(rg_n);', 600: 'tracen(rg_n);', 640: 'wl_put(wl_x, LL_SEA + 1, wl_z - 2);', 700: 'tracen(rg_n); drop_out(B_STONE, 1, wl_x, LL_SEA + 4, wl_z + 6);', 800: 'tracen(rg_n);',
-      1290: 'let mut n: i64 = 0; for (let mut i: i64 = 0; i < 6; i += 1) { n += gl_wat[259 + i * 4] as i64; } tracen(n); tracen(frame() < gl_rg ? 1 : 0);' },
+      1290: 'tracen(gl_live); tracen(gl_box.x < 90.0 ? 1 : 0);' },
       every: 'if (wl_n < 200) { wl_put(wl_x, LL_SEA + 2, wl_z - 2); } else if (wl_n < 470) { if (wl_n == 210) { wl_put(wl_x, LL_SEA, wl_z); } } else if (wl_n < 600) { g_px = wl_x * 256 + (wl_n - 470) * 14; g_pz = wl_z * 256 + 128; g_py = LL_SEA * 256; player_place(); } else if (wl_n > 640) { g_it_hold[0] = 90; }' };
     const r = await play(REAL, walk);
     console.log('     rings so far on land, in the water, standing, wading, on land, after the fall; left at the end: ' + r);
@@ -161,7 +161,7 @@ fn wa_z(i: i64) -> i64 { return (hash(i, 4) % 900 - 450) * 8 - (i % 4) * 8000000
     check(r.join() === '0,100,0,0', 'sleet: its rings come with it, and not for somebody under a roof (' + r + ')');
     // what the sleet alone draws, picture by picture; how well that lies on itself when it is moved by 4 to 40 pixels (half a block to five)
     const grid = async (w) => {
-      const t = [100, 131, 177, 240], a = await maps(mini(w, 'gl_rain = 1.0;'), t), b = await maps(mini(w, ''), t); let sum = 0, px = 0;
+      const t = [100, 131, 177, 240], a = await maps(mini(w, 'gl_rain = 1.0; gl_live = 1;'), t), b = await maps(mini(w, ''), t); let sum = 0, px = 0;
       for (let k = 0; k < t.length; k++) {
         const f = new Float64Array(23040); let m = 0, v = 0; for (let i = 0; i < 23040; i++) { f[i] = Math.abs(a[k].lp[i] - b[k].lp[i]) > 2 ? 1 : 0; m += f[i] / 23040; px += f[i]; } for (const q of f) v += (q - m) * (q - m) / 23040;
         let best = 0; for (let dx = 0; dx <= 40; dx++) for (let dy = -40; dy <= 40; dy++) { if (dx * dx + dy * dy < 25) continue; let s = 0, n = 0; for (let y = Math.max(0, -dy); y < Math.min(144, 144 - dy); y += 2) for (let x = 0; x < 160 - dx; x += 2) { s += (f[y * 160 + x] - m) * (f[(y + dy) * 160 + x + dx] - m); n++; } best = Math.max(best, s / n / v); }
@@ -176,7 +176,7 @@ fn wa_z(i: i64) -> i64 { return (hash(i, 4) % 900 - 450) * 8 - (i % 4) * 8000000
   async wake() {
     // from above, the boat in the middle of the picture (pixel 80, 72), its bow up the picture (toward -z)
     const call = 'water_waves(x * 0.125 + 300.0, y * 0.125 + 40.0, vec3(x * 0.125 - 10.0, 0.0 - 0.7, y * 0.125 - 9.0), 1.0)';
-    const t = [50, 90], a = await maps(mini(WAVES, 'gl_bw = 1.0; gl_bs = 0.0; gl_bc = 0.0 - 1.0;', call), t), b = await maps(mini(WAVES, '', call), t), z = await maps(mini(WAVES, 'gl_bw = 0.0;', call), t);
+    const t = [50, 90], a = await maps(mini(WAVES, 'gl_live = 1; gl_bw = 1.0; gl_bs = 0.0; gl_bc = 0.0 - 1.0;', call), t), b = await maps(mini(WAVES, '', call), t), z = await maps(mini(WAVES, 'gl_live = 1; gl_bw = 0.0;', call), t);
     const n = { ahead: 0, left: 0, right: 0, out: 0 };
     for (let k = 0; k < t.length; k++) for (let y = 0; y < 144; y++) for (let x = 0; x < 160; x++) {
       const i = y * 160 + x; if (a[k].lp[i] === b[k].lp[i] && a[k].fb[i] === b[k].fb[i]) continue;

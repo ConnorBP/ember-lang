@@ -4308,9 +4308,11 @@ Open points: `TODO.md`, "Cairnlight: what one hears, and who lives there".
 ## Cairnlight: Water That Lives (2027-01-01)
 The owner loved the new water and wished for more life in it (`feat/ll-water`). Rivers drift along their bed, rings spread where something happens, a rowed boat draws its wake.
 - **A river needs a rule, not a slope.** All water of the Long Land stands at one height, so nothing in the land says which way a river runs. Any order of the marches will do, as long as it is one order for all: then no meeting of rivers swallows or makes water. The fire farther east on the left gives one that can be said in a sentence and even helps: rivers run south.
-- **Lesson about flowing patterns:** pushing a pattern along a bending way tears it. Looking upstream for a few seconds, beginning anew, and letting two such looks take over from each other does not, and where the run is 0 it is the still water to the pixel. The seam at a river's mouth was not repaired, it cannot arise.
+- **Lesson about flowing patterns:** pushing a pattern along a bending way tears it. Looking upstream for a few seconds and beginning anew does not, if the ripples lie down round that moment, and where the run is 0 it is the still water to the pixel. The seam at a river's mouth was not repaired, it cannot arise.
 - **Lesson about the size of the text:** the first version did the same with 12,600 bytes; 6,000 were allowed. Asking the rule of the land for its own border instead of working it out again made it a third as long and ten times as exact (from 86 to 99.6 of 100 steps on water).
-- **Lesson about rings:** a list with a bit for every square they reach was quicker to draw and twice as long to write. Six rings and one comparison each are enough.
+- **Lesson about rings:** a list with a bit for every square they reach was quicker to draw and twice as long to write. Six rings and one box round them all are enough.
+- **Lesson about the chip:** two looks that fade into each other cost 1.7 ms a picture, one look with a calm band is as good and cost half of one. What paid for the rest was asking the sun's shadow in one place for land and water, and the ground under the water only near by.
+- **Lesson about measuring:** how long the chip builds a program is measured with one program a start. In a cart with four to six of them one took 20 to 29 s, another one each time; alone they all take 6.
 - **Next:** drops in the air and mist over the water, with the weather.
 
 Open points: `TODO.md`, "Cairnlight: water that lives".
