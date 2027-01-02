@@ -224,8 +224,8 @@ async function numbersSection() {
     if (thing !== (id >= 128 && id <= 146)) bad.push('is_thing ' + id);
     if (thing && (pic.every((c) => c === pic[0]) || e[64] + 400 < 8 || e[69] === 1)) bad.push('picture, name or placeable ' + id);
     if (thing && e[67] !== 2 + id - 80) bad.push('texture ' + id);
-    if (id >= 53 && id <= 66 && pic.some((c) => c !== 0)) bad.push('53 to 66 still have a picture: ' + id);
-    if (id >= 48 && id <= 52 && (pic.every((c) => c === pic[0]) || thing || e[69] !== 1)) bad.push('a belt or the spout without a picture, or not to be placed: ' + id);
+    if (id >= 61 && id <= 66 && pic.some((c) => c !== 0)) bad.push('61 to 66 still have a picture: ' + id);
+    if (id >= 48 && id <= 60 && (pic.every((c) => c === pic[0]) || thing || e[69] !== 1)) bad.push('a belt, the spout or a part of a cord without a picture, or not to be placed: ' + id);
     old.push(e);
   }
   check(bad.length === 0, 'names, uses, pictures and is_thing for 1 to 147 (' + bad.slice(0, 5).join('; ') + ')');
@@ -494,7 +494,7 @@ async function damagedSection() {
   };
   const a = await run1(CART, false); check(a.opened === 30 && (a.bits & 4) !== 0 && a.hand === 0 && a.had === a.now && a.had === 1150, 'a damaged region beside the base: all ' + a.opened + ' crates of the base work, nothing is left in hand, all is there after a battery that dies (' + JSON.stringify(a) + ')');
   if (!QUICK) { const b = await run1(CART, true); check(b.stuck >= 12 && b.stuck <= 17 && b.msg === K.M_ST_SICK && b.opened === 30 && b.hand === b.stuck && b.had === b.now, 'crates in the damaged land itself: ' + b.stuck + ' work (they stay in the block), then it says so, and the base goes on working (' + JSON.stringify(b) + ')'); }
-  const c = await run1(mutate(CART, 'let un: i64 = s == 3 ? vox_unsaved(x, z) : 0;', 'let un: i64 = s == 3 && vox_saved() != 0 ? 1 << 40 : 0;'), false); control(c.opened < 30 || c.hand > 0, 'all the land asked for at once, not the one place (' + JSON.stringify(c) + ')');
+  const c = await run1(mutate(CART, 'let un = s == 3 ? vox_unsaved(x, z) : 0;', 'let un: i64 = s == 3 && vox_saved() != 0 ? 1 << 40 : 0;'), false); control(c.opened < 30 || c.hand > 0, 'all the land asked for at once, not the one place (' + JSON.stringify(c) + ')');
 }
 
 // ================================================================ what the block holds besides crates

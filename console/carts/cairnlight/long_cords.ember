@@ -1,0 +1,386 @@
+// THE LONG LAND, package ll-cords: cords (53 still, 54 pulled), plates (55, 56), pulls (57, 58), the lift (59), the dusk eye (60). plan_LONG_LAND.md 5.5. Hangs in the game through long_hooks.ember.
+// A NET is what hangs together, side to side, of cords, plates, pulls and dusk eyes, 48 cells at most. It is pulled while one of its SOURCES is: a pull that was pulled (all pulls on one cord move together, so a room has a
+// pull at each end), a plate something stands on (you, a creature, goods), a dusk eye by night. What lies beside any cell of it HEARS it (cd_tell): lamps, doors, shutters, points, stops, belts, spouts, lifts do as long as it is
+// pulled, kegs, bells and sluice plugs in the moment it is pulled. No gates and no memory: of two nets beside one door the one that is pulled counts.
+//
+// WHERE THE TRUTH IS. The number of a source's block is its state, and the land keeps it; the numbers of the cords are only the picture, and so is all that was told. So nothing about a net is in the save: each source is marked by a
+// thing of the land (kind 51, as the spouts are), and when one comes within 52 blocks (cd_scan) its net is looked through once and everybody is told again. A half told net after a battery that died, a net of which one half is in
+// another file, one that slept: all the same case. A net of which a part is not made yet is left as it is and asked again later. A pulled cord without a source (the other file was older) is found by the look for lost blazes (long_kegs.ember).
+// THE WORK. One net at a time: looked through in one tick (cd_flood, 21,000 units for 48 cells), then told 12 cells a tick (cd_run, 15,000), so that one sees the pull run; the others wait in cd_q, what the player did goes first. At rest: a look every
+// 32 ticks for sources, and the plates near by every four. Nothing a cord does can pull its own cord for ever: a plate feels no block (no lift, no sand, no crate), only who has his middle on it, and a lift that sets out takes
+// whoever stands on its edge to its middle or puts him off it. What is left is somebody who walks, and goods on a belt that runs over a plate; a plate holds its pull for 40 ticks, so that is one look in 40 ticks.
+//
+// THE LIFT is a block that climbs along the cord beside it, a block every 8 ticks: up while it is pulled, down when it is let go, as far as cells of a net go on beside it. It moves with two vox_set in one column, so one file of the land
+// has it once, always. It takes with it who and what is on it (bodies, a load, a bundle as two entries of one block (st_move), a good in hand of the belts), and first asks whether all of them have room there; if not, or if anybody or
+// anything is under it on the way down, it stands and asks again after 16 to 40 ticks. So nobody is ever put into a block and nothing is run over. After a load who was on a lift is put onto it again (cd_lands): the land may be a moment newer than the block.
+// Goods: a belt that ends at a plate or a lift puts its good there, and a belt that leads away from there takes it on (long_belts.ember be_on, be_off).
+
+const B_CORD: i64 = 53; const B_PLATE: i64 = 55; const B_PULL: i64 = 57; const B_LIFT: i64 = 59; const B_EYE: i64 = 60;
+const K_PULL: i64 = 51;
+const CD_MAX: i64 = 48;                  // cells of a net
+const CD_HOLD: i64 = 40;                 // ticks a plate stays down after the last one has left it
+const M_CORD_LONG: i64 = 48;
+// what hears a net, by block: a bit each, 0 to 63 and 64 to 127
+const CD_LO: i64 = (1 << B_LAMP) | (1 << B_LAMP_OUT) | (1 << B_DOOR) | (1 << B_SHUTTER) | (1 << B_SLUICE) | (31 << B_BELT) | (1 << B_LIFT);
+const CD_HI: i64 = (2047 << (B_DOOR_1 - 64)) | (2047 << (B_SHUTTER_1 - 64)) | (511 << (B_TRACK - 64)) | (1 << (B_KEG - 64)) | (1 << (B_BELL - 64));
+// A cell is one number (gd_key: y in bits 0 to 6, z in 7 to 34, x above). Its six neighbours: what is added, and the bits it may change
+const CD_D: i64[6] = [1 << 35, 0 - (1 << 35), 1, 0 - 1, 128, 0 - 128];
+const CD_M: i64[6] = [268435455 << 35, 268435455 << 35, 127, 127, 268435455 << 7, 268435455 << 7];
+
+global cd_c: i64[49]; global cd_n: i64 = 0; global cd_i: i64 = 0;          // the net in work: its cells, the nearest to where it was pulled first; those before cd_i are told
+global cd_s: bool = false; global cd_p: bool = false; global cd_fr: bool = false; global cd_b: i64 = 0;          // is it pulled; what cd_flood found; was it pulled just now (and not only looked at again); how many lamps may still change in this tick
+global cd_m: i64[256]; global cd_mt: i64[256]; global cd_mk: i64 = 0;          // the cells the last look has seen: a table, and the number of the look that wrote a row
+global cd_q: i64[64]; global cd_qf: i64[64]; global cd_qn: i64 = 0;          // cells to be looked at; 1 pulled just now, 2 it goes first, 4 a door somebody stands in: later
+global cd_k: i64[64]; global cd_kt: i64[64]; global cd_kp: i64[64]; global cd_kn: i64 = 0; global cd_pn: i64 = 0; global cd_look: bool = true;          // the sources near you (0: ask again), the tick something stood on it last, whether its net was pulled at the last look; how many are plates; look for them at once
+global cd_night: bool = false;
+global cd_hk: i64[128]; global cd_hn: i64 = 0;          // belts, spouts and track beside a pulled cord
+global cd_lk: i64[16]; global cd_ls: i64[16]; global cd_lt: i64[16]; global cd_lw: i64[16]; global cd_ln: i64 = 0;          // lifts on their way: cell (0: none), up (1) or down (-1), the tick of the next step, how often it had to wait
+global cd_rb: i64[48]; global cd_rn: i64 = 0;
+global cd_bk: i64 = 0; global cd_bt: i64 = 0;          // the bell rung last
+global cd_fix: bool = true;
+
+fn cd_v(k: i64) -> i64 { return vox_get(gd_kx(k), k & 127, gd_kz(k)); }
+fn cd_set(k: i64, v: i64) { vox_set(gd_kx(k), k & 127, gd_kz(k), v); }
+fn cd_at(k: i64, d: i64) -> i64 { let m = CD_M[d]; return (k & ~m) | ((k + CD_D[d]) & m); }
+fn cd_is(id: i64) -> bool { return id >= B_CORD && id <= B_EYE; }
+fn cd_net(v: i64) -> bool { return cd_is(v) && v != B_LIFT; }
+fn cd_hears(v: i64) -> bool { return v > 0 && v < 128 && (((v < 64 ? CD_LO : CD_HI) >> (v & 63)) & 1) != 0; }
+fn cd_on(v: i64) -> bool { return v == B_CORD + 1 || v == B_PLATE + 1 || v == B_PULL + 1 || (v == B_EYE && cd_night); }
+fn cd_any(k: i64) -> bool {          // is a net beside this cell pulled? A cord shows it, a source only its own state: of those near the last look is kept (cd_kp)
+    for (let mut d = 0; d < 6; d += 1) {
+        let e = cd_at(k, d); let v = cd_v(e); if (cd_on(v)) { return true; }
+        for (let mut i = 0; i < cd_kn && v >= B_PLATE && cd_net(v); i += 1) { if (cd_k[i] == e && cd_kp[i] != 0) { return true; } }
+    }
+    return false;
+}
+fn cd_far(k: i64) -> i64 { return max(abs(gd_kx(k) - (g_px >> 8)), abs(gd_kz(k) - (g_pz >> 8))); }
+fn cd_tone(k: i64, w: i64, v: i64, a: i64, b: i64, ms: i64) { let l = v - (cd_far(k) >> 1); if (l > 0) { voice(w, min(l, 12)); tone(a, b, ms); } }          // (quieter with every two blocks)
+
+// ---- a net ----
+fn cd_seen(k: i64, add: bool) -> bool {          // has this look seen the cell? (add: it has now)
+    let mut h = gd_hash(k) & 255; while (cd_mt[h] == cd_mk) { if (cd_m[h] == k) { return true; } h = (h + 1) & 255; }
+    if (add) { cd_mt[h] = cd_mk; cd_m[h] = k; }
+    return false;
+}
+fn cd_flood(k0: i64) -> bool {          // the net round a cell (also one that is no cord yet), 49 cells at most; false: a part of its land is not here
+    cd_mk += 1; cd_p = false; cd_n = 1; cd_i = 49; cd_c[0] = k0; cd_seen(k0, true);
+    for (let mut i = 0; i < cd_n; i += 1) {
+        let k = cd_c[i]; let u = cd_v(k); if (u > B_PLATE && cd_on(u)) { cd_p = true; }
+        for (let mut d = 0; d < 6; d += 1) {
+            let e = cd_at(k, d); let v = cd_v(e); if (v < 0) { return false; }
+            if (cd_net(v) && cd_n <= CD_MAX) { if (!cd_seen(e, true)) { cd_c[cd_n] = e; cd_n += 1; } }
+        }
+    }
+    return true;
+}
+fn cd_ask(k: i64, f: i64) {
+    for (let mut j = 0; j < cd_qn; j += 1) { if (cd_q[j] == k) { cd_qf[j] = cd_qf[j] | f; return; } }
+    if (cd_qn < 64) { cd_q[cd_qn] = k; cd_qf[cd_qn] = f; cd_qn += 1; }
+}
+fn cd_drop(j: i64) { cd_qn -= 1; cd_q[j] = cd_q[cd_qn]; cd_qf[j] = cd_qf[cd_qn]; }
+fn cd_stop(k: i64) -> bool { if (cd_i < cd_n) { cd_ask(cd_c[0], cd_fr ? 3 : 2); } let here = cd_flood(k); cd_i = cd_n; return here; }          // (a look out of turn: the net in work begins anew)
+fn cd_next() {
+    let mut j = 0 - 1; let least = (g_play_t & 7) == 3 ? 8 : 4; for (let mut i = 0; i < cd_qn; i += 1) { if (cd_qf[i] < least && (j < 0 || cd_qf[i] > 1)) { j = i; } }
+    if (j < 0) { return; }
+    let k = cd_q[j]; cd_fr = (cd_qf[j] & 1) != 0; cd_drop(j); let v = cd_v(k);
+    if (is_swing(v)) { if (is_open(v) != cd_any(k)) { cd_door(k, v); } return; }
+    if (!cd_net(v)) {          // there was a cord here: what lies round it asks its own nets, and what has none left is let go
+        cd_s = false; cd_fr = false;
+        for (let mut d = 0; d < 6 && v >= 0; d += 1) { let e = cd_at(k, d); let w = cd_v(e); if (cd_net(w)) { cd_ask(e, 0); } else if (!cd_any(e)) { cd_hold(e, false); if (cd_hears(w)) { cd_tell(e, w); } } }
+        return;
+    }
+    let here = cd_flood(k);
+    for (let mut i = cd_qn - 1; i >= 0; i -= 1) { if (cd_seen(cd_q[i], false)) { cd_fr = cd_fr || (cd_qf[i] & 1) != 0; cd_drop(i); } }          // (whoever waits for the same net has his answer)
+    if (!here) { cd_n = 0; for (let mut i = 0; i < cd_kn; i += 1) { if (cd_seen(cd_k[i], false)) { cd_k[i] = 0; } } return; }
+    cd_s = cd_p && cd_n <= CD_MAX; cd_n = min(cd_n, CD_MAX); cd_i = 0; for (let mut i = 0; i < cd_kn; i += 1) { if (cd_seen(cd_k[i], false)) { cd_kp[i] = cd_s ? 1 : 0; } }          // (one that is too long can only come from two files of different age: it is still)
+}
+fn cd_run() {
+    cd_b = 3;
+    for (let mut j = 0; j < 12 && cd_i < cd_n; j += 1) {
+        let k = cd_c[cd_i]; let v = cd_v(k); let to = cd_s ? B_CORD + 1 : B_CORD; if (v < B_PLATE && v != to) { cd_set(k, to); }
+        for (let mut d = 0; d < 6 && cd_net(v); d += 1) { let e = cd_at(k, d); let w = cd_v(e); if (cd_hears(w)) { cd_tell(e, w); } }
+        if (cd_b <= 0) { return; }          // (light is dear: three lamps a tick, and this cell once more)
+        cd_i += 1;
+    }
+}
+
+// ---- what hears it ----
+fn cd_tell(k: i64, v: i64) {          // again and again is the same as once
+    if (!cd_s && cd_any(k)) { return; }          // (another cord, or another cell of this one, still holds it)
+    let x = gd_kx(k); let y = k & 127; let z = gd_kz(k);
+    if (v == B_LAMP_OUT || v == B_LAMP) {
+        if ((v == B_LAMP) == cd_s) { return; } if (cd_s) { st_light(FK_LAMP, x, y, z, 0); }          // (a lamp that is out keeps its thing in the land; where that holds no more it burns without one)
+        cd_set(k, cd_s ? B_LAMP : B_LAMP_OUT); cd_b -= 1;
+    }
+    else if (is_swing(v)) { if (is_open(v) != cd_s) { cd_door(k, v); } }
+    else if (v == B_LIFT) { cd_lift(k, cd_s ? 1 : 0 - 1); }
+    else if (is_belt(v) || v == B_SPOUT || tk_is(v)) {
+        cd_hold(k, cd_s); if (v == TK_STOP && cd_s) { cd_send(ct_on_piece(x, y, z), x, y, z); }
+        if (tk_point(v) && (v == TK_P1) != cd_s) { cd_set(k, cd_s ? TK_P1 : TK_P0); cd_tone(k, 4, 5, 260, 120, 50); }
+    }
+    else if (!cd_s || !cd_fr) { return; }          // (the rest hears only the moment of a pull)
+    else if (v == B_KEG) { if (!keg_light(x, y, z)) { lk_queue(x, y, z); } }
+    else if (v == B_SLUICE) { cd_set(k, B_AIR); }
+    else if (cd_bk != k || g_play_t - cd_bt > 20) {          // a bell (beside two cells of a net it is rung once); its note is that of the block under it
+        cd_bk = k; cd_bt = g_play_t; let at: u8[] = "GMSV]es~"; let n = (at[max(cd_v(k - 1), 0) & 7] as i64) * 9 - 250;
+        cd_tone(k, 1, 36, n, n - 5, 800); if (!ob_bell(x, y, z) && !ck_on) { ct_call(x, y, z); }
+    }
+}
+fn cd_send(c: i64, x: i64, y: i64, z: i64) {          // the cart in a stop goes on, or back where the line ends there
+    let a = thing_get(c, 4); let eo = (a >> 16) & 3; if (c == 0 || ((a >> 20) & 1) != 0) { return; }
+    thing_set(c, 4, ct_can_go(x, y, z, eo) ? a & ~(1 << 22) : ct_pack(CT_LEN - 1 - (a & 65535), eo, (a >> 18) & 3, ((a >> 20) & 9) ^ 8)); thing_set(c, 5, max(thing_get(c, 5), 1600));
+}
+fn cd_door(k: i64, v: i64) { if (swing_to(gd_kx(k), k & 127, gd_kz(k))) { cd_tone(k, 2, 6, is_open(v) ? 260 : 180, is_open(v) ? 170 : 300, 55); } else { cd_ask(k, 4); } }          // (somebody stands in it: once more every eight ticks)
+fn cd_hold(k: i64, on: bool) {          // this belt, spout or piece of track stands, or runs again
+    let mut i = 0; while (i < cd_hn && cd_hk[i] != k) { i += 1; }
+    if (on == (i < cd_hn) || cd_hn == 128 && on) { return; }
+    if (on) { cd_hk[cd_hn] = k; cd_hn += 1; return; }
+    cd_hn -= 1; cd_hk[i] = cd_hk[cd_hn]; let g = gd_find(gd_kx(k), (k & 127) + 1, gd_kz(k)); if (g >= 0) { gd_off(g); gd_at(g, 0); }          // (what lies on it goes on at once)
+}
+fn cd_held(x: i64, y: i64, z: i64) -> bool { let k = gd_key(x, y, z); for (let mut i = 0; i < cd_hn; i += 1) { if (cd_hk[i] == k) { return true; } } return false; }          // (asked only while cd_hn is not 0)
+
+// ---- the sources ----
+fn cd_scan() {          // which are near; one that is new here has its net looked at, one whose block is gone goes
+    let night = night_level() >= 4; let dusk = night != cd_night; cd_night = night; cd_look = false;
+    let n = min(thing_near(g_px >> 8, g_pz >> 8, 52, K_PULL), 64); let mut ks: i64[64]; let mut ts: i64[64]; let mut ps: i64[64]; let mut m = 0; cd_pn = 0;
+    for (let mut i = 0; i < n; i += 1) {
+        let t = thing_nth(i); let k = gd_key(thing_get(t, 1), thing_get(t, 2), thing_get(t, 3)); let v = cd_v(k); let plate = v == B_PLATE || v == B_PLATE + 1;
+        if (v < 0) { continue; }
+        if (!cd_net(v) || v < B_PLATE) { thing_del(t); continue; }
+        let mut j = 0; while (j < cd_kn && cd_k[j] != k) { j += 1; }
+        ks[m] = k; ps[m] = j < cd_kn ? cd_kp[j] : 0; ts[m] = j < cd_kn ? cd_kt[j] : (plate && v != B_PLATE ? g_play_t : 0 - CD_HOLD); m += 1; if (plate) { cd_pn += 1; }
+        if (j == cd_kn) { cd_ask(k, 0); } else if (dusk && v == B_EYE) { cd_ask(k, night ? 1 : 0); cd_tone(k, 1, 4, night ? 440 : 330, night ? 330 : 440, 260); }
+    }
+    for (let mut i = 0; i < m; i += 1) { cd_k[i] = ks[i]; cd_kt[i] = ts[i]; cd_kp[i] = ps[i]; }
+    cd_kn = m;
+    if (cd_hn > 0) { let k = cd_hk[(g_play_t >> 5) % cd_hn]; if (cd_far(k) > 110) { cd_hold(k, false); } }          // (what was left behind is forgotten)
+}
+fn cd_lies(x: i64, y: i64, z: i64) -> bool {          // do goods lie in this cell: a good of the belts, a bundle, a load
+    let u = st_find(ST_BD, ST_F, x, y, z); return gd_find(x, y, z) >= 0 || (u >= 0 ? g_bd_on[u - ST_BD] == 1 : st_at(K_BUNDLE, x, y, z) != 0) || ld_at(x, y, z) != 0;
+}
+fn cd_plates() {          // every four ticks who stands on them, with his middle; every 16 what lies on them
+    cd_rn = 0;
+    for (let mut b = 0; b < 48; b += 1) { let v = body_get(b, 6); if ((v == B_PLATE || v == B_PLATE + 1) && body_get(b, 7) != 0) { if (cd_size(b) != 0) { cd_rb[cd_rn] = gd_key(body_get(b, 0) >> 8, (body_get(b, 1) - 1) >> 8, body_get(b, 2) >> 8); cd_rn += 1; } } }
+    for (let mut i = 0; i < cd_kn; i += 1) {
+        let k = cd_k[i]; let v = cd_v(k); if (k == 0 || (v != B_PLATE && v != B_PLATE + 1)) { continue; }
+        let mut on = false; for (let mut j = 0; j < cd_rn; j += 1) { on = on || cd_rb[j] == k; }
+        if (on || (((g_play_t >> 2) + i) & 3) == 0 && cd_lies(gd_kx(k), (k & 127) + 1, gd_kz(k))) { cd_kt[i] = g_play_t; }
+        let to = g_play_t - cd_kt[i] < CD_HOLD ? B_PLATE + 1 : B_PLATE;
+        if (to != v) { cd_set(k, to); cd_ask(k, to > v ? 3 : 2); cd_tone(k, 4, 5, to > v ? 150 : 110, to > v ? 90 : 150, 45); }
+    }
+}
+fn cd_use(id: i64, x: i64, y: i64, z: i64) -> bool {          // USE on a pull: this one and all others on its cord
+    if (id != B_PULL && id != B_PULL + 1) { return false; }
+    let to = id == B_PULL ? id + 1 : B_PULL; let k = gd_key(x, y, z); cd_stop(k);
+    for (let mut i = 0; i < cd_n; i += 1) { let v = cd_v(cd_c[i]); if (v != to && (v == B_PULL || v == B_PULL + 1)) { cd_set(cd_c[i], to); } }
+    cd_ask(k, to > id ? 3 : 2); cd_tone(k, 4, 6, to > id ? 240 : 150, to > id ? 120 : 260, 60);
+    return true;
+}
+
+// ---- the lift ----
+fn cd_lift(k: i64, s: i64) {
+    let mut j = 0 - 1; for (let mut i = 0; i < 16; i += 1) { if (cd_lk[i] == k) { cd_ls[i] = s; return; } if (cd_lk[i] == 0) { j = i; } }
+    if (j >= 0) { cd_lk[j] = k; cd_ls[j] = s; cd_lt[j] = g_play_t + 9; cd_lw[j] = 1; cd_ln += 1; }
+}
+fn cd_size(b: i64) -> i64 {          // width and height << 12 of who or what moves by itself (bodies of the console); 0: nobody
+    if (b == 0) { return 2 * HW | (BH << 12); }
+    if (b < 16) { return b >= 8 && g_fl_id[b - 8] != 0 ? 230 | (230 << 12) : 0; }
+    if (b < 24) { return g_it_id[b - 16] != 0 ? 100 | (100 << 12) : 0; }
+    if (b < 40) { let k = c_k[b - 24]; return k != 0 ? c_w(k) | (c_h(k) << 12) : 0; }
+    return fw_on != 0 && fw_present(b - 40) ? 130 | (330 << 12) : 0;
+}
+fn cd_bodies(k: i64, lo: i64, hi: i64) -> i64 {          // how many have a part over the column of a cell between two heights (cd_rb); -1: one that is not moved (falling sand, you in a boat or a cart)
+    cd_rn = 0;
+    for (let mut b = 0; b < 48; b += 1) {
+        let s = cd_size(b); if (s == 0) { continue; }
+        let w = 128 + ((s & 4095) >> 1); let y = body_get(b, 1);
+        if (abs(body_get(b, 0) - gd_kx(k) * 256 - 128) >= w || abs(body_get(b, 2) - gd_kz(k) * 256 - 128) >= w || y >= hi || y + (s >> 12) <= lo) { continue; }
+        if ((b >= 8 && b < 16) || (b == 0 && (bt_on || ct_on))) { return 0 - 1; }
+        cd_rb[cd_rn] = b; cd_rn += 1;
+    }
+    return cd_rn;
+}
+// the body b goes as far as that, if it has room there (go: false: is there any?); the eye follows softly (player.ember g_lag)
+fn cd_shift(b: i64, dx: i64, dy: i64, dz: i64, go: bool) -> bool {
+    let s = cd_size(b); let w = (s & 4095) >> 1; let x = body_get(b, 0) + dx; let y = body_get(b, 1) + dy; let z = body_get(b, 2) + dz;
+    if (y + (s >> 12) >= g_wy * 256) { return false; }          // (the top of the world)
+    for (let mut a = (x - w) >> 8; a <= (x + w) >> 8; a += 1) { for (let mut c = (z - w) >> 8; c <= (z + w) >> 8; c += 1) { for (let mut e = y >> 8; e <= (y + (s >> 12) - 1) >> 8; e += 1) { if (!free_cell(a, e, c)) { return false; } } } }
+    if (!go) { return true; }
+    let u = body_get(b, 3); let v = dy != 0 ? 0 : body_get(b, 4); let t = body_get(b, 5); body_set(b, x, y, z); body_vel(b, u, v, t);
+    if (b == 0) { g_px = x; g_py = y; g_pz = z; g_lag -= dy; } else if (b >= 16 && b < 24) { g_it_x[b - 16] = x; g_it_y[b - 16] = y; g_it_z[b - 16] = z; }
+    return true;
+}
+fn cd_toward(b: i64, axis: i64, c: i64) -> i64 {          // how far the body b goes along an axis in a tick: to the middle of the lift in column c, or off it where his own middle is not over it
+    let p = body_get(b, axis) - c * 256 - 128; let w = (cd_size(b) & 4095) >> 1; let l = clamp(abs(p) <= 128 ? max(abs(p) - max(126 - w, 0), 0) : min(abs(p) - 130 - w, 0), 0 - 16, 16); return p > 0 ? 0 - l : l;
+}
+// what lies in a cell goes to the one over or under it (to): a good of the belts, a load, a bundle. false: not now, and nothing was moved
+fn cd_goods(x: i64, y: i64, to: i64, z: i64) -> bool {
+    let g = gd_find(x, y, z); let l = ld_at(x, y, z);
+    if ((g >= 0 && gd_find(x, to, z) >= 0) || (l != 0 && ld_at(x, to, z) != 0) || !cd_bundle(x, y, to, z)) { return false; }
+    if (l != 0) { thing_set(l, 2, to); }
+    if (g >= 0) { gd_off(g); gd_t[g] = g_play_t; gd_go(g, x, to, z, 0); }
+    return true;
+}
+fn cd_bundle(x: i64, y: i64, to: i64, z: i64) -> bool {
+    let mut u = st_find(ST_BD, ST_F, x, y, z);
+    if (u < 0) { if (st_at(K_BUNDLE, x, y, z) == 0) { return true; } u = st_hands(ST_BD, ST_F) > 1 ? st_bundle(x, y, z) : u; if (u < 0) { return false; } }
+    let b = u - ST_BD; if (g_bd_on[b] == 2) { return true; }          // (an entry that says: here lies none any more)
+    let e = st_find(ST_BD, ST_F, x, to, z); let v = e - ST_BD;
+    if (e < 0) { if (st_at(K_BUNDLE, x, to, z) != 0) { return false; } st_move(b, cell(x, to, z)); return g_bd_on[b] == 2 || g_bd_y[b] == to; }
+    if (g_bd_on[v] != 2) { return false; }
+    for (let mut i = b * 48; i < b * 48 + 48; i += 1) { if (g_bd_n[i] > 0) { st_bput(v, g_bd_id[i], g_bd_n[i]); g_bd_n[i] = 0; } }          // back to a cell it left a moment ago: the entry that says so takes it again (two for one cell would delete what the other one put)
+    if (((st_ld >> u) & 1) != 0) { g_bd_on[b] = 2; st_touch(u); } else { st_free(u); }
+    st_place(x, y, z, x, to, z); st_nf = true;
+    return true;
+}
+fn cd_step(k: i64, d: i64) -> bool {          // one block up or down; false: not now
+    let x = gd_kx(k); let y = k & 127; let z = gd_kz(k); let top = (y + 1 + d) * 256; if (!free_cell(x, y + d, z)) { return false; }
+    let n = cd_bodies(k, (y + d) * 256, (y + d + 1) * 256); if (n < 0 || (d < 0 && (n > 0 || cd_lies(x, y - 1, z)))) { return false; }
+    for (let mut i = 0; i < n; i += 1) { if (!cd_shift(cd_rb[i], 0, top - body_get(cd_rb[i], 1), 0, false)) { return false; } }
+    if (!cd_goods(x, y + 1, y + 1 + d, z)) { return false; }
+    cd_set(k + d, B_LIFT); cd_set(k, B_AIR); if (d < 0) { fall_check(x, y + 1, z); cd_bodies(k, top + 256, top + 296); }
+    for (let mut i = 0; i < cd_rn; i += 1) { cd_shift(cd_rb[i], 0, top - body_get(cd_rb[i], 1), 0, true); }          // (who stands on the edge beside it, too, stays there)
+    return true;
+}
+fn cd_lifts() {
+    for (let mut i = 0; i < 16; i += 1) {
+        let k = cd_lk[i]; if (k == 0) { continue; } let mut d = cd_ls[i]; let top = ((k & 127) + 1) * 256; let mut rail = false;
+        if (cd_lw[i] > 0 && cd_lt[i] - g_play_t <= 8) {          // who stands on its edge
+            cd_bodies(k, top, top + 40); for (let mut j = 0; j < cd_rn; j += 1) { let b = cd_rb[j]; let dx = cd_toward(b, 0, gd_kx(k)); let dz = cd_toward(b, 2, gd_kz(k)); if ((dx | dz) != 0) { cd_shift(b, dx, 0, dz, true); } }
+        }
+        if (g_play_t < cd_lt[i]) { continue; }
+        for (let mut q = 0; q < 6; q += 1) { let w = cd_v(cd_at(k, q)); if (w == B_CORD || w == B_CORD + 1) { d = cd_any(k) ? 1 : 0 - 1; } }          // (the cord beside it says which way, if there is one: it may have been let go behind the lift's back)
+        for (let mut q = 0; q < 6; q += 1) { let e = cd_at(k, q); rail = rail || ((q >> 1) != 1 && cd_net(cd_v(e)) && cd_net(cd_v(e + d))); }          // does a cord go on beside it that way?
+        if (!rail || cd_v(k) != B_LIFT) { cd_ln -= 1; cd_lk[i] = 0; if (cd_lw[i] == 0) { cd_tone(k, 4, 5, 90, 60, 90); } continue; }
+        if (cd_step(k, d)) { cd_lk[i] = k + d; cd_lw[i] = 0; cd_lt[i] = g_play_t + 8; cd_tone(k, 3, 3, 96 + (k & 1) * 12, 84, 70); }
+        else { cd_lw[i] = min(cd_lw[i] + 1, 5); cd_lt[i] = g_play_t + 8 * cd_lw[i]; }
+    }
+}
+fn cd_lands() {          // the first tick in a land: whoever was on a lift is on it again (he hangs over it, or stands in it, for it is a step farther than the block says)
+    let k = gd_key(g_px >> 8, g_py >> 8, g_pz >> 8); if (cd_v(k) != B_LIFT && cd_v(k + 1) != B_LIFT && g_ground != 0) { return; }
+    for (let mut e = k - 24; e < k + 24; e += 1) { if (cd_v(e) == B_LIFT) { cd_shift(0, 0, ((e & 127) + 1) * 256 - g_py, 0, true); g_lag = 0; return; } }
+}
+
+// ---- putting one down ----
+// into the ground, the floor or the wall one points at (with the careful button in front of it, like any block): the cell, or NONE
+fn cd_into() -> i64 { let c = hit_cell(); let v = is_none(c) ? 0 : vox_get(px_of(c), py_of(c), pz_of(c)); return !g_force_place && (be_soft(v) || v == B_BOARDS || v == B_BRICKS || v == B_SLATEBRICK) ? c : NONE; }
+fn cd_more(id: i64) -> bool { return !cd_is(id) || (id == B_CORD && !is_none(cd_into())); }          // as long as the button stays down a cord goes on into what one points at; nothing is piled up
+fn cd_may(id: i64, x: i64, y: i64, z: i64) -> bool {
+    if (id != B_LIFT) { cd_stop(gd_key(x, y, z)); if (cd_n > CD_MAX) { say(M_CORD_LONG); return false; } }
+    if (id != B_LIFT && id != B_CORD && thing_put(K_PULL, x, y, z, 0, 0, 0, 0) == 0) { say(M_LAND_FULL); return false; }
+    let v = vox_get(x, y, z); if (v > 0 && !is_water(v) && !be_soft(v) && inv_add_n(v, 1) > 0) { spill(v, 1); }          // (what was built comes back, the ground does not, as with track and belts)
+    wd_form(WD_CORDS); return true;
+}
+fn cd_put(id: i64, k: i64) {          // a block was put down: a part of a net, or something that hears one
+    if (cd_net(id)) { cd_ask(k, 0); cd_look = true; }
+    for (let mut d = 0; d < 6 && cd_hears(id); d += 1) { let e = cd_at(k, d); if (cd_net(cd_v(e))) { cd_ask(e, 0); } }
+}
+fn cd_gone(x: i64, y: i64, z: i64) { let t = st_at(K_PULL, x, y, z); if (t != 0) { thing_del(t); } cd_ask(gd_key(x, y, z), 2); cd_look = true; }          // one is broken or taken back (its block still stands)
+fn cd_blown(x: i64, y: i64, z: i64) {          // a keg took some: what is left round the hole
+    for (let mut i = 0; i < 729; i += 1) { let k = gd_key(x + i / 81 - 4, y + i / 9 % 9 - 4, z + i % 9 - 4); if (cd_net(cd_v(k))) { cd_ask(k, 0); } }
+    for (let mut i = cd_hn - 1; i >= 0; i -= 1) { if (!cd_any(cd_hk[i])) { cd_hold(cd_hk[i], false); } }
+    cd_look = true;
+}
+
+// ---- the hooks ----
+fn cd_hint(n: i64) -> i64 { return fw_row("A CORD TAKES A PULL ALONG.|A LIFT CLIMBS THE CORD BESIDE IT.|A DUSK EYE PULLS ITS CORD AT DUSK.|LAMPS, DOORS, BELTS, KEGS HEAR IT|UP WHILE IT IS PULLED, ELSE DOWN|AND LETS IT GO WHEN THE DAY COMES", n); }          // the help of H_CORD, H_LIFT, H_EYE: three first lines, three second
+fn cd_new() { cd_n = 0; cd_i = 0; cd_qn = 0; cd_kn = 0; cd_pn = 0; cd_look = true; cd_hn = 0; cd_fix = true; cd_ln = 0; for (let mut i = 0; i < 16; i += 1) { cd_lk[i] = 0; } }
+fn cd_tick() {
+    let t = g_play_t;
+    if (cd_fix && st_cover(g_px >> 8, g_pz >> 8)) { cd_fix = false; cd_lands(); }          // (not vox_ready alone: in the first tick it still speaks of the place the title looked at)
+    if ((t & 31) == 21 || cd_look) { cd_scan(); let h = g_inv_n[g_sel] > 0 ? g_inv_id[g_sel] : 0; if (cd_is(h)) { hint_show(h < B_LIFT ? H_CORD : H_LIFT + h - B_LIFT); } }
+    if (cd_pn > 0 && (t & 3) == 2) { cd_plates(); }
+    if (cd_i < cd_n) { cd_run(); } else if (cd_qn > 0) { cd_next(); }
+    if (cd_ln > 0) { cd_lifts(); }
+    if (ct_on || bt_on) { return; }
+    if (g_lag > 0) { g_lag = max(0, g_lag - 32); } else if (cd_ln > 0) { g_lag = min(0, g_lag + 12); }          // (on a lift the eye goes on evenly: 256 in 8 ticks, 20 a tick are player.ember's)
+}
+
+// ---- the pictures: a cord in a lath, the same on every side, so that it joins whatever lies beside it; pulled it glows (its bright texels alone: BF_GLOWTEX) ----
+fn cd_load() {
+    let art: u8[] = r"""
+888db888
+888bd888
+888db888
+bdbdbdbd
+dbdbdbdb
+888db888
+888bd888
+888db888
+888cc888
+888ca888
+888cc888
+ccacccac
+cccaccca
+888cc888
+888ac888
+888cc888
+55555555
+56666665
+56577565
+56766765
+56766765
+56577565
+56666665
+55555555
+33333333
+35555553
+35ccc553
+35c55c53
+35c55c53
+355ccc53
+35555553
+33333333
+bbbbbbbb
+b822228b
+b82dd28b
+b82dd28b
+b823328b
+b823328b
+b822228b
+bbbbbbbb
+bbbbbbbb
+b822228b
+b823328b
+b823328b
+b82cc28b
+b82cc28b
+b822228b
+bbbbbbbb
+56666665
+6b8bb8b6
+6b5bb5b6
+6b8bb8b6
+6b8bb8b6
+6b5bb5b6
+6b8bb8b6
+56666665
+66666666
+57bbbb75
+58bbbb85
+33333333
+33333333
+33333333
+33333333
+33333333
+55555555
+5b6666b5
+56777765
+567cc765
+567cc765
+56777765
+5b6666b5
+55555555
+55555555
+53322335
+5327f235
+527cc725
+527cc725
+5327f235
+53322335
+55555555
+""";          // ten of eight rows: the cord still and pulled, the plate from above free and trodden on, the pull and the pull pulled, the lift from above and its edge, the dusk eye's side and its top
+    let at: u8[] = "WXYcdfgjkl"; for (let mut n = 0; n < 10; n += 1) { let a = len(art) - 720 + n * 72; vox_tex(art[a .. a + 71], at[n] as i64); }          // (the pictures 87, 88, 89, 99, 100, 102, 103, 106, 107, 108)
+    vox_block(B_CORD, 87, 87, 0); vox_block(B_CORD + 1, 88, 88, BF_GLOWTEX); vox_block(B_PLATE, 87, 89, 0); vox_block(B_PLATE + 1, 88, 99, BF_GLOWTEX);
+    vox_block(B_PULL, 100, 100, 0); vox_block(B_PULL + 1, 102, 102, BF_GLOWTEX); vox_block(B_LIFT, 106, 103, BF_SLAB_HIGH); vox_block(B_EYE, 107, 108, BF_GLOWTEX);
+}

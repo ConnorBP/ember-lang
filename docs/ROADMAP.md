@@ -4294,6 +4294,17 @@ Belts and spouts in the Long Land (`feat/ll-belts`, wave 5, the owner's wish): a
 
 Open points: `TODO.md`, "Cairnlight: belts and spouts".
 
+## Cairnlight: Cords (2027-01-01)
+Cords, pulls, plates, the lift and the dusk eye in the Long Land (`feat/ll-cords`, wave 5): a door that opens before one and shuts behind one, lamps that light themselves at nightfall, a lift up the cliff, a line of belts one can stop.
+- **The rule that carries it:** keep the cause, not the effect. The number of the pull's block is the truth; cords, lamps, doors and points are told. Nothing about a net is saved, and whatever went wrong between two files (a battery, a write that failed, land that slept) is put right by telling everybody again when a source comes near.
+- **Lesson about gates:** the wish for two switches on one lamp is the first thing that seems to ask for logic. A rope has the answer: who pulls at one end moves the other end, too.
+- **Lesson about lifts:** the two marks need no block and no setting. The cord beside the shaft is the way, and its ends are the marks.
+- **Lesson about things that run for ever:** the only one that was left came from a heap that lay half on a plate and half on a lift. Taking whoever stands on the edge to the middle is what a player wants anyway, and it ends the circle.
+- **Lesson about "is it pulled?":** a cord shows the state of its net, a pull and a plate show only their own. One place asked the picture where it had to ask the net, and random play needed 45 rounds to meet it.
+- **Next:** sounds and weather of wave 5; the old belt works of wave 6 as the place where one meets belts and cords.
+
+Open points: `TODO.md`, "Cairnlight: cords, plates, pulls, the lift, the dusk eye".
+
 ## Cairnlight: What the Slag Is Good For (2027-01-01)
 The last three kinds of fire of the Long Land have a question of their own (`feat/ll-slag-2`), and slag and clinker have work to do.
 - **A question is a sight, not a list of steps:** slag glows round the bowl, water leaps over it, sand runs back into the stair. What to do about it follows from what these things do everywhere else, and there are three ways each.

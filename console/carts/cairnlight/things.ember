@@ -32,7 +32,8 @@ fn item_name(id: i64) -> i64 {          // a row for each number, "?" where ther
 fn item_use(id: i64) -> i64 {
     if (id == B_STONE) { return g_world == 3 ? text("LIGHTS ONE COLD BOWL") : text("HEARTH, LAMP, FUEL"); }
     if (id == I_BUCKET) { return fl_bucket_use(); }
-    if (id == B_BELT) { return text("CARRIES WHAT LIES ON IT"); } if (id == B_SPOUT) { return text("POURS A CRATE ONTO A BELT"); }
+    if (id == B_BELL) { return text("RING IT, OR PULL A CORD"); }
+    if (id >= B_BELT && id <= B_EYE) { return fw_row("CARRIES WHAT LIES ON IT||||POURS A CRATE ONTO A BELT|TAKES A PULL ALONG||PULLS UNDER A STEP||PULL IT WITH USE||CLIMBS THE CORD AT IT|PULLS ITS CORD BY NIGHT", id - B_BELT); }
     let r: i64 = row_of(id); let at: u8[] = "011200340000506070890:;0000000000<<=>000??@00000ABCDEF00000G00HIJKL00000000000000000000000000000M000O000000000N";          // (which row of the list a thing has: 0 none)
     return fw_pad("|||||||||||||||||||||||||BUILD, FILL, BRICKS||||||TOOLS AND WALLS||||||||||BOARDS, TOOLS, FUEL||||||KINDLING|||||||||||||||||WALLS AND CRATES|||||||||WARMTH AND FOOD||||||||||LIGHT FOR ONE NIGHT||||||KEEPS 16 THINGS||||||||||RUSHLIGHTS, BEDROLL||||||SKIPS THE NIGHT||||||||||ROAST IT|||||||||||||||||USE TO OPEN AND SHUT|||||PUSH AGAINST IT TO CLIMB|RISE THE WAY YOU LOOK||||BUILD, FILL||||||||||||||CRACKS UNDER A LONG STANDBEDROLL, STUFFING||||||||GLUE AND LIGHTS||||||||||LIGHTS FIRES|||||||||||||FOR GLASS||||||||||||||||EAT: WARMTH +1|||||||||||EAT: WARMTH +5, DRIES||||USE: SHARPENS TOOLS||||||SOW NEAR A FIRE||||||||||SOW IN THE DARK||||||||||SOW IN THE COLD||||||||||THE BEST PICK||||||||||||EAT: WARMTH +1.5|||||||||HALF A BLOCK: LOW OR HIGHWITH THE POT: LIGHT, RUN|NO KEG, NO JET MOVES IT||", 25, r >= 0 && r < len(at) ? (at[r] as i64) - 48 : 0);
 }
@@ -188,9 +189,9 @@ fn tools_dull() -> bool {
 
 // ---- what you can make ----
 // a row is: out, how many, where (0 hands, 1 workstone, 2 hearth, 3 kiln), then three (thing, count) pairs. An out of 200 + 4 * tool + tier is a tool.
-const NREC: i64 = 41;
+const NREC: i64 = 47;
 const RC: i64 = 9;
-const REC: i64[369] = [
+const REC: i64[423] = [
     B_BOARDS, 3, 0,   B_WOOD, 1, 0, 0, 0, 0,
     I_KINDLING, 2, 0,   B_LEAF, 3, 0, 0, 0, 0,
     B_RUSH, 3, 0,   B_REEDS, 2, I_RESIN, 1, 0, 0,
@@ -231,14 +232,20 @@ const REC: i64[369] = [
     B_TRACK, 16, 1,   I_BRONZE, 1, B_BOARDS, 2, 0, 0,
     B_CART, 1, 1,   I_BRONZE, 3, B_BOARDS, 4, 0, 0,
     B_BELT, 8, 1,   I_BRONZE, 1, B_BOARDS, 2, 0, 0,
-    B_SPOUT, 1, 1,   I_BRONZE, 2, B_BOARDS, 3, 0, 0
+    B_SPOUT, 1, 1,   I_BRONZE, 2, B_BOARDS, 3, 0, 0,
+    B_CORD, 8, 1,   B_REEDS, 4, I_RESIN, 1, 0, 0,
+    B_PULL, 1, 1,   B_BOARDS, 1, B_CORD, 1, 0, 0,
+    B_PLATE, 1, 1,   B_SLATE, 2, B_CORD, 1, 0, 0,
+    B_LIFT, 1, 1,   I_BRONZE, 4, B_BOARDS, 2, B_CORD, 4,
+    B_EYE, 1, 1,   B_GLASS, 1, B_STONE, 1, I_BRONZE, 1,
+    B_BELL, 1, 1,   I_BRONZE, 2, B_BOARDS, 1, 0, 0
 ];
 fn rec(r: i64, k: i64) -> i64 { return REC[r * RC + k]; }
 // a recipe of this world: the keg belongs to the Long Land (its flame is the pot's, and only there a keg is more than a barrel), the track and the cart, and the bucket (only there water runs)
-fn rec_here(r: i64) -> bool { let o: i64 = REC[r * RC]; return !(o == B_KEG || o == B_TRACK || o == B_CART || o == I_BUCKET || o == B_BELT || o == B_SPOUT) || g_world == 3; }
+fn rec_here(r: i64) -> bool { let o: i64 = REC[r * RC]; return !(o == B_KEG || o == B_TRACK || o == B_CART || o == I_BUCKET || o == B_BELL || (o >= B_BELT && o <= B_EYE)) || g_world == 3; }
 // the make page's groups: every recipe is in exactly one (TOOLS, HOUSE, FOOD, LIGHT, BUILD), in the order of REC (within each tier when not makeable)
 const NGRP: i64 = 5;
-const REC_GRP: i64[41] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 4, 4, 4, 4, 0, 4, 0, 4, 1, 0, 0, 0, 0];
+const REC_GRP: i64[47] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 4, 4, 4, 4, 0, 4, 0, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 fn group_name(g: i64) -> i64 {
     return fw_row("TOOLS|HOUSE|FOOD|LIGHT|BUILD", g);
 }
