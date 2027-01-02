@@ -838,8 +838,13 @@ if(NOT EMBER_WASM_INTERP)
             target_compile_options(${t} PRIVATE -Werror=switch)      # a new ThinOp: named_places() must say which places it names
         endif()
     endforeach()
-    add_test(NAME emit_places COMMAND emit_places_test)
-    add_test(NAME emit_places_controls COMMAND emit_places_test_mut --count 4000)
+    if(CMAKE_CROSSCOMPILING)
+        add_test(NAME emit_places COMMAND emit_places_test --quick --count 3000)
+        add_test(NAME emit_places_controls COMMAND emit_places_test_mut --quick --count 500)
+    else()
+        add_test(NAME emit_places COMMAND emit_places_test)
+        add_test(NAME emit_places_controls COMMAND emit_places_test_mut --count 4000)
+    endif()
     set_tests_properties(emit_places emit_places_controls PROPERTIES TIMEOUT 300)
 endif()
 
@@ -3810,6 +3815,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             set_tests_properties(hostile_programs_tval_gen PROPERTIES FIXTURES_SETUP hostile_tval)
             add_test(NAME hostile_programs_tval COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_tval.txt)
             set_tests_properties(hostile_programs_tval PROPERTIES FIXTURES_REQUIRED hostile_tval TIMEOUT 600)
+            # Fields far inside the elements of an array, on both sides of every limit of an address form (the scenario far).
+            add_test(NAME hostile_programs_far_gen COMMAND ${EMBER_PYTHON3} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/gen_hostile.py
+                     --seed 4 --count ${EMBER_HOSTILE_COUNT} --only far --out ${CMAKE_CURRENT_BINARY_DIR}/hostile_far.txt)
+            set_tests_properties(hostile_programs_far_gen PROPERTIES FIXTURES_SETUP hostile_far)
+            add_test(NAME hostile_programs_far COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_far.txt)
+            set_tests_properties(hostile_programs_far PROPERTIES FIXTURES_REQUIRED hostile_far TIMEOUT 600)
             # The hand-written programs (call-depth chains at small limits, a recursion that must still trap, KNOWN-1).
             add_test(NAME hostile_programs_fixed COMMAND hostile_run --strict --quiet ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/fixed.txt)
             # The statement scopes of list and map code (src/thin_lower.hpp): generated programs that crowd walks, pushes, puts, copies

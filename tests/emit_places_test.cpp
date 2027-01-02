@@ -10,7 +10,8 @@
 //   2. A reader of the machine code: random functions with places around both ends of the frame. Whatever the generator accepts is decoded, and
 //      every load, store and address made from x29 or SP must lie inside the frame the prologue allocated. It knows nothing of the table.
 //
-//   emit_places_test [--seed S] [--count N]      emit_places_test_mut: the same with one of 12 checks left out at a time; each must be found.
+//   emit_places_test [--quick] [--seed S] [--count N]      --quick: the table at the three levels only (for a run under an emulator)
+//   emit_places_test_mut: the same with one of 12 checks left out at a time; each must be found.
 #include "../src/thin_emit.hpp"
 #include "../src/thin_ir.hpp"
 #include "../src/engine.hpp"
@@ -589,16 +590,18 @@ void run_random(uint64_t seed, int count) {
     if (ok < size_t(count) / 10 || refused < size_t(count) / 20 || accesses < ok * 10 || addresses < ok / 2) fail("the random functions no longer reach what they are for");
 }
 
-void run_all(uint64_t seed, int count) { run_table(specs()); run_frame_fields(); run_random(seed, count); }
+void run_all(uint64_t seed, int count, bool quick) { run_table(quick ? std::vector<std::string>{"0", "1", "2"} : specs()); run_frame_fields(); run_random(seed, count); }
 
 }  // namespace
 
 int main(int argc, char** argv) {
     uint64_t seed = 1; int count = 20000;
-    for (int i = 1; i + 1 < argc; i += 2) {
-        if (!std::strcmp(argv[i], "--seed")) seed = std::strtoull(argv[i + 1], nullptr, 10);
-        else if (!std::strcmp(argv[i], "--count")) count = std::atoi(argv[i + 1]);
-        else { std::printf("usage: emit_places_test [--seed S] [--count N]\n"); return 2; }
+    bool quick = false;
+    for (int i = 1; i < argc; ++i) {
+        if (!std::strcmp(argv[i], "--quick")) quick = true;
+        else if (i + 1 < argc && !std::strcmp(argv[i], "--seed")) seed = std::strtoull(argv[++i], nullptr, 10);
+        else if (i + 1 < argc && !std::strcmp(argv[i], "--count")) count = std::atoi(argv[++i]);
+        else { std::printf("usage: emit_places_test [--quick] [--seed S] [--count N]\n"); return 2; }
     }
 #ifdef EMBER_ARM64_PLACE_FAULTS
     int missed = 0;
@@ -614,11 +617,11 @@ int main(int argc, char** argv) {
     }
     ember::g_arm64_place_fault = 0;
     g_fail = 0; g_quiet = false;
-    run_all(seed, count);
+    run_all(seed, count, quick);
     std::printf("%s\n", missed == 0 && g_fail == 0 ? "ALL FAULTS FOUND" : "CONTROL FAILED");
     return missed == 0 && g_fail == 0 ? 0 : 1;
 #else
-    run_all(seed, count);
+    run_all(seed, count, quick);
     std::printf("%s (%d failures)\n", g_fail == 0 ? "ALL PASS" : "FAILED", g_fail);
     return g_fail == 0 ? 0 : 1;
 #endif

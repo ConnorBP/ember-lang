@@ -17,7 +17,7 @@ ctest: `hostile_programs_gen` + `hostile_programs` (400 programs natively, 60 un
 A trap ends a program (as in `console_run`), so a scenario's inputs come from tables indexed by the tick: the first ticks are in range, a later tick
 brings the edge that traps. What the program did before the trap shows in the globals and in the units of every tick.
 
-Scenarios: `index divshift float spill ctrl recur frame args trapexpr throw budget rand cond alias copy narrow native list match misc trydeep`, `tval` (maps whose values are texts; asked for by `--only tval`, never in a random handful, so the programs of the older seeds stay as they were) and `handles` (calls through function handles and lambdas with matching layouts: integers, a slice, a struct over 16 bytes, a float, a struct return; asked for by `--only handles`, likewise: the JIT checks the layout of every indirect call, so a false trap shows as a difference). A quarter of the
+Scenarios: `index divshift float spill ctrl recur frame args trapexpr throw budget rand cond alias copy narrow native list match misc trydeep`, `tval` (maps whose values are texts; asked for by `--only tval`, never in a random handful, so the programs of the older seeds stay as they were) and `handles` (calls through function handles and lambdas with matching layouts: integers, a slice, a struct over 16 bytes, a float, a struct return; asked for by `--only handles`, likewise: the JIT checks the layout of every indirect call, so a false trap shows as a difference) and `far` (fields far inside the elements of an array, on both sides of every limit of an address form, in global and local arrays and behind slices, with a checksum over every field after the changes; asked for by `--only far`). A quarter of the
 programs are "calm": no trapping input, all 24 ticks run (state over many ticks).
 A difference: run the program alone with `hostile_run --verbose --modes i,0,2 FILE`, then `--modes i/forward/operands/cmpbr/index/layout/framesp/cold/norm/divc/intidx/direct/nodepth` to
 find the option (every mode after `i` is compared with `i`), then cut the program down by hand (`--only scenario` in the generator, then lines).
@@ -27,6 +27,6 @@ Hostile_run also fails a run whose requested level is not the level that ran (`M
 
 Not covered: garbage-collected objects (the console has no heap), strings and f-strings (not on the console), vec/mat handles, imports, hot reload, natives with
 struct arguments, music and shader natives, threads and coroutines, the per-call interpreter fallback (private stacks), call depth limit 0 (the console ignores it),
-and the made-up functions with stack places outside the frame (`emit_arm64_test` 40c, which belongs to the emitter's own unit test).
+and the made-up functions with stack places outside the frame (`emit_places`, `tests/emit_places_test.cpp`, which needs no console).
 
 Also not covered: frames so big that a value's home is out of the short frame offsets' reach (`ldur` +-255): they are read through x10, and the carts (`cart_cmp.sh`) are the guard for that today.
