@@ -439,7 +439,7 @@ a look at 243 cells round each Rimer for slag (its light of 12 keeps them off al
 No answer costs less than half of the second best (0.87, 0.54, 0.81), and in each land another one than the usual is the cheapest in four places of ten or more.
 
 **Costs.** Units a tick, middle: away from the three towers 249,076 before, 249,289 after (a bare floor, drawn by the processor); beside a tower of the Kettles 127,741 and 130,059 (1 in 100: 149,613 and 156,459), of the Pale Sands with the wind in the stair 127,916 and 129,835,
-of the Cinderlands 126,056 and 126,269. The dearest tick of all play by bots: 755,000 of 2,000,000, in a flood; of random play 647,000. **Text:** 948,571 bytes before, 961,034 after. Pictures of blocks: none; sprite 61; five hints (49 of the 56 that the save's word holds).
+of the Cinderlands 126,056 and 126,269. The dearest tick of all play by bots: 755,000 of 2,000,000, in a flood; of random play 1,281,000 (one tick of the 60 rounds of seed 2). **Text:** 948,571 bytes before, 961,034 after. Pictures of blocks: none; sprite 61; five hints (49 of the 56 that the save's word holds).
 Not measured on the handheld: `romi_work/slag/bench` is ready (a walk round each tower, and the jet and the wind without a pause).
 
 **Tests:** `cairnlight_slag_test.cjs` (in the web gate, in five parts): untouched towers of the three lands, of the Emberwood and of the Teeth refuse every flame at every hour; the jet second by second; seven things that look like answers and are none; the uses; every answer played; random play at the three towers with saves, deaths and a machine that is switched off (20 seeds, two of them of 60 rounds). Each rule has a control.
