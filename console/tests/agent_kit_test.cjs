@@ -856,7 +856,7 @@ export const tests = {
     const list = await s.call({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
     check(s.lines.length === 2, 'mcp: notifications get no answer (two lines so far: initialize and tools/list)');
     const names = list.result.tools.map((t) => t.name);
-    check(JSON.stringify(names) === JSON.stringify(['ember_check', 'ember_play', 'ember_test', 'ember_soak', 'ember_live', 'ember_docs', 'ember_link']) && list.result.tools.every((t) => t.inputSchema.type === 'object' && t.description.length > 30 && t.description.length < 1200), 'mcp: tools/list has the seven tools, each with a description and an object schema');
+    check(JSON.stringify(names) === JSON.stringify(['ember_check', 'ember_play', 'ember_test', 'ember_soak', 'ember_live', 'ember_music', 'ember_docs', 'ember_link']) && list.result.tools.every((t) => t.inputSchema.type === 'object' && t.description.length > 30 && t.description.length < 1200), 'mcp: tools/list has the seven tools, each with a description and an object schema');
     const ping = await s.call({ jsonrpc: '2.0', id: 3, method: 'ping' });
     check(ping.id === 3 && JSON.stringify(ping.result) === '{}', 'mcp: ping answers {}');
     const chk = await s.call({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'ember_check', arguments: { path: 'game' } } });
@@ -877,8 +877,9 @@ export const tests = {
     check(soak.result.isError === false && /soak game\/main\.ember: 2 runs/.test(soak.result.content[0].text), 'mcp: ember_soak');
     const docs = await s.call({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'ember_docs', arguments: { query: 'beep' } } });
     check(docs.result.isError === false && /beep\(/.test(docs.result.content[0].text), 'mcp: ember_docs');
-    const link = await s.call({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'ember_link', arguments: {} } });
-    check(link.result.isError === false && /#share=1\./.test(link.result.content[0].text), 'mcp: ember_link with no path finds game/main.ember');
+    const link = await s.call({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'ember_link', arguments: { full: true } } });
+    const link2 = await s.call({ jsonrpc: '2.0', id: 111, method: 'tools/call', params: { name: 'ember_link', arguments: {} } });
+    check(link.result.isError === false && /#share=1\./.test(link.result.content[0].text) && link2.result.isError === false && !/#share=/.test(link2.result.content[0].text) && /play\.html/.test(link2.result.content[0].text), 'mcp: ember_link with no path finds game/main.ember; a long address comes whole only with full, else as play.html');
     const unknown = await s.call({ jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'ember_nothing', arguments: {} } });
     check(unknown.error && unknown.error.code === -32602, 'mcp: an unknown tool is the error -32602');
     const nomethod = await s.call({ jsonrpc: '2.0', id: 13, method: 'resources/list' });
@@ -899,7 +900,7 @@ export const tests = {
     check(old.result.protocolVersion === '2024-11-05' && future.result.protocolVersion === '2025-11-25', 'mcp: version negotiation: an older version we know is answered as asked; an unknown one gets our newest');
     await s.end();
     const notJson = s.lines.filter((l) => { try { JSON.parse(l); return false; } catch (e) { return true; } });
-    check(notJson.length === 0 && s.lines.length === 19, 'mcp: every line on stdout is one JSON message (' + s.lines.length + ' lines), nothing else' + (notJson.length ? ' (not JSON: ' + JSON.stringify(notJson[0]).slice(0, 120) + ')' : ''));
+    check(notJson.length === 0 && s.lines.length === 20, 'mcp: every line on stdout is one JSON message (' + s.lines.length + ' lines), nothing else' + (notJson.length ? ' (not JSON: ' + JSON.stringify(notJson[0]).slice(0, 120) + ')' : ''));
     check(!/at .*\.mjs:\d+/.test(s.stderr), 'mcp: no stack trace on stderr after the whole conversation');
     const noisy = mutant('stdout', "const send = (obj) => output.write(JSON.stringify(obj) + '\\n');", "output.write('hello world\\n'); const send = (obj) => output.write(JSON.stringify(obj) + '\\n');");
     const n = mcpSession(noisy, { cwd: d, cache, site: SITE });
