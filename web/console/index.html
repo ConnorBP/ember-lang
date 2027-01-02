@@ -190,15 +190,21 @@
       <div class="preview-bar preview-bar-more" id="previewBarMore" role="status" hidden></div>
       <input type="file" id="cartFile" class="sr" tabindex="-1" aria-hidden="true" accept=".ember,.json,.txt,text/plain,application/json">
 
-      <div class="ws-tabs" id="wsTabs" role="tablist" aria-label="Tools">
-        <button type="button" role="tab" class="ws-tab" id="tabCode" aria-controls="codePanel" aria-selected="true">Code</button>
-        <button type="button" role="tab" class="ws-tab" id="btnSprite" aria-controls="spritesPanel" aria-selected="false" aria-keyshortcuts="Alt+P">Sprites</button>
-        <button type="button" role="tab" class="ws-tab" id="btnMap" aria-controls="tilemapPanel" aria-selected="false" aria-keyshortcuts="Alt+M">Map</button>
-        <button type="button" role="tab" class="ws-tab" id="btnPalette" aria-controls="palettePanel" aria-selected="false">Palette</button>
-        <button type="button" role="tab" class="ws-tab" id="tabMusic" aria-controls="musicPanel" aria-selected="false">Music</button>
-        <button type="button" role="tab" class="ws-tab" id="btnSaves" aria-controls="savesPanel" aria-selected="false">Saves</button>
-        <button type="button" role="tab" class="ws-tab" id="tabDocs" aria-controls="apiPanel" aria-selected="false">Docs</button>
-        <button type="button" role="tab" class="ws-tab" id="tabLog" aria-controls="logPanel" aria-selected="false">Log<span class="ws-mark" hidden></span></button>
+      <div class="ws-row">
+        <div class="ws-tabs" id="wsTabs" role="tablist" aria-label="Tools">
+          <button type="button" role="tab" class="ws-tab" id="tabCode" aria-controls="codePanel" aria-selected="true">Code</button>
+          <button type="button" role="tab" class="ws-tab" id="btnSprite" aria-controls="spritesPanel" aria-selected="false" aria-keyshortcuts="Alt+P">Sprites</button>
+          <button type="button" role="tab" class="ws-tab" id="btnMap" aria-controls="tilemapPanel" aria-selected="false" aria-keyshortcuts="Alt+M">Map</button>
+          <button type="button" role="tab" class="ws-tab" id="btnPalette" aria-controls="palettePanel" aria-selected="false">Palette</button>
+          <button type="button" role="tab" class="ws-tab" id="tabMusic" aria-controls="musicPanel" aria-selected="false">Music</button>
+          <button type="button" role="tab" class="ws-tab" id="btnSaves" aria-controls="savesPanel" aria-selected="false">Saves</button>
+          <button type="button" role="tab" class="ws-tab" id="tabDocs" aria-controls="apiPanel" aria-selected="false">Docs</button>
+          <button type="button" role="tab" class="ws-tab" id="tabLog" aria-controls="logPanel" aria-selected="false">Log<span class="ws-mark" hidden></span></button>
+        </div>
+        <div class="ws-hist" role="toolbar" aria-label="The last change of the game">
+          <button type="button" class="tb-btn tb-quiet tb-icon" id="wsUndo" aria-label="Undo" title="Undo the last change of the game (Ctrl+Z)" disabled><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5L4 9.5 8.5 14M4.5 9.5H14a5.5 5.5 0 0 1 0 11h-3"/></svg></button>
+          <button type="button" class="tb-btn tb-quiet tb-icon" id="wsRedo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 5L20 9.5 15.5 14M19.5 9.5H10a5.5 5.5 0 0 0 0 11h3"/></svg></button>
+        </div>
       </div>
 
       <div class="ws-body" id="wsBody">

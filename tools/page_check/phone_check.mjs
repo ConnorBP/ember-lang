@@ -81,9 +81,9 @@ const WALK = `(function (lim) {
   const W = innerWidth, H = innerHeight, bad = [], seen = [];
   const INTERACTIVE = 'button, a[href], input, select, textarea, summary, [role=button], [tabindex]:not([tabindex="-1"])';
   const SKIP = '.ph-probe, .sr, .ph-scrim, canvas, .led';
-  const clip = function (r, el) {
+  const clip = function (r, el, own) {                         // own: a text is cut by the box it stands in, too
     let x0 = r.left, y0 = r.top, x1 = r.right, y1 = r.bottom, scrolls = false;
-    for (let n = el.parentElement; n; n = n.parentElement) {
+    for (let n = own ? el : el.parentElement; n; n = n.parentElement) {
       const cs = getComputedStyle(n);
       if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
         const b = n.getBoundingClientRect();
@@ -98,8 +98,8 @@ const WALK = `(function (lim) {
     if (!el.getClientRects().length || el.closest(SKIP) || el.closest('[inert]')) return false;
     return getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).opacity !== '0';
   };
-  const add = function (what, el, r, grow) {
-    const c = clip(r, el);
+  const add = function (what, el, r, grow, own) {
+    const c = clip(r, el, own);
     if (!c) return;
     const g = grow || { x: 0, y: 0 };
     seen.push(what);
@@ -118,7 +118,7 @@ const WALK = `(function (lim) {
     if (!n.nodeValue.trim() || !n.parentElement || /^(SCRIPT|STYLE|NOSCRIPT|OPTION)$/.test(n.parentElement.tagName) || !live(n.parentElement)) continue;
     range.selectNodeContents(n);
     const rs = range.getClientRects();
-    for (let i = 0; i < rs.length; i++) add('text "' + n.nodeValue.trim().slice(0, 18) + '" in ' + name(n.parentElement), n.parentElement, rs[i]);
+    for (let i = 0; i < rs.length; i++) add('text "' + n.nodeValue.trim().slice(0, 18) + '" in ' + name(n.parentElement), n.parentElement, rs[i], null, true);
   }
   return { bad: bad.slice(0, 6), n: seen.length };
 })`;
@@ -991,9 +991,9 @@ async function main() {
         const L = await evj('EP.App.phone.layout()');
         const shellR = await rect('#shell');
         if (chrome === 'bar') {
-          const bar = await rect('.ph-bar-el'), tab = await rect('.ph-tab'), sel = await rect('#btnSelect');
-          check(Math.abs(bar.b - h) < 0.5 && Math.abs(bar.h - (58 + ib)) < 0.5 && tab.b <= h - ib + 0.5 && Math.abs(shellR.y - (lim.t + L.top)) < 0.5 && bar.y - sel.b - TAP_REACH >= MIN_CLEAR,
-            T('bar: 58 px plus the inset, its buttons above the indicator, the shell ' + shellR.y.toFixed(1) + ' px from the top = inset ' + lim.t + ' + the eased offset ' + L.top.toFixed(1) + ', ' + (bar.y - sel.b - TAP_REACH).toFixed(1) + ' px clear under SELECT'));
+          const bar = await rect('.ph-bar-el'), tab = await rect('.ph-tab'), sel = await rect('#btnSelect'), tall = await ev("document.documentElement.hasAttribute('data-ph-tall')");
+          check(Math.abs(bar.b - h) < 0.5 && Math.abs(bar.h - (58 + ib)) < 0.5 && tab.b <= h - ib + 0.5 && (tall ? Math.abs(shellR.y - lim.t - (bar.y - shellR.b)) < 1.5 : Math.abs(shellR.y - (lim.t + L.top)) < 0.5) && bar.y - sel.b - TAP_REACH >= MIN_CLEAR,
+            T('bar: 58 px plus the inset, its buttons above the indicator, the shell ' + shellR.y.toFixed(1) + ' px from the top = ' + (tall ? 'the gap under it' : 'inset ' + lim.t + ' + the eased offset ' + L.top.toFixed(1)) + ', ' + (bar.y - sel.b - TAP_REACH).toFixed(1) + ' px clear under SELECT'));
           check(await ev("getComputedStyle(document.body).backgroundColor === getComputedStyle(document.querySelector('.ph-bar-el')).backgroundColor && getComputedStyle(document.documentElement).backgroundColor === getComputedStyle(document.body).backgroundColor && !/rgba\\(.*, 0\\)/.test(getComputedStyle(document.body).backgroundColor)"), T('bar: html and body paint the bar colour, opaque'));
         } else {
           const fab = await rect('.ph-fab');

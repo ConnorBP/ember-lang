@@ -75,6 +75,7 @@ said in a notice on the page, and a launcher that runs is left as it was.
 - **The row over the editor** (`#toolbar`) holds the name of the game, Pause, Restart, Share and the menu of the three dots, and never wraps. The name opens the **Open** panel (`ui_open.js`): New game, a file,
   a link or a text, one's own games with the time of their last change and a small menu (rename, copy, delete), the games that come with the page, examples, the start menu.
 - **The tabs** (`ui_workspace.js`) are Code, Sprites, Map, Palette, Music, Saves, Docs and Log, one shown at a time; the panels are the same nodes that a phone shows as sheets (`phone_shell.js`).
+  The last change of the game is taken back from every tab (Ctrl+Z, or the buttons at the end of the row; on a phone in the head of the sheet); the pixels, a map and a tune have steps of their own besides.
   The Sprites tab is a wall of all sprites (`ui_sprites.js`); a tool with nothing in it says what it is for and has one button.
 - **The device's own settings** (the look of the screen, sound, volume, which handheld) are behind a button on the handheld.
 - **One kit** (`ui_kit.js`, `ui_kit.css`): three weights of buttons, the icons, and one dialog for everything. A dialog stands beside the handheld when there is room, so the game goes on; on a phone it is a sheet.

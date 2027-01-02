@@ -144,6 +144,18 @@ await S.section('keys', async () => {
     const r = await judge(t, 'body');
     check(r.n > 10 && !r.nameless.length && !r.missed.length, 'keys: in ' + r.say + ': each has a name and is reached with Tab');
   }
+  // the last change of the game is taken back from every tab, with the keys and with the button a person sees; the control: a field that is being typed in keeps Ctrl+Z for itself
+  for (const t of ['sprites', 'map', 'palette', 'music', 'saves', 'docs', 'log']) {
+    await ev(tool('code')); const t0 = await ev('EP.App.editor().getValue()');
+    await ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.setSelectionRange(0, 0); document.execCommand('insertText', false, '// ' + Math.random() + '\\n'); })()"); const t1 = await ev('EP.App.editor().getValue()');
+    await ev(tool(t)); await still(); await ev('document.activeElement && document.activeElement.blur()');
+    await S.key('z', 'KeyZ', 90, 2); const a = (await ev('EP.App.editor().getValue()')) === t0;
+    await press('#wsRedo'); const b = (await ev('EP.App.editor().getValue()')) === t1;
+    await press('#wsUndo'); const c = (await ev('EP.App.editor().getValue()')) === t0;
+    check(t0 !== t1 && a && b && c, 'keys: in ' + t + ' Ctrl+Z, Redo and Undo take the last change of the game back and bring it again ' + JSON.stringify([a, b, c]));
+  }
+  { const t0 = await ev('EP.App.editor().getValue()'); await ev(tool('docs')); await ev("document.querySelector('#docsRoot input').focus()"); await S.g.send('Input.insertText', { text: 'spr' }); await S.key('z', 'KeyZ', 90, 2);
+    check((await ev('EP.App.editor().getValue()')) === t0, 'control: Ctrl+Z in a field that is typed in leaves the game alone'); await ev("(function () { const i = document.querySelector('#docsRoot input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); i.blur(); })()"); }
   // the tabs themselves: arrows go along them, Enter opens
   await ev("document.getElementById('tabLog').focus()"); await S.key('Home', 'Home', 36); await S.key('ArrowRight', 'ArrowRight', 39);
   check(await ev("document.activeElement.id === 'btnSprite'"), 'keys: the arrows go along the tabs (' + await ev('document.activeElement.id') + ')');

@@ -241,7 +241,10 @@
       // a colour is written when it is finished: the picker's change (closing it), Enter or leaving the hex field. Never on each input.
       r.pick.addEventListener('change', function () { commit(i, r.pick.value, r.hx); });
       r.hx.addEventListener('change', function () { commit(i, r.hx.value, r.hx); });
-      r.hx.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); commit(i, r.hx.value, r.hx); } });
+      r.hx.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); commit(i, r.hx.value, r.hx); }
+        if (r.hx.value.toLowerCase() === r.shown) e.ofTheGame = true;              // nothing typed here: Ctrl+Z takes back the last change of the game (app.js)
+      });
       return r;
     }
     function fillRow(r, i, tok, ro) {

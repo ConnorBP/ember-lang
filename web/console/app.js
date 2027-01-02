@@ -2208,8 +2208,8 @@
   function firstError(rows) {
     const errs = errorRows(rows), d = errs.filter(function (x) { return x.line > 0; })[0] || errs[0];
     if (!d) return [errorsText(rows) + '.'];
-    const at = multi() && d.path ? d.path + ', line ' + d.line : 'Line ' + d.line, msg = d.msg.length > 110 ? d.msg.slice(0, 107) + '...' : d.msg;
-    const more = errs.length > 1 ? ' (' + errorsText(rows) + ')' : '';
+    const at = multi() && d.path ? d.path + ', line ' + d.line : 'Line ' + d.line, room = inApp() ? 38 : 110, msg = d.msg.length > room ? d.msg.slice(0, room - 3) + '...' : d.msg;   // (a phone has two short lines for it, and the count on its Code button)
+    const more = errs.length > 1 && !inApp() ? ' (' + errorsText(rows) + ')' : '';
     return d.line > 0 ? [{ link: at, line: d.line, col: d.col, path: d.path }, ': ' + msg + '.' + more] : [msg + '.' + more];
   }
   function errorsText(rows) {
@@ -2624,7 +2624,7 @@
     if (r.rc === -1) {
       errCount = errs.length;
       setDiag(diag);
-      setStatus(firstError(diag).concat([loaded ? ' The version before it runs on.' : '']));
+      setStatus(firstError(diag).concat([loaded && !inApp() ? ' The version before it runs on.' : '']));
       refreshChip();
       if (mode === 'boot') newerBuildCheck();
       return;
@@ -4260,9 +4260,16 @@
     editor.replaceAll(origText, { notify: false, kind: 'revert' });   // one undo step
     compile('reset');
   }
-  [[el.undo, 'undo'], [el.redo, 'redo']].forEach(function (p) {
+  [[el.undo, 'undo'], [el.redo, 'redo'], [$('wsUndo'), 'undo'], [$('wsRedo'), 'redo']].forEach(function (p) {
     p[0].addEventListener('pointerdown', function (ev) { ev.preventDefault(); });   // the textarea keeps focus (a phone keyboard stays up)
     p[0].addEventListener('click', function () { if (editor) editor[p[1]](); });
+  });
+  // the last change of the game can be taken back from every tab; a field, a question and a tool with steps of its own (pixels, a map, a tune) take the keys first
+  document.addEventListener('keydown', function (e) {
+    const k = String(e.key).toLowerCase();
+    if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || (k !== 'z' && k !== 'y') || !editor || lockedCart() || EP.Ui.depth()) return;
+    if (!e.ofTheGame && e.target && e.target.closest && e.target.closest('textarea, select, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color])')) return;
+    e.preventDefault(); editor[k === 'y' || e.shiftKey ? 'redo' : 'undo']();
   });
   el.trapResume.addEventListener('click', function () {
     const rc = safe(function () { return M._ec_resume(); });
@@ -4586,7 +4593,7 @@
   // the handheld takes the width whose screen the picture fills exactly (ui_kit.js deviceWidth); on a phone the phone shell sizes it
   function fitDevice() {
     const st = el.shell.style;
-    if (inApp()) { st.removeProperty('--sw'); return; }
+    if (inApp() || activeShell === 'plus') { st.removeProperty('--sw'); return; }      // (the Plus has its own measures in console.css: its shoulder buttons need the width)
     const w = window.innerWidth, h = window.innerHeight, beside = w >= 980, top = beside ? Math.round(el.consoleCol.getBoundingClientRect().top + window.scrollY) : 0;
     const px = EP.Ui.deviceWidth({ w: beside ? w * 0.44 : Math.min(w - 24, 560), h: beside ? h - Math.min(top, 90) - 20 : h * 0.8, dpr: window.devicePixelRatio || 1, share: 0.792, ratio: 1.585 });
     if (px) st.setProperty('--sw', (Math.round(px * 100) / 100 + 0.05) + 'px'); else st.removeProperty('--sw');
@@ -5409,7 +5416,7 @@
       },   // snippet mode: a compile scheduled before the hold must not run on a half-filled snippet
       onNavigate: onNavigateFiles,
       otherFnNames: function () { return EP.Sym.otherNames('fn'); },
-      onHistory: function (canUndo, canRedo) { el.undo.disabled = !canUndo; el.redo.disabled = !canRedo; },
+      onHistory: function (canUndo, canRedo) { el.undo.disabled = $('wsUndo').disabled = !canUndo; el.redo.disabled = $('wsRedo').disabled = !canRedo; if (phone) phone.history(canUndo); },
       onCompileNow: function () { compile('edit'); },
       onReset: function () { compile('reset'); },
       onEscape: function () { if (inApp()) phone.closeAll(); else try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }

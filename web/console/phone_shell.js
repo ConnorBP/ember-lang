@@ -319,6 +319,8 @@
       ui.panelBack = button('ph-ibtn', head, 'Close', 'down');
       ui.panelBack.addEventListener('click', function () { closeTop(); });
       ui.panelTitle = make('span', 'ph-ptitle', head);
+      ui.panelUndo = button('ph-ibtn', head, 'Undo the last change of the game', 'undo');
+      ui.panelUndo.addEventListener('click', function () { $('btnUndo').click(); });
       ui.panelBody = make('div', 'ph-pbody', ui.panel);
       ui.filesPanel = EP.Workspace.panel(make('section', 'panel', ui.panelBody));          // the file list of the game (the page docks its list in ui.filesHost)
       ui.filesPanel.id = PANELS.files.id;
@@ -481,7 +483,7 @@
         if (!d.open) d.open = true;
         if (!wasOn) d.dispatchEvent(new Event('ep-panel-show'));
       }
-      if (panelName) ui.panelTitle.textContent = PANELS[panelName].title;
+      if (panelName) { ui.panelTitle.textContent = PANELS[panelName].title; ui.panelUndo.hidden = ['sprites', 'map', 'palette', 'music'].indexOf(panelName) < 0; ui.panelUndo.disabled = $('btnUndo').disabled; }
       const topEl = t ? sheetOf(t) : null;
       [ui.work, ui.panel, ui.menu, ui.edmenu].forEach(function (n) { n.inert = n !== topEl; });
       [ui.consoleCol, ui.bar, ui.fab].forEach(function (n) { n.inert = stack.length > 0; });
@@ -514,8 +516,8 @@
       if (k) { px('--ph-kb-t', k.top); px('--ph-kb-b', k.bottom); }
       else { root.style.removeProperty('--ph-kb-t'); if (under > 0) px('--ph-kb-b', under); else root.style.removeProperty('--ph-kb-b'); }
       root.toggleAttribute('data-ph-kb', !!k);
-      root.toggleAttribute('data-ph-tight', !!k && window.innerHeight - k.top - k.bottom < T.TIGHT_VISIBLE);
-      headTitle(shownFile, shownGame);
+      const tight = !!k && window.innerHeight - k.top - k.bottom < T.TIGHT_VISIBLE;
+      if (tight !== root.hasAttribute('data-ph-tight')) { root.toggleAttribute('data-ph-tight', tight); headTitle(shownFile, shownGame); }
       const key = (k ? k.top + ',' + k.bottom : under) + '/' + window.innerHeight;
       if (key !== keyboardKey && typing()) { if (topSheet() === 'code') { if (opts.revealCaret) opts.revealCaret(); } else revealField(); }
       keyboardKey = key;
@@ -590,6 +592,7 @@
       chipTitle = title || ''; chipMore = more || null; showChip();
       if (active && !!was !== !!chipTitle) evaluate();
     }
+    function undoable(canUndo) { if (built) ui.panelUndo.disabled = !canUndo; }
     function refreshTitle() { status(lastStatus.errors, lastStatus.label); }
 
     // the head of the editor: the game while the tabs under it name the file, the file when they do not (one file, or no room for the tabs)
@@ -646,7 +649,7 @@
       chrome: function () { return chrome; },
       layout: function () { return lastLayout; },
       stack: function () { return stack.slice(); },
-      open: open, openFromMenu: openFromMenu, close: closeTop, closeAll: closeAll, showCode: showCode, openTool: openTool, status: status, otherFiles: otherFiles, refreshTitle: refreshTitle, setPreviewChip: setPreviewChip, headTitle: headTitle, evaluate: evaluate, resize: resize,
+      open: open, openFromMenu: openFromMenu, close: closeTop, closeAll: closeAll, showCode: showCode, openTool: openTool, status: status, otherFiles: otherFiles, refreshTitle: refreshTitle, history: undoable, setPreviewChip: setPreviewChip, headTitle: headTitle, evaluate: evaluate, resize: resize,
       headerSlot: function () { return ui.slot || null; }
     };
   }

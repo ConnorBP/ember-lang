@@ -494,7 +494,7 @@ async function runModule(tag, hash, first) {
       const p0 = await pos();
       for (const [w, want] of [[500, 'fixed'], [900, 'absolute']]) {
         await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: 1000, deviceScaleFactor: 1, mobile: false });
-        if (w < 600) await ev(tool('sprites'));             // the phone's page: the same tool as a sheet
+        if (w < 600) { await wait('EP.App.phone.active()', 8000); await ev(tool('sprites')); } else await wait('!EP.App.phone.active()', 8000);   // the phone's page: the same tool as a sheet
         await wait(`getComputedStyle(EP.SpriteUI._state().root).position === ${JSON.stringify(want)}`, 8000);
         const p = await pos();
         check(p.same && p.open && p.pos === want && p.line === p0.line, T('600 px: at ' + w + ' px the same panel (same node, same sprite) is ' + p.pos + ' (was ' + p0.pos + ')'));
