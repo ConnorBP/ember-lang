@@ -1,0 +1,17 @@
+// expect: 207
+// A lambda in a local runs just that lambda, whatever other lambdas of the same shape do elsewhere in the program (`later` makes the list longer).
+struct Room { items: i64[4]; n: i64; }
+global rooms: Room[..];
+fn low(a: i64) -> i64 { return a & 3; }
+fn add(a: i64) -> i64 { let r: Room; push(rooms, r); return a; }
+fn later() -> i64 { let lam = fn[](a: i64) -> i64 { return add(a); }; return lam(3); }
+fn main() -> i64 {
+    let r: Room;
+    push(rooms, r);
+    let k: i64 = 4;
+    let lam = fn[](a: i64) -> i64 { return low(a); };
+    let held = fn[k](a: i64) -> i64 { return low(a + k); };
+    rooms[0].items[lam(1)] += 100;
+    rooms[0].items[held(1)] += 100;
+    return rooms[0].items[1] + later() + 2 * len(rooms);
+}

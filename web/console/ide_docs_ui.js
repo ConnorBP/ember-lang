@@ -1084,13 +1084,13 @@
       if (!t) return;
       var sc = scrollsItself() ? null : sheetScroller();
       if (scrollsItself()) ui.view.scrollTop += t.getBoundingClientRect().top - ui.view.getBoundingClientRect().top - 6;
-      else if (sc) { sc.scrollTop += t.getBoundingClientRect().top - pinnedBottom() - 8; rememberReading(); }
+      else if (sc) { owed = -1; sc.scrollTop += t.getBoundingClientRect().top - pinnedBottom() - 8; rememberReading(); }
       else if (t.scrollIntoView) t.scrollIntoView({ block: 'start' });
     }
     function scrollToTop() {
       if (scrollsItself()) { ui.view.scrollTop = 0; return; }
       var sc = sheetScroller();
-      if (sc) { sc.scrollTop = 0; rememberReading(); }
+      if (sc) { owed = -1; sc.scrollTop = 0; rememberReading(); }
     }
     function scrollToId(id) {
       var t = id && ui.view.querySelector('[id="' + id + '"]');
@@ -1143,17 +1143,31 @@
       wireEvents();
     }
     // On a phone the sheet around the docs scrolls, and it forgets its place when it closes: each tab's place is kept here and put back when the sheet shows again.
-    var reading = {}, wasShown = false, panelWatch = null;
+    // The browser sets the place to 0 as the sheet closes and tells it a frame later. Open again by then, that is not the reader's doing: a place is taken only after the kept
+    // one was put back. owed: the kept one, while the text is not high enough for it (it is put back when the height comes, unless the reader scrolls first).
+    var reading = {}, wasShown = false, owed = -1, panelWatch = null;
+    function readerMoves() { owed = -1; }
+    function putBack() {
+      var want = reading[state.tab];
+      if (want === undefined) { owed = -1; return; }
+      ui.sheet.scrollTop = want;
+      owed = Math.abs(ui.sheet.scrollTop - want) > 1 ? want : -1;
+    }
     function hasClassToken(val, name) { return !!val && (' ' + val + ' ').indexOf(' ' + name + ' ') >= 0; }
     function rememberReading() {
-      if (ui.root.clientHeight > 0 && ui.sheet) {
+      if (wasShown && owed < 0 && ui.root.clientHeight > 0 && ui.sheet) {
         if (panel && (!panel.open || !hasClassToken(panel.className, 'on'))) return;
         reading[state.tab] = ui.sheet.scrollTop;
       }
     }
+    var MOVES = ['pointerdown', 'wheel', 'keydown'];
+    function unwatchSheet() {
+      if (!ui.sheet) return;
+      ui.sheet.removeEventListener('scroll', rememberReading); MOVES.forEach(function (k) { ui.sheet.removeEventListener(k, readerMoves); });
+    }
     function watchSheet() {
       var sc = ui.root.closest('.ph-pbody');
-      if (sc && sc !== ui.sheet) { if (ui.sheet) ui.sheet.removeEventListener('scroll', rememberReading); ui.sheet = sc; sc.addEventListener('scroll', rememberReading, { passive: true }); }
+      if (sc && sc !== ui.sheet) { unwatchSheet(); ui.sheet = sc; sc.addEventListener('scroll', rememberReading, { passive: true }); MOVES.forEach(function (k) { sc.addEventListener(k, readerMoves, { passive: true }); }); }
     }
     function onPanelHide() {
       watchSheet();
@@ -1179,7 +1193,7 @@
     function measure() {
       watchSheet();
       var shown = ui.root.clientHeight > 0;
-      if (shown && !wasShown && ui.sheet && reading[state.tab] !== undefined) ui.sheet.scrollTop = reading[state.tab];
+      if (shown && ui.sheet && (!wasShown || owed >= 0)) putBack();
       if (wasShown && !shown) closeToast();
       wasShown = shown;
       var w = ui.root.clientWidth;
@@ -1396,7 +1410,7 @@
         sec.pages.forEach(function (q) {
           var rb = btn('dx-rrow dx-prow' + (q.path === path ? ' on' : ''), '', group, function () { open({ tab: 'guide', page: q.path }); });
           el('span', 'dx-rtxt', rb, q.title || q.label);
-          if (notInCarts(q)) el('span', 'dx-tag', rb, 'not in carts');
+          if (notInCarts(q)) el('span', 'dx-tag', rb, 'not in games');
           if (q.path !== path) return;
           rb.setAttribute('aria-current', 'page');
           var sub = el('div', 'dx-outline', group);
@@ -1675,7 +1689,7 @@
       if (panelWatch) { panelWatch.disconnect(); panelWatch = null; }
       doc.removeEventListener('pointerdown', onOutsidePointer, true);
       stopSpy();
-      if (ui.sheet) ui.sheet.removeEventListener('scroll', rememberReading);
+      unwatchSheet();
       closeToast();
       if (ui.watch) ui.watch.disconnect();
       if (ui.root && ui.root.parentNode) ui.root.parentNode.removeChild(ui.root);
@@ -1699,7 +1713,7 @@
         else if (e.key === 'Escape' && !ui.card.hidden) { e.stopPropagation(); closeCard(); }
       });
       ui.view.addEventListener('scroll', followTerm, { passive: true });
-      panel = root.closest ? root.closest('details') : null;
+      panel = root.closest ? root.closest('.panel, details') : null;          // (the page's panels: ui_workspace.js gives them `open` and the event toggle)
       if (panel) {
         panel.addEventListener('toggle', onPanelToggle);
         panel.addEventListener('ep-panel-hide', onPanelHide);

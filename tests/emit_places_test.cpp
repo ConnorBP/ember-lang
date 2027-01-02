@@ -1,4 +1,4 @@
-// emit_places_test.cpp - made-up functions given straight to the ARM64 generator, with stack places outside the frame, for every instruction that
+// emit_places_test.cpp - made-up functions given straight to the ARM64 and the x64 generator, with stack places outside the frame, for every instruction that
 // names one (docs/planning/plan_ARM_SPEED.md 4.3, point 3). The generator must refuse every one of them, at every level and with every option word,
 // also where a level writes no code for the place (a constant made at its use, a value kept in a register, a compare fused with its branch). It only
 // writes bytes, so this runs on every machine; nothing is executed.
@@ -7,10 +7,12 @@
 //   1. A table: every operation, every field of it that names a place, every way its result is used that a level treats in its own way, at every
 //      level and with every word alone and left out. A place outside must be refused, a place inside must not. The table says for every ThinOp which
 //      fields name places (named_places has no default: a new operation does not compile until somebody has said), and every one has a case.
-//   2. A reader of the machine code: random functions with places around both ends of the frame. Whatever the generator accepts is decoded, and
+//      Both generators (x64 for Linux and for Windows) are held to the same table.
+//   2. A reader of the machine code (ARM64): random functions with places around both ends of the frame. Whatever the generator accepts is decoded, and
 //      every load, store and address made from x29 or SP must lie inside the frame the prologue allocated. It knows nothing of the table.
 //
-//   emit_places_test [--seed S] [--count N]      emit_places_test_mut: the same with one of 12 checks left out at a time; each must be found.
+//   emit_places_test [--quick] [--seed S] [--count N]      --quick: the table at the three levels only (for a run under an emulator)
+//   emit_places_test_mut: the same with one check left out at a time, 12 of the ARM64 generator and 4 of the x64 one; each must be found.
 #include "../src/thin_emit.hpp"
 #include "../src/thin_ir.hpp"
 #include "../src/engine.hpp"
@@ -33,7 +35,7 @@
 #include <vector>
 
 #ifdef EMBER_ARM64_PLACE_FAULTS
-namespace ember { extern int g_arm64_place_fault; }   // thin_emit_arm64.cpp
+namespace ember { extern int g_arm64_place_fault, g_jit_mutant; }   // thin_emit_arm64.cpp, thin_emit.cpp
 #endif
 
 using namespace ember;
@@ -43,7 +45,7 @@ namespace {
 int g_fail = 0;
 bool g_quiet = false;
 void fail(const std::string& m) {
-    if (++g_fail <= 12 && !g_quiet) std::printf("[FAIL] %s\n", m.c_str());
+    if (++g_fail <= (std::getenv("PLACES_ALL") ? 1 << 30 : 12) && !g_quiet) std::printf("[FAIL] %s\n", m.c_str());
 }
 
 // ---------------------------------------------------------------- which fields of an operation name a place of the frame
@@ -372,10 +374,16 @@ ThinFunction make_function(const Case& c, int32_t place, Use u) {
     if (more) { f.blocks.push_back(b1); f.blocks.push_back(b2); }
     return f;
 }
+// Which generator, and for x64 which convention of calls.
+enum Target { kArm64, kSysV, kWin64 };
+const char* const kTargetName[] = {"arm64", "x64", "x64 for Windows"};
+Target g_target = kArm64;
 // 0: machine code; 1: refused (the message in `why`)
 int emits(const ThinFunction& f, const CodeGenCtx& c, std::string& why, CompiledFn* out = nullptr) {
     try {
-        CompiledFn cf = emit_arm64(f, c);
+        CodeGenCtx x;
+        if (g_target != kArm64) { x = c; x.target_arch = g_target == kSysV ? TargetArch::X64_SysV : TargetArch::X64_Win64; }
+        CompiledFn cf = g_target == kArm64 ? emit_arm64(f, c) : emit_x64(f, x);
         if (out) *out = std::move(cf);
         return 0;
     } catch (const std::exception& e) { why = e.what(); return 1; }
@@ -396,9 +404,9 @@ std::vector<std::string> specs() {
 void run_table(const std::vector<std::string>& sp) {
     const std::vector<Case> cases = make_cases();
 #ifdef __APPLE__
-    constexpr bool kApple = true;
+    const bool apple_rule = g_target == kArm64;
 #else
-    constexpr bool kApple = false;
+    const bool apple_rule = false;
 #endif
     size_t refused = 0, kept = 0, apple = 0;
     std::map<ThinOp, unsigned> seen;
@@ -415,7 +423,7 @@ void run_table(const std::vector<std::string>& sp) {
             for (int u = 0; u < kUses; ++u) {
                 if (!use_fits(Use(u), c.kind)) continue;
                 std::string why;
-                const std::string where = c.name + ", " + kUseName[u] + ", options '" + s + "'";
+                const std::string where = std::string(kTargetName[g_target]) + ": " + c.name + ", " + kUseName[u] + ", options '" + s + "'";
                 for (int32_t at : bad) {
                     if (emits(make_function(c, at, Use(u)), ctx, why) == 0) fail("a place outside the frame is accepted: " + where + ", at " + std::to_string(at));
                     else ++refused;
@@ -423,14 +431,14 @@ void run_table(const std::vector<std::string>& sp) {
                 // one in the middle, the first of the frame, and the last below the place of the saved x20 (the 8 bytes at -8, guarded on their own)
                 for (int32_t at : {-800, -kFrame, -8 - c.span}) {
                     if (emits(make_function(c, at, Use(u)), ctx, why) == 0) ++kept;
-                    // Apple packs narrow arguments on the stack another way, and the generator refuses such a call there whatever the place is (aapcs64_classify.cpp)
-                    else if (kApple && c.name.find(" on the stack") != std::string::npos && why.find("Apple arm64 packs stack arguments") != std::string::npos) ++apple;
+                    // Apple packs narrow arguments on the stack another way, and the ARM64 generator refuses such a call there whatever the place is (aapcs64_classify.cpp)
+                    else if (apple_rule && c.name.find(" on the stack") != std::string::npos && why.find("Apple arm64 packs stack arguments") != std::string::npos) ++apple;
                     else fail("a place inside the frame is refused: " + where + ", at " + std::to_string(at) + ": " + why);
                 }
             }
         }
     }
-    if (!g_quiet) std::printf("table: %zu cases, %zu option sets; %zu functions with a place outside refused, %zu with a place inside accepted%s\n", cases.size(), sp.size(), refused, kept,
+    if (!g_quiet) std::printf("%s: table: %zu cases, %zu option sets; %zu functions with a place outside refused, %zu with a place inside accepted%s\n", kTargetName[g_target], cases.size(), sp.size(), refused, kept,
                               apple ? (", " + std::to_string(apple) + " calls this system's rule for the stack refuses").c_str() : "");
 }
 
@@ -442,10 +450,18 @@ void run_frame_fields() {
         const std::vector<Case> cases = make_cases();
         auto base = [&]() { return make_function(cases[0], -800, uNext); };
         auto want = [&](const char* what, const ThinFunction& f, bool refuse) {
-            if ((emits(f, ctx, why) != 0) != refuse) fail(std::string("level ") + s + ": " + what + (refuse ? " is accepted" : " is refused: " + why));
+            if ((emits(f, ctx, why) != 0) != refuse) fail(std::string(kTargetName[g_target]) + ", level " + s + ": " + what + (refuse ? " is accepted" : " is refused: " + why));
         };
         want("the plain function", base(), false);
         { ThinFunction f = base(); ThinInstr m = ins(ThinOp::MakeSlice, 40, 0, 0, &kBytes, 8, -800); m.meta.len = -1; f.blocks[0].instrs.push_back(m); want("a slice of length -1", f, true); }
+        for (int32_t w : {0, 3, 5, 16})         // no such width: x64 writes eight bytes for it, ARM64 refuses it, so four bytes below the top is outside either way
+            for (bool load : {false, true}) {
+                ThinFunction f = base();
+                ThinInstr at = ins(ThinOp::FieldAddr, 40, 0, 0, &type_i64(), 8, 0); at.meta.field_off = -4;
+                f.blocks[0].instrs.push_back(at);
+                f.blocks[0].instrs.push_back(load ? ins(ThinOp::LoadFrame, 41, 40, 0, &type_i64(), w, -640) : ins(ThinOp::StoreAddr, 0, vA, 40, &type_i64(), w, 0));
+                want(load ? "a load of an odd width through a field address at the top" : "a store of an odd width through a field address at the top", f, true);
+            }
         for (int32_t off : {0, 8, -4, INT32_MAX - 7, INT32_MIN}) {
             ThinFunction f = base(); f.frame.rbx_save_offset = off; want("the place of the saved x20 outside", f, true);
             ThinFunction g = base(); ThinFramePlan::ParamSpill p; p.name = "p"; p.ty = &type_i64(); p.off = off; g.frame.params.push_back(p); want("a parameter's place outside", g, true);
@@ -597,16 +613,26 @@ void run_random(uint64_t seed, int count) {
     if (ok < size_t(count) / 10 || refused < size_t(count) / 20 || accesses < ok * 10 || addresses < ok / 2) fail("the random functions no longer reach what they are for");
 }
 
-void run_all(uint64_t seed, int count) { run_table(specs()); run_frame_fields(); run_random(seed, count); }
+void run_all(uint64_t seed, int count, bool quick) {
+    for (Target t : {kArm64, kSysV, kWin64}) {
+        g_target = t;
+        run_table(quick ? std::vector<std::string>{"0", "1", "2"} : specs());
+        run_frame_fields();
+    }
+    g_target = kArm64;
+    run_random(seed, count);
+}
 
 }  // namespace
 
 int main(int argc, char** argv) {
     uint64_t seed = 1; int count = 20000;
-    for (int i = 1; i + 1 < argc; i += 2) {
-        if (!std::strcmp(argv[i], "--seed")) seed = std::strtoull(argv[i + 1], nullptr, 10);
-        else if (!std::strcmp(argv[i], "--count")) count = std::atoi(argv[i + 1]);
-        else { std::printf("usage: emit_places_test [--seed S] [--count N]\n"); return 2; }
+    bool quick = false;
+    for (int i = 1; i < argc; ++i) {
+        if (!std::strcmp(argv[i], "--quick")) quick = true;
+        else if (i + 1 < argc && !std::strcmp(argv[i], "--seed")) seed = std::strtoull(argv[++i], nullptr, 10);
+        else if (i + 1 < argc && !std::strcmp(argv[i], "--count")) count = std::atoi(argv[++i]);
+        else { std::printf("usage: emit_places_test [--quick] [--seed S] [--count N]\n"); return 2; }
     }
 #ifdef EMBER_ARM64_PLACE_FAULTS
     int missed = 0;
@@ -621,12 +647,20 @@ int main(int argc, char** argv) {
         if (by_table == 0) ++missed;
     }
     ember::g_arm64_place_fault = 0;
+    for (int f = 5; f <= 8; ++f) {
+        ember::g_jit_mutant = f;
+        g_fail = 0;
+        for (Target t : {kSysV, kWin64}) { g_target = t; run_table({"0", "1", "2"}); run_frame_fields(); }
+        std::printf("x64, fault %d: %d wrong in the table%s\n", f, g_fail, g_fail ? "" : "   NOT FOUND");
+        if (g_fail == 0) ++missed;
+    }
+    ember::g_jit_mutant = 0; g_target = kArm64;
     g_fail = 0; g_quiet = false;
-    run_all(seed, count);
+    run_all(seed, count, quick);
     std::printf("%s\n", missed == 0 && g_fail == 0 ? "ALL FAULTS FOUND" : "CONTROL FAILED");
     return missed == 0 && g_fail == 0 ? 0 : 1;
 #else
-    run_all(seed, count);
+    run_all(seed, count, quick);
     std::printf("%s (%d failures)\n", g_fail == 0 ? "ALL PASS" : "FAILED", g_fail);
     return g_fail == 0 ? 0 : 1;
 #endif

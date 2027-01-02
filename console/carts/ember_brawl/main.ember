@@ -5,7 +5,7 @@
 //           forward and B, back and B: the two specials   START pause, the list of moves
 //   Menus:  UP DOWN choose   LEFT RIGHT change   A go on   B back
 //
-// Save slots: see save.ember (0 to 24; 54 to 57 are the test harness's, 58 to 63 the scoreboard's).
+// Save slots: see save.ember (0 to 24; 25 and 26 and 58 to 63 are the scoreboard's, 54 to 57 the test harness's).
 import "colours.ember";
 import "roster.ember";
 import "fight.ember";
@@ -36,6 +36,8 @@ import "hud.ember";
 import "cards.ember";
 import "audio.ember";
 import "save.ember";
+import "board.ember";
+import "scoreboard.ember";
 import "game.ember";
 import "render.ember";
 import "screens.ember";
@@ -56,6 +58,7 @@ fn reloaded() {
 }
 @on_tick
 fn tick() {
+    if (g_lb_open) { au_tick(); foot(""); if (lb_ui_tick()) { lb_ui_draw(); } return; }        // the game stands still under the scoreboard
     g_age += 1; g_anim += 1; au_tick();
     if (g_mode == M_FIGHT) { fight_screen(); }
     else if (g_mode == M_TITLE) { title_tick(); }

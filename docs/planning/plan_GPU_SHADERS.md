@@ -665,7 +665,7 @@ written only once a cart used `away` or `vox_spr` over a shader, at every place 
 The merge pass the GPU already runs for `shade` then shows the sprite pixel where `dz < depth` and the land where `dz >= depth`. The CPU version of the same rule is in `resolve_pixels`. Nothing comes back from the GPU; the
 planes cost 69 KB a frame, sent only when they exist. `vox_spr` after `vox_view()` skips the depth row of `vox_draw` (there is none) and writes its own distance; a sky-only sprite writes the largest one.
 
-**The world on the GPU.** `vox` is the core's own cell array (a column's `sy` cells in a row of the world), in three R8UI textures 2,048 wide, used in turn. The core, not the host, plans the upload (`ec_vox_plan`):
+**The world on the GPU.** `vox` is the core's own cell array (a column's `sy` cells in a row of the world), in three R8UI textures 2,048 wide, used in turn. The core, not the host, plans the upload (`ec_vox_plan`): Since 2027-01-01 a host that says so (`ec_vox_rects(1)`) gets, in an endless world, only the rectangle of columns that changed of a piece (op kind 4) and only the sixteen-texel runs of the map of heights that changed (kind 5), and no piece that is still being made: `plan_LONG_LAND.md` 5.4b.
 every writer of a cell stamps its 2,048-byte row, and only when a byte really changes (the relight rewrites a column with the same values and stamps nothing). A copy that is behind is filled; the picture switches to it
 only when it is complete, so there is no tearing, and a frame never draws from a copy that is being written. The host carries the plan out (`ShaderGl::vox_frame`, `EPS` in `shader.js`) and may give a byte budget
 (at least one row a frame, so a big change always ends); `ec_vox_info(8)` says whether the copy drawn from holds every change made before this frame, and `gpu()` answers 2 until it does and each of the three copies has been complete once (`ec_vox_info(11)`; 2026-12-25: the other two copies used to go up in the first second of play, 45 frames of 100 calls each, five ticks of up to 33 ms on the handheld).
@@ -1465,3 +1465,7 @@ Repeated text was not the trouble: a helper stands in the text once however ofte
 | Kiln Stack | 3,804 | 3,189 |
 | Prism Break | 3,042 | 2,332 |
 | `examples/voxel`, `examples/shaders/lagoon` | 13,328, 14,094 | 10,465, 8,113 |
+
+### 10.16 Names that meet (2027-01-01, `fix/core-round`)
+
+A name of the game stands in the chip's text as `e_` and the name, as the console's own do. Two functions `f` in two namespaces, a function `imod`, a local `lit`, a local `hero_x` beside the field `hero.x`: each of them met another name, and the driver refused the text or took the wrong thing. The writer now notes who has which name (functions with the types of their parameters, since GLSL tells those apart), compares them with one another and with what the console's part of the text declares outside its functions (`Writer::find_clashes`), and writes the shader once more with a mark (`_x` and eight digits made of the whole name) on those that met. Every other text is the same to the letter, so the pins stay and a handheld keeps its built programs. Names with a beginning of their own for the game were built first and taken back for that reason. Test: `console/tests/shaders/names.ember` on the chip and on the processor, and "names" in `shader_core_test`.

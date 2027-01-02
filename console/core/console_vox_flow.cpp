@@ -19,6 +19,7 @@ namespace ember::console::vox {
 int g_flow_knob[8];
 extern uint8_t g_map[];
 extern uint32_t g_map_stamp[];
+extern uint32_t g_map_seg[][16];
 
 namespace {
 
@@ -783,7 +784,7 @@ void make_col(int x, int z) {
     }
     uint8_t* t = &g_map[(size_t(kFlowRow0 + x) * kMapW + size_t(z)) * 4];
     const uint8_t b[4] = {uint8_t(e[0]), uint8_t(e[0] >> 8), uint8_t(n < 2 ? kNoRun[2] : e[1]), uint8_t(e[1] >> 8)};
-    if (std::memcmp(t, b, 4) != 0) { std::memcpy(t, b, 4); g_map_stamp[kFlowRow0 + x] = g_stamp; }
+    if (std::memcmp(t, b, 4) != 0) { std::memcpy(t, b, 4); g_map_stamp[kFlowRow0 + x] = g_map_seg[kFlowRow0 + x][z >> 4] = g_stamp; }
 }
 void make_cols() {
     size_t i = 0;
@@ -1019,7 +1020,7 @@ void flow_piece_out(int slot) {
             it = L.jobs.erase(it);
         }
     }
-    if (g_has[slot]) { const int x0 = (slot >> 4) * 16, z0 = (slot & 15) * 16; for (int x = x0; x < x0 + 16; ++x) { for (int z = z0; z < z0 + 16; ++z) std::memcpy(&g_map[(size_t(kFlowRow0 + x) * kMapW + size_t(z)) * 4], kNoRun, 4); g_map_stamp[kFlowRow0 + x] = g_stamp; } }
+    if (g_has[slot]) { const int x0 = (slot >> 4) * 16, z0 = (slot & 15) * 16; for (int x = x0; x < x0 + 16; ++x) { for (int z = z0; z < z0 + 16; ++z) std::memcpy(&g_map[(size_t(kFlowRow0 + x) * kMapW + size_t(z)) * 4], kNoRun, 4); g_map_stamp[kFlowRow0 + x] = g_map_seg[kFlowRow0 + x][z0 >> 4] = g_stamp; } }
     g_has[slot] = g_scan[slot] = 0;
     g_scan_at[slot] = 0;
     g_come.erase(std::remove_if(g_come.begin(), g_come.end(), in), g_come.end());

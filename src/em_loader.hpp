@@ -78,8 +78,9 @@ struct CodeGenCtx;
 // F2 (docs/spec/SPEC_AUDIT_2026-07-10.md F2): the .em CONTENT-AUTHENTICATION
 // policy a host passes to load_em_file. This is the secure-boot-style opt-in:
 //
-//   - trusted_keys EMPTY  -> DEV MODE. The loader accepts unsigned v1/v2/v3
-//     modules (the development convenience the audit names). A v4 (signed)
+//   - trusted_keys EMPTY  -> DEV MODE. The loader accepts unsigned modules
+//     only as far as EmLoadPolicy says so (allow_unsigned_ir for v5/v6,
+//     allow_raw_x86 for v1/v2/v3); by default it accepts none. A v4 (signed)
 //     module is REJECTED with a clear error ("v4 module requires a
 //     verification key; host provided none") — a v4 module IS signed, so
 //     running it without verifying would be worse than running honest
@@ -100,10 +101,9 @@ struct CodeGenCtx;
 //     identity 01 00..00, other small-order points) makes signatures
 //     forgeable, so the whole load fails with "invalid trusted key".
 //
-// `null` policy (the default arg) == DEV MODE (empty keyring) so every
-// existing caller (em_roundtrip_test, import_roundtrip_test, v0_5_live_modules_test,
-// pub_priv_test, link_em_file, the CLI) keeps working unchanged against
-// unsigned modules. NOTE: no shipped host (ember_cli / stub / bundler) fills
+// `null` policy (the default arg) == DEV MODE (empty keyring): what an
+// unsigned module may do is then EmLoadPolicy's decision alone.
+// NOTE: no shipped host (ember_cli / stub / bundler) fills
 // the keyring today; there is no `--verify-em-key` CLI flag. A host opts into
 // signed-only mode by passing a non-empty keyring itself.
 struct EmVerifyPolicy {
@@ -129,9 +129,7 @@ struct EmVerifyPolicy {
 //     (b) v5 modules that contain ANY raw-x86 fallback function (is_ir=0 in
 //     the v5 per-function record). Both are an arbitrary-code-execution
 //     surface by construction (the loader maps the bytes executable with no
-//     validation). Only an ALL-IR v5 module (every function is_ir=1, re-
-//     emitted through emit_x64 + the structural validator) is accepted by the
-//     secure default. If true, raw x86 is accepted subject to the existing
+//     validation). If true, raw x86 is accepted subject to the existing
 //     EmVerifyPolicy: v1-v4 modules load as before (dev mode: unsigned
 //     v1/v2/v3 accepted, v4 rejected; signed-only: v4 accepted if signed),
 //     and a v5 module's raw-x86 fallback functions load as raw x86 alongside
@@ -139,9 +137,13 @@ struct EmVerifyPolicy {
 //     / dev-test opt-in; production hosts that load untrusted .em should
 //     leave it false.
 //
+//   - allow_unsigned_ir: if false (the default), an UNSIGNED v5/v6 module is
+//     refused before it is parsed; see the field.
+//
 // `null` policy (the default arg) == the SECURE DEFAULT: module_permissions =
-// 0, allow_raw_x86 = false. A host that loads v1-v4 artifacts OR mixed/raw v5
-// artifacts (existing tests, the CLI's --load-em back-compat path, the
+// 0, allow_raw_x86 = false, allow_unsigned_ir = false: only a module whose
+// signature verifies is loaded. A host that loads v1-v4 artifacts OR mixed/raw
+// v5 artifacts (existing tests, the CLI under --allow-raw-em, the
 // standalone-exe stub) passes a non-null policy with allow_raw_x86 = true.
 // See docs/audit/EM_FORMAT_RED_TEAM_2026-07-11.md Finding B + the raw-x86
 // recommendation, and the v5 mixed-mode secure-default gate in
@@ -190,8 +192,7 @@ struct EmLoadPolicy {
     bool context_reg_guards = false;
     void* trap_stub = nullptr;
     EmArithMode arith_mode = EmArithMode::ReleaseOnly;
-    // Optional signature enforcement (defaults keep all existing unsigned
-    // callers compatible):
+    // Optional signature enforcement:
     //   - require_signature: reject any unsigned module (even if no keyring
     //     was passed; fails closed if neither EmVerifyPolicy::trusted_keys nor
     //     required_pubkey is supplied).
@@ -201,6 +202,12 @@ struct EmLoadPolicy {
     //     the key must be present in that keyring).
     bool require_signature = false;
     const uint8_t* required_pubkey = nullptr;
+    // An UNSIGNED v5/v6 module (IR) is refused unless this is set. Its IR is
+    // checked before it is compiled, but that check is no proof of memory
+    // safety: set this only for modules whose maker you trust with the
+    // process, as for raw code. allow_raw_x86 implies it (machine code is the
+    // stronger grant). A module whose signature verifies never needs it.
+    bool allow_unsigned_ir = false;
 };
 
 struct EmV6HostCaps {
@@ -355,22 +362,21 @@ struct LoadedModule {
 //
 // `verify` is optional (additive, default nullptr == DEV MODE, empty keyring):
 // the F2 .em content-authentication policy. See `EmVerifyPolicy`. In dev mode
-// (null OR an empty keyring) the loader accepts unsigned modules (v1/v2/v3
-// subject to EmLoadPolicy::allow_raw_x86; v5/v6 IR) and rejects a v4 module
-// with a clear error. In signed-only mode (a non-empty keyring, every key
+// (null OR an empty keyring) the loader accepts unsigned modules as far as
+// `load_policy` allows them (v1/v2/v3: allow_raw_x86; v5/v6: allow_unsigned_ir
+// or allow_raw_x86) and rejects a v4 module with a clear error. In signed-only mode (a non-empty keyring, every key
 // validated first) the loader rejects every unsigned module (v1/v2/v3/v5/v6)
 // and accepts a v4 module only if its Ed25519 signature verifies against one
 // of the trusted keys — checked on the raw bytes BEFORE the module is parsed
-// and before any executable page is allocated. `null` is the backward-compat
-// default so every existing caller keeps working unchanged against unsigned
-// modules.
+// and before any executable page is allocated.
 //
 // `load_policy` is optional (additive, default nullptr == SECURE DEFAULT):
 // the load-side safety policy. See `EmLoadPolicy`. The secure default
-// (null) grants module_permissions = 0 and allow_raw_x86 = false — only
-// ALL-IR v5 modules are accepted (a v5 module containing any raw-x86
-// fallback function is rejected before any executable allocation), and
-// PERM_FFI-gated natives are rejected at bind time. A host that loads v1-v4
+// (null) grants module_permissions = 0, allow_raw_x86 = false and
+// allow_unsigned_ir = false — no unsigned module is accepted, and PERM_FFI-
+// gated natives are rejected at bind time. With allow_unsigned_ir alone only
+// ALL-IR v5/v6 modules are accepted (a v5 module containing any raw-x86
+// fallback function is rejected before any executable allocation). A host that loads v1-v4
 // artifacts OR mixed/raw v5 artifacts (back-compat / dev tests) passes a
 // non-null policy with allow_raw_x86 = true; a host that trusts the loading
 // module with FFI passes module_permissions = PERM_FFI.

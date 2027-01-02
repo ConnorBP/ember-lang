@@ -1027,7 +1027,7 @@
 
     if (text.slice(start, end) === repl) return null;
     if (cartTooBig(text, utf8Len(text.slice(start, end)), repl)) {
-      return { error: 'the cart would pass 1,048,576 bytes' };
+      return { error: 'the game would pass 1,048,576 bytes' };
     }
     return { start: start, end: end, text: repl };
   }
@@ -1114,7 +1114,7 @@
     if (at === src.length && src.length > 0) prefix = src.charAt(src.length - 1) === '\n' ? '\n' : '\n\n';
     var suffix = (at < src.length && src.charAt(at) !== '\n') ? '\n' : '';
     var ins = prefix + blockText + suffix;
-    if (cartTooBig(src, 0, ins)) return fail('The cart would pass 1,048,576 bytes.');
+    if (cartTooBig(src, 0, ins)) return fail('The game would pass 1,048,576 bytes.');
     var newCaret = at + prefix.length;
     return {
       ok: true,

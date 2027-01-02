@@ -58,6 +58,7 @@ fn after_result() { if (g_new_fl != 0) { open_mode(M_FLAMES); } else { next_afte
 
 // ---- the race
 fn race_begin() {
+    lb_ui_run_begin(); g_lastcall = false;
     load_race_art(g_trk);
     race_setup(g_trk, g_me, 0);
     g_mode = M_RACE; g_show = 0; g_rs = RS_LAMPS; g_pre = 0; g_fin_t = 0; g_start_b = 0; g_count = 0; g_look = 0; g_pop = 0; g_say_t = 0;
@@ -110,7 +111,7 @@ fn race_events() {
             say(SAY_FINAL, (abs_i64(dist) * 256 * 10) / (sp * 60), other, pl > 1 ? 0 : 1, 90);
             audio_final_lap(g_trk + 1);
         }
-        if (g_cup) { g_sv[23] = clamp_i64(g_carry + g_race_t, 0, 99999); sv_commit(); }
+        carry_ahead();
     }
     if (g_got_ev > 0 && !sv_explained(g_got_ev)) { sv_setbit(8 + g_got_ev); say(SAY_ITEM, g_got_ev, g_k[p].ibig, 0, 110); sv_commit(); }
     if (g_hit_ev == 1) { sfx_hit(); } else if (g_hit_ev == 2) { sfx_bellbreak(); }
@@ -135,9 +136,10 @@ fn race_tick_all() {
     if (g_rs == RS_RUN && g_race_t < 12 && g_start_b == 0 && (btnp(5) || btnp(11))) { g_start_b = 1; g_k[g_pk].boost = 45; }
     if (g_rs == RS_PAUSE) { return; }
     race_tick();
+    if (g_race_t % AHEAD == 1) { carry_ahead(); }
     race_events();
     if (g_rs == RS_RUN && g_k[g_pk].fin > 0) { g_rs = RS_FINISH; g_fin_t = 0; g_say_t = 0; if (g_k[g_pk].place <= 3) { sfx_fanfare(); } }
-    if (g_rs == RS_RUN && g_nfin >= 7) { g_count += 1; if (g_count >= 1200) { g_k[g_pk].fin = g_race_t; g_nfin += 1; } } else { g_count = 0; }
+    if (g_rs == RS_RUN && g_nfin >= 7) { g_count += 1; if (g_count >= 1200) { g_k[g_pk].fin = g_race_t; g_nfin += 1; g_lastcall = true; } } else { g_count = 0; }
     if (g_rs == RS_FINISH) {
         g_fin_t += 1;
         if ((g_fin_t >= 150 && btnp(4)) || g_fin_t >= 360) { race_done(); }

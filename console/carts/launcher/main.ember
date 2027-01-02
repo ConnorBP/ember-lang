@@ -1,10 +1,11 @@
 // @cart.version: 1.2.0
 // @cart.version_code: 120
-// EMBER POCKET BOOTLOADER - Native game launcher & Cart Market cart.
+// EMBER POCKET, the start menu: the games that are here, and the Market.
 // Dynamically discovers every cart and BMP icon exposed by the runtime catalog.
-//   D-PAD        move cursor across game grid / market list
-//   A / START    launch or install selected cart
-//   SELECT       toggle Library / Market when online market host is enabled
+//   D-PAD        choose a game
+//   A / START    play it, or get it from the Market
+//   SELECT       to the Market and back, when the console is online
+// The mark begins on the game that was started from here last, else on the first one.
 
 import "sprites.ember";
 import "menu.ember";

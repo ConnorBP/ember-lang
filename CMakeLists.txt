@@ -60,8 +60,8 @@ if(EMBER_WASM_INTERP)
 endif()
 
 # What code the native JIT writes for the console when nobody says otherwise (docs/planning/plan_ARM_SPEED.md section 4.1):
-# 0 plain (today's code), 1 tidy, 2 lean. EMBER_JIT_LEVEL (the environment) and --jit-level beat it. It stays 0 until the list in
-# section 4.3 of the plan is done.
+# 0 plain (today's code), 1 tidy, 2 lean. EMBER_JIT_LEVEL (the environment) and --jit-level beat it. It is 0; the programs
+# handed out for handhelds are built with 2 (tools/build_handheld_runtime.sh, the PortMaster zip in release.yml; section 12 of the plan).
 set(EMBER_JIT_LEVEL_DEFAULT 0 CACHE STRING "Default code generation level of the console JIT: 0, 1 or 2")
 set_property(CACHE EMBER_JIT_LEVEL_DEFAULT PROPERTY STRINGS 0 1 2)
 if(NOT EMBER_JIT_LEVEL_DEFAULT MATCHES "^[012]$")
@@ -140,6 +140,10 @@ if(MSVC)
     add_compile_options(/W4)
 else()
     add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
+    # A program gets the same numbers on every machine, so no compiler may fuse a*b+c into one rounding, anywhere in the project. GCC does so
+    # by default where the processor can (AArch64: it had fused the products of mat4 and quat, ext_mat.cpp and ext_quat.cpp); on x86-64 and in
+    # WebAssembly nothing changes. tools/check_no_fma.sh proves it on the object files (console/linux/test_qemu_aarch64.sh).
+    add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-ffp-contract=off>)
 endif()
 
 # ---- Binary hardening flags (compile-time security mitigations) ----
@@ -275,6 +279,7 @@ add_library(ember STATIC
     # per-function record carries) and back. Self-contained: touches Type only
     # via em_type_codec (emit_type/parse_type) + ThinFunction public members.
     src/thin_ir_ser.cpp
+    src/thin_ir_memory.cpp
     # Phase 2 (plan_POLYMORPHIC_CODE_ENGINE.md §6.1/§6.2): the shared
     # IR-authoring foundation. thin_effects.{hpp,cpp} is the public exhaustive
     # operation-effect model (replaces the private side-effect switch in
@@ -411,6 +416,7 @@ set_source_files_properties(src/codegen_level.cpp PROPERTIES COMPILE_DEFINITIONS
 list(APPEND EMBER_FRONTEND_SOURCES
     src/thin_emit.cpp
     src/thin_emit_arm64.cpp
+    src/thin_emit_arm64_num.cpp
     src/thin_emit_wasm.cpp
     src/module_build.cpp
     src/keyed_hot_reload.cpp
@@ -816,16 +822,16 @@ if(NOT EMBER_WASM_INTERP)
     set_tests_properties(sysv_x64_classify PROPERTIES TIMEOUT 30)
 endif()
 
-# Made-up functions with stack places outside their frame given straight to the ARM64 generator (docs/planning/plan_ARM_SPEED.md 4.3, point 3): it
+# Made-up functions with stack places outside their frame given straight to the ARM64 and the x64 generator (docs/planning/plan_ARM_SPEED.md 4.3, point 3): it
 # must refuse them at every level. It only writes bytes, so the test runs on every machine. emit_places_test_mut leaves out one check at a time;
-# its object comes first on the link line.
+# its objects come first on the link line.
 if(NOT EMBER_WASM_INTERP)
     add_executable(emit_places_test tests/emit_places_test.cpp)
-    add_library(ember_arm64_place_fault_objs OBJECT src/thin_emit_arm64.cpp)
+    add_library(ember_arm64_place_fault_objs OBJECT src/thin_emit_arm64.cpp src/thin_emit.cpp)
     target_include_directories(ember_arm64_place_fault_objs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     add_executable(emit_places_test_mut tests/emit_places_test.cpp $<TARGET_OBJECTS:ember_arm64_place_fault_objs>)
     foreach(t ember_arm64_place_fault_objs emit_places_test_mut)
-        target_compile_definitions(${t} PRIVATE EMBER_ARM64_PLACE_FAULTS=1)
+        target_compile_definitions(${t} PRIVATE EMBER_ARM64_PLACE_FAULTS=1 EMBER_JIT_MUTANTS=1)
     endforeach()
     foreach(t emit_places_test emit_places_test_mut)
         target_link_libraries(${t} PRIVATE ember ember_frontend ember_ed25519)
@@ -833,8 +839,13 @@ if(NOT EMBER_WASM_INTERP)
             target_compile_options(${t} PRIVATE -Werror=switch)      # a new ThinOp: named_places() must say which places it names
         endif()
     endforeach()
-    add_test(NAME emit_places COMMAND emit_places_test)
-    add_test(NAME emit_places_controls COMMAND emit_places_test_mut --count 4000)
+    if(CMAKE_CROSSCOMPILING)
+        add_test(NAME emit_places COMMAND emit_places_test --quick --count 3000)
+        add_test(NAME emit_places_controls COMMAND emit_places_test_mut --quick --count 500)
+    else()
+        add_test(NAME emit_places COMMAND emit_places_test)
+        add_test(NAME emit_places_controls COMMAND emit_places_test_mut --count 4000)
+    endif()
     set_tests_properties(emit_places emit_places_controls PROPERTIES TIMEOUT 300)
 endif()
 
@@ -843,6 +854,14 @@ if(EMBER_LINUX_ARM64)
     target_link_libraries(emit_arm64_test PRIVATE ember ember_frontend ember_ed25519
         ember_ext_string ember_ext_array ember_ext_gc)
     add_test(NAME emit_arm64 COMMAND emit_arm64_test)
+    # the generator for functions of numbers (ember_aot's filters) against the ordinary one, on programs made by chance
+    add_executable(emit_arm64_num_test tests/emit_arm64_num_test.cpp)
+    if(EMBER_GLIBC_COMPAT)      # (EMBER_GLIBC_COMPAT_SRC is only set further down)
+        target_sources(emit_arm64_num_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/glibc_compat.c)
+    endif()
+    target_link_libraries(emit_arm64_num_test PRIVATE ember ember_frontend ember_ed25519 ember_ext_audio ember_ext_math ember_ext_opt ember_frontend ember)
+    add_test(NAME emit_arm64_num COMMAND emit_arm64_num_test)
+    set_tests_properties(emit_arm64_num PROPERTIES TIMEOUT 600)
     add_executable(coroutine_linux_arm64_test tests/coroutine_darwin_test.cpp)
     target_link_libraries(coroutine_linux_arm64_test PRIVATE
         ember ember_frontend ember_ed25519 ember_ext_coroutine)
@@ -1287,6 +1306,13 @@ target_link_libraries(interp_side_table_test PRIVATE ember ember_frontend ember_
 add_test(NAME interp_side_table COMMAND interp_side_table_test)
 set_tests_properties(interp_side_table PROPERTIES TIMEOUT 60)
 
+# interp_bytecode_test: what the interpreter's decoder makes (src/thin_interp_bc.hpp) against the canonical handlers: functions by hand and
+# random ThinIR, the audit of every decoded function, and deliberate faults of the decoder that must be seen.
+add_executable(interp_bytecode_test tests/interp_bytecode_test.cpp)
+target_link_libraries(interp_bytecode_test PRIVATE ember ember_frontend ember_ed25519)
+add_test(NAME interp_bytecode COMMAND interp_bytecode_test)
+set_tests_properties(interp_bytecode PROPERTIES TIMEOUT 600)
+
 # stack_limit_test: GA-SAFE-06 / TC43, the byte-based stack limit (deep recursion with big frames traps StackOverflow on small stacks).
 if(NOT WIN32)
     add_executable(stack_limit_test examples/stack_limit_test.cpp)
@@ -1535,6 +1561,46 @@ if(UNIX)
     target_link_libraries(backend_conf_runner_mut PRIVATE Threads::Threads ember ember_frontend ember_import
         ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
 
+    # Programs under every setting of the JIT (levels, register allocation, passes) against the interpreter and a model in Python:
+    # tools/fuzz/jit_fuzz.py. jit_runner_mut has deliberate faults in the emitter; its objects come first on the link line.
+    add_executable(jit_runner tools/fuzz/jit_runner.cpp)
+    add_library(ember_jit_mutant_objs OBJECT src/thin_emit.cpp)
+    target_include_directories(ember_jit_mutant_objs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/extensions/audio)
+    add_executable(jit_runner_mut tools/fuzz/jit_runner.cpp $<TARGET_OBJECTS:ember_jit_mutant_objs>)
+    foreach(t ember_jit_mutant_objs jit_runner_mut)
+        target_compile_definitions(${t} PRIVATE EMBER_JIT_MUTANTS=1)
+    endforeach()
+    foreach(t jit_runner jit_runner_mut)
+        target_compile_options(${t} PRIVATE -Wno-unused-function -Wno-unused-variable)   # it takes more of backend_conf_runner.cpp than it uses
+        target_link_libraries(${t} PRIVATE Threads::Threads ember_wasm_build ember ember_frontend ember_import
+            ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
+    endforeach()
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_FOUND AND NOT CMAKE_CROSSCOMPILING)
+        set(_ember_jit_fuzz fixed)
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+            list(APPEND _ember_jit_fuzz controls)      # the faults are in the x64 emitter
+        endif()
+        foreach(mode ${_ember_jit_fuzz})
+            add_test(NAME jit_fuzz_${mode} COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/fuzz/jit_fuzz.py ${mode} --build ${CMAKE_BINARY_DIR})
+            set_tests_properties(jit_fuzz_${mode} PROPERTIES TIMEOUT 900 LABELS "backend_conf;diff_fuzz")
+        endforeach()
+    endif()
+
+    # The memory check of loaded IR (src/thin_ir_memory.cpp) against changed modules, judged by a machine of its own. Longer runs:
+    # em_memory_fuzz tests/em_memory tests/lang --skip --interp --load --first N --minutes M (fuzz-nightly.yml).
+    add_executable(em_memory_fuzz tests/em_memory/em_memory_fuzz.cpp)
+    target_link_libraries(em_memory_fuzz PRIVATE Threads::Threads ember_wasm_build ember ember_frontend ember_import
+        ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
+    add_test(NAME em_memory_fixed COMMAND em_memory_fuzz ${CMAKE_CURRENT_SOURCE_DIR}/tests/em_memory ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang
+        --skip --interp --load --count 10000)
+    set_tests_properties(em_memory_fixed PROPERTIES TIMEOUT 900)
+    # controls: with a part of the check switched off the machine must find accesses outside
+    foreach(f 1 2)
+        add_test(NAME em_memory_fault_${f} COMMAND em_memory_fuzz ${CMAKE_CURRENT_SOURCE_DIR}/tests/em_memory --count 3000 --fault ${f})
+        set_tests_properties(em_memory_fault_${f} PROPERTIES TIMEOUT 600 PASS_REGULAR_EXPRESSION "VIOLATION")
+    endforeach()
+
     # The same runner with the list store's faults compiled in (tests/list_safety): each fault must kill a program on every back end.
     # list_store.cpp is compiled again here with EMBER_LIST_STORE_FAULTS, and its objects come first on the link line.
     add_library(ember_list_store_faults OBJECT src/list_store.cpp)
@@ -1586,7 +1652,9 @@ if(UNIX)
     # The differential fuzzer (GA-COMP-06, tools/fuzz/README.md): generated programs on the interpreter, the JIT, the wasm module and
     # the tree-walker. Label backend_conf too, so that only the backend-conf CI job runs them (it builds math_matrix_runner for the
     # tree-walker; without it the fuzzer compares the other back ends only). Exit 77 = skipped without python3 or node.
-    foreach(mode fixed controls shrink)
+    # hot, hot_controls: programs in the shape of a game's inner loops, for the interpreter's decoded instructions, and the faults of its decoder.
+    # far, far_controls: programs with large structs (fields on both sides of every limit of an address form), and a back end that is wrong only there.
+    foreach(mode fixed bits controls shrink hot hot_controls far far_controls)
         add_test(NAME diff_fuzz_${mode} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/fuzz/run_fuzz_ci.sh ${mode} ${CMAKE_BINARY_DIR})
         set_tests_properties(diff_fuzz_${mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS "backend_conf;diff_fuzz")
     endforeach()
@@ -1851,6 +1919,18 @@ ember_passes_case(x86tw_handle_calls valid_fix_x86tw_handle_calls.ember 42 cse)
 foreach(t float_index_load global_narrow_fields global_slice_reassign
           licm_regalloc nan_compare slice_arg_homes try_regalloc)
     ember_passes_case(x86ir_${t} valid_fix_x86ir_${t}.ember 42 licm)
+endforeach()
+# Register allocation with the operand-aware code of JIT levels 1 and 2: `x = a + x` with x in a register.
+foreach(l 0 1 2)
+    ember_passes_case(operand_in_target_l${l} valid_fix_operand_in_target_register.ember 62 "constprop,cse,dce --jit-level ${l}")
+    ember_passes_case(operand_in_target_full_l${l} valid_fix_operand_in_target_register.ember 62
+        "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco --jit-level ${l}")
+endforeach()
+# A copy into a global carries a direction mark where other instructions name a value: the check after each pass must not read it.
+foreach(t "ssa" "inline,ssa,constprop,forward,copyprop,instcombine,cse,gvn,licm,lsr,bounds-elim,boolbranch,dce,dse,simplifycfg,spill_elim,peephole"
+          "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+    string(LENGTH "${t}" _ember_n)
+    ember_passes_case(global_copy_mark_${_ember_n} valid_fix_array_copied_into_global.ember 62 "${t}")
 endforeach()
 ember_passes_case(x86ir_float_mod valid_fix_x86ir_float_mod.ember 45 licm)
 # GA-LANG-03 (namespaced struct/enum types): full pass pipeline must match the no-pass result.
@@ -2481,6 +2561,11 @@ add_executable(load_speed_parts_test tests/load_speed_parts_test.cpp)
 target_link_libraries(load_speed_parts_test PRIVATE ember ember_frontend)
 add_test(NAME load_speed_parts COMMAND load_speed_parts_test)
 set_tests_properties(frontend_robustness PROPERTIES TIMEOUT 120)
+# no_memory_test: the tree of a program is taken down, and lists and maps refuse to grow, while operator new fails.
+add_executable(no_memory_test tests/no_memory_test.cpp)
+target_link_libraries(no_memory_test PRIVATE ember ember_frontend Threads::Threads)
+add_test(NAME no_memory COMMAND no_memory_test)
+set_tests_properties(no_memory PROPERTIES TIMEOUT 60)
 
 # ---- Security-audit fix round: C++ regression gates ----
 # Each pins fixes that a single tests/lang script cannot express (host-built
@@ -2542,6 +2627,15 @@ set_tests_properties(foreach_remove_map_warning PROPERTIES
 add_test(NAME foreach_remove_no_warning
          COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_foreach_remove_after_walk.ember)
 set_tests_properties(foreach_remove_no_warning PROPERTIES FAIL_REGULAR_EXPRESSION "this loop walks")
+add_test(NAME foreach_remove_leave_no_warning
+         COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_foreach_remove_then_leave.ember)
+set_tests_properties(foreach_remove_leave_no_warning PROPERTIES FAIL_REGULAR_EXPRESSION "this loop walks")
+add_test(NAME foreach_resize_warning
+         COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_foreach_resize_while_walking.ember)
+set_tests_properties(foreach_resize_warning PROPERTIES PASS_REGULAR_EXPRESSION "this loop walks 'xs' and `resize` changes it")
+add_test(NAME condition_assign_warning
+         COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_condition_assign_bool.ember)
+set_tests_properties(condition_assign_warning PROPERTIES PASS_REGULAR_EXPRESSION "this if condition sets a variable with `=`, so it is always the same: write `==` to compare")
 
 # Phase 1 follow-up: a bare array/list/repeat size name that resolves to a global/namespace const
 # while a local or parameter of the same name is in scope warns (non-fatal) instead of staying silent.
@@ -3428,6 +3522,9 @@ if(EMBER_WASM_INTERP)
     # CLI so every TU sees the WASM stubs (platform/engine/jit_memory).
     target_compile_definitions(ember PUBLIC EMBER_WASM_INTERP)
     target_compile_definitions(ember_frontend PUBLIC EMBER_WASM_INTERP)
+    if(EMBER_CONSOLE_WASM2JS)
+        target_compile_definitions(ember_frontend PRIVATE EMBER_WASM2JS=1)   # (thin_interp.cpp: aligned words are loaded as such)
+    endif()
     target_compile_definitions(ember_import PUBLIC EMBER_WASM_INTERP)
     target_compile_definitions(ember_ed25519 PUBLIC EMBER_WASM_INTERP)
     foreach(ext vec quat mat string array math map sync lifecycle io gc opt obf audio)
@@ -3503,6 +3600,23 @@ if(EMBER_WASM_INTERP)
                 "${CMAKE_CURRENT_BINARY_DIR}"
                 "${CMAKE_CROSSCOMPILING_EMULATOR}")
     set_tests_properties(wasm_interp_acceptance PROPERTIES TIMEOUT 120)
+
+    # The C++ store of growable lists and maps as 32-bit code (pointers and size_t of four bytes, as in the web console): its whole unit test, the same
+    # test with each of the store's built-in faults (every one must be seen here too), and the list and map programs of tests/lang through ember_wasm.
+    foreach(_t list_store_test list_store_faults_test)
+        if(_t STREQUAL "list_store_faults_test")
+            add_executable(${_t} tests/list_store_test.cpp src/list_store.cpp)
+            target_compile_definitions(${_t} PRIVATE EMBER_LIST_STORE_FAULTS=1)
+        else()
+            add_executable(${_t} tests/list_store_test.cpp)
+        endif()
+        target_link_libraries(${_t} PRIVATE ember ember_frontend)
+        target_compile_options(${_t} PRIVATE ${EMBER_WASM_EH_COMPILE})
+        target_link_options(${_t} PRIVATE "-sENVIRONMENT=node" "-sALLOW_MEMORY_GROWTH=1" "-sEXIT_RUNTIME=1" "-sSTACK_SIZE=1MB" "-sSTACK_OVERFLOW_CHECK=1"
+            "-sNODE_HOST_ENV=1" ${EMBER_WASM_EH_LINK})
+    endforeach()
+    add_test(NAME wasm_lists COMMAND "/bin/bash" "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm_lists.sh" "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CROSSCOMPILING_EMULATOR}")
+    set_tests_properties(wasm_lists PROPERTIES TIMEOUT 300)
 endif() # EMBER_WASM_INTERP (the WASM CLI)
 
 # ===========================================================================
@@ -3562,6 +3676,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         console/core/console_vox_window.cpp
         console/core/console_vox_far.cpp
         console/core/console_vox_sun.cpp
+        console/core/cart_image.cpp
         console/core/console_land.cpp
         console/core/console_body.cpp
         console/core/console_blob.cpp
@@ -3727,6 +3842,18 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             set_tests_properties(hostile_programs_tval_gen PROPERTIES FIXTURES_SETUP hostile_tval)
             add_test(NAME hostile_programs_tval COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_tval.txt)
             set_tests_properties(hostile_programs_tval PROPERTIES FIXTURES_REQUIRED hostile_tval TIMEOUT 600)
+            # Fields far inside the elements of an array, on both sides of every limit of an address form (the scenario far).
+            add_test(NAME hostile_programs_far_gen COMMAND ${EMBER_PYTHON3} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/gen_hostile.py
+                     --seed 4 --count ${EMBER_HOSTILE_COUNT} --only far --out ${CMAKE_CURRENT_BINARY_DIR}/hostile_far.txt)
+            set_tests_properties(hostile_programs_far_gen PROPERTIES FIXTURES_SETUP hostile_far)
+            add_test(NAME hostile_programs_far COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_far.txt)
+            set_tests_properties(hostile_programs_far PROPERTIES FIXTURES_REQUIRED hostile_far TIMEOUT 600)
+            # Programs beyond the reach of the short forms of an instruction: far globals, more than 4,095 functions, large frames, long branches.
+            add_test(NAME hostile_programs_limits_gen COMMAND ${EMBER_PYTHON3} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/gen_limits.py
+                     --out ${CMAKE_CURRENT_BINARY_DIR}/hostile_limits.txt)
+            set_tests_properties(hostile_programs_limits_gen PROPERTIES FIXTURES_SETUP hostile_limits)
+            add_test(NAME hostile_programs_limits COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_limits.txt)
+            set_tests_properties(hostile_programs_limits PROPERTIES FIXTURES_REQUIRED hostile_limits TIMEOUT 600)
             # The hand-written programs (call-depth chains at small limits, a recursion that must still trap, KNOWN-1).
             add_test(NAME hostile_programs_fixed COMMAND hostile_run --strict --quiet ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/fixed.txt)
             # The statement scopes of list and map code (src/thin_lower.hpp): generated programs that crowd walks, pushes, puts, copies
@@ -3762,6 +3889,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                      $<TARGET_FILE:console_run> ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(console_cart_wasm_check PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
             if(EMBER_CONSOLE_JIT_HOST AND NOT CMAKE_CROSSCOMPILING)
+                # every cart on the interpreter: its decoder's output audited, and every tick as on the machine code
+                add_test(NAME console_cart_interp COMMAND ${EMBER_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_cart_interp.sh
+                         $<TARGET_FILE:console_run> ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(console_cart_interp PROPERTIES TIMEOUT 900)
                 add_test(NAME console_run_backend COMMAND ${EMBER_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_console_run_backend.sh
                          $<TARGET_FILE:console_run> ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(console_run_backend PROPERTIES TIMEOUT 300)
@@ -3795,6 +3926,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         target_link_libraries(slim_program_test PRIVATE ember_console_core ember_console_carts)
         add_test(NAME slim_program COMMAND slim_program_test ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(slim_program PROPERTIES TIMEOUT 900)
+        # A cart started from its image (cart_image.hpp, cart_store.hpp): the same messages, program, machine code and run as from its text, for every bundled cart; damaged and foreign files are not used.
+        add_executable(cart_image_test console/tests/cart_image_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+        target_include_directories(cart_image_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core ${CMAKE_CURRENT_SOURCE_DIR}/console/native ${CMAKE_CURRENT_SOURCE_DIR}/console/display)
+        target_link_libraries(cart_image_test PRIVATE ember_console_core ember_console_carts)
+        add_test(NAME cart_image COMMAND cart_image_test)
+        set_tests_properties(cart_image PROPERTIES TIMEOUT 900)
         # for_each_on when a helper thread cannot be started (its own operator new: no other test's code in it).
         add_executable(load_workers_test console/tests/load_workers_test.cpp)
         target_include_directories(load_workers_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
@@ -3814,7 +3951,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         set_tests_properties(console_bootloader PROPERTIES TIMEOUT 120)
 
         # SDL-free test of the native tick-timed audio scheduler (console/native/pocket_audio.hpp).
-        add_executable(pocket_audio_test console/tests/pocket_audio_test.cpp)
+        add_executable(pocket_audio_test console/tests/pocket_audio_test.cpp ${EMBER_GLIBC_COMPAT_SRC})
         target_include_directories(pocket_audio_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
         target_link_libraries(pocket_audio_test PRIVATE Threads::Threads)   # the M9 test holds the scheduler's lock from a second thread
         # The sound code is part of the "no fused operation" rule (plan_ARM_SPEED.md rule 3): GCC's GNU-mode default fuses a*b+c on AArch64.
@@ -3822,6 +3959,15 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         add_test(NAME pocket_audio COMMAND pocket_audio_test)
         set_tests_properties(pocket_audio PROPERTIES TIMEOUT 120)
 
+        # The synth's own way to ALSA (console/native/alsa_out.hpp) against a sound card made of numbers: sleep, wake, pause, a lost device.
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_executable(alsa_out_test console/tests/alsa_out_test.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_include_directories(alsa_out_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
+            target_link_libraries(alsa_out_test PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+            target_compile_options(alsa_out_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            add_test(NAME alsa_out COMMAND alsa_out_test)
+            set_tests_properties(alsa_out PROPERTIES TIMEOUT 120)
+        endif()
         # The halo on the processor (console/display/halo_cpu.hpp): NEON against its plain twin and both against the first version. The halo's loops are written
         # for the compiler to vectorise: -fno-math-errno makes the square roots plain instructions, -ffp-contract=off keeps vector and scalar code equal.
         add_executable(halo_cpu_test console/tests/halo_cpu_test.cpp console/display/display_core.cpp ${EMBER_GLIBC_COMPAT_SRC})
@@ -3866,6 +4012,14 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             # The audio callback's cost with the lane filters, headless (the handheld run: console/tools/pocket_filter_timing.cpp).
             add_executable(pocket_filter_timing console/tools/pocket_filter_timing.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(pocket_filter_timing PRIVATE ember_pocket_filters Threads::Threads)
+            # What the sound of a real game costs, part by part, and the sound itself as a file (console/tools/pocket_sound_cost.cpp).
+            add_executable(pocket_sound_cost console/tools/pocket_sound_cost.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(pocket_sound_cost PRIVATE ember_pocket_filters Threads::Threads)
+            target_compile_options(pocket_sound_cost PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            # Two renderings of one tune, the same to an ear? (console/tools/sound_compare.cpp; its controls are the test)
+            add_executable(sound_compare console/tools/sound_compare.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            add_test(NAME sound_compare COMMAND sound_compare --selftest)
+            set_tests_properties(sound_compare PROPERTIES TIMEOUT 120)
             # The offline renderer of the audio parity tools, with the lane filters (docs/planning/plan_NATIVE_AUDIO_PARITY.md).
             add_executable(pocket_audio_render console/tools/pocket_audio_render.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_compile_definitions(pocket_audio_render PRIVATE POCKET_RENDER_FILTERS)
@@ -3901,12 +4055,15 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 console/native/pocket_jit_guard.cpp console/native/pocket_message.cpp console/native/pocket_stop.cpp
                 console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(ember_pocket_native PRIVATE ember_console_core ember_console_carts ember_pocket_filters)
+            if(CMAKE_SYSTEM_NAME STREQUAL "Linux")   # the program's own number: the images of unchanged carts are bound to it (console/native/cart_store.hpp); without one there are none
+                target_link_options(ember_pocket_native PRIVATE "LINKER:--build-id=sha1")
+            endif()
             # Sound and screen code of the program: no fused multiply-add (plan_ARM_SPEED.md rule 3, F5); the ARM sound code had some.
             target_compile_options(ember_pocket_native PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
             target_include_directories(ember_pocket_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/kern ${CMAKE_CURRENT_SOURCE_DIR}/console/tools
                 ${CMAKE_CURRENT_SOURCE_DIR}/console/native ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
             find_package(Threads REQUIRED)
-            target_link_libraries(ember_pocket_native PRIVATE Threads::Threads)
+            target_link_libraries(ember_pocket_native PRIVATE Threads::Threads ${CMAKE_DL_LIBS})      # (dlopen: alsa_out.hpp takes libasound at run time)
             if(NOT EMBER_POCKET_HEADLESS_ONLY_ON)
                 find_package(SDL2 QUIET)
                 if(SDL2_FOUND)
@@ -3940,6 +4097,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_executable(blob_store_test console/tests/blob_store_test.cpp)
             add_test(NAME blob_store COMMAND blob_store_test)
             set_tests_properties(blob_store PROPERTIES TIMEOUT 120)
+            # a world erased while the game's folder cannot be written, the program killed at every moment of it: land built afterwards is never taken
+            add_executable(region_places_test console/tests/region_places_test.cpp)
+            add_test(NAME region_places COMMAND region_places_test)
+            set_tests_properties(region_places PROPERTIES TIMEOUT 120)
 
             # The helpers that take a test's scratch folders away when it passes (tools/test_tmp/).
             add_executable(tidy_test tools/test_tmp/tidy_test.cpp)
@@ -4019,7 +4180,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_link_libraries(ember_pocket_native PRIVATE ember_pocket_display)
 
             # The backend choice (D1(b)), the JIT quarantine marker and the PERF lines: SDL-free C++ tests that also run under QEMU.
-            foreach(_pt pocket_backend pocket_jit_guard market_words)
+            foreach(_pt pocket_backend pocket_jit_guard market_words record_file save_start)
                 add_executable(${_pt}_test console/tests/${_pt}_test.cpp
                     console/native/pocket_host.cpp console/native/pocket_backend.cpp console/native/pocket_jit_guard.cpp
                     console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
@@ -4069,6 +4230,13 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_test(NAME pocket_display_gl_cpu COMMAND pocket_display_gl_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(pocket_display_gl_cpu PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
                 ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless;EMBER_HALO=cpu")
+            # how a start finds its way to draw and what the next one learns from it, a hang at every call: a made-up driver, no GL
+            add_executable(display_way_test console/tests/display_way_test.cpp)
+            target_include_directories(display_way_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tests)
+            target_link_libraries(display_way_test PRIVATE ember_pocket_display Threads::Threads)
+            target_compile_options(display_way_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            add_test(NAME display_way COMMAND display_way_test)
+            set_tests_properties(display_way PROPERTIES TIMEOUT 600)
             # @shader and shade() in the core, no GL: every rule broken once, CPU pictures, the game seeing nothing (plan_GPU_SHADERS 3.5, 5, 7).
             add_executable(shader_core_test console/tests/shader_core_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(shader_core_test PRIVATE ember_console_core ember_console_carts)
@@ -4122,12 +4290,24 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_include_directories(native_leave_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
             add_test(NAME native_leave COMMAND native_leave_test)
             set_tests_properties(native_leave PROPERTIES TIMEOUT 300)
+            # closing a game never takes a stored save away: closed in its menu, after CONTINUE, a new game over an old save; killed at every point of every write; with the rules from before as the control
+            add_executable(native_leave_saves_test console/tests/native_leave_saves_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(native_leave_saves_test PRIVATE ember_console_core ember_console_carts)
+            target_include_directories(native_leave_saves_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            add_test(NAME native_leave_saves COMMAND native_leave_saves_test)
+            set_tests_properties(native_leave_saves PROPERTIES TIMEOUT 300)
             # the far map of an endless world (@far): the fill, the heights against the real land, one step, the controls
             add_executable(vox_far_test console/tests/vox_far_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(vox_far_test PRIVATE ember_console_core ember_console_carts)
             target_include_directories(vox_far_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
             add_test(NAME vox_far COMMAND vox_far_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(vox_far PROPERTIES TIMEOUT 900)
+            # a ride over Cairnlight's endless land at the carts' top speed: the land and the horizon are made ahead of it, counted in units (no clock)
+            add_executable(vox_ride_test console/tests/vox_ride_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(vox_ride_test PRIVATE ember_console_core ember_console_carts)
+            target_include_directories(vox_ride_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            add_test(NAME vox_ride COMMAND vox_ride_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(vox_ride PROPERTIES TIMEOUT 900)
             # the sun map (vox_sun, vox_sunlit): the shade against an exact ray, the ticks a sweep takes, digging, a day of the light, and the controls that must fail
             add_executable(vox_sun_test console/tests/vox_sun_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(vox_sun_test PRIVATE ember_console_core ember_console_carts)
@@ -4193,8 +4373,8 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 ENVIRONMENT "WEB_SHADER_PAGE_SECONDS=480")
             # the endless worlds' pages and the one with running water: heavy for a software GPU, so with a limit of their own
             add_test(NAME web_shader_endless COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/test_web_shader.sh ${CMAKE_CURRENT_SOURCE_DIR})
-            set_tests_properties(web_shader_endless PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77
-                ENVIRONMENT "WEB_SHADER_PAGES=web_shader_endless_page web_shader_endless2_page web_shader_far_page web_shader_flow_page;WEB_SHADER_PAGE_SECONDS=580")
+            set_tests_properties(web_shader_endless PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77
+                ENVIRONMENT "WEB_SHADER_PAGES=web_shader_endless_page web_shader_endless2_page web_shader_ride_page web_shader_far_page web_shader_flow_page;WEB_SHADER_PAGE_SECONDS=580")
             # The shaders with memory (the picture before, filled grids): a test of their own, the pages of web_shader fill its ten minutes
             add_test(NAME web_shader_memory COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/test_web_shader.sh ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(web_shader_memory PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77
@@ -4209,6 +4389,18 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                     COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_display_gl.sh
                             $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test>)
                 set_tests_properties(pocket_display_e2e PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+                # The trial of the display in the real program, on a graphics driver that hangs, crashes and refuses on demand: a library that stands where SDL looks for libEGL.
+                find_library(EMBER_TEST_EGL NAMES EGL libEGL.so.1)
+                if(EMBER_TEST_EGL AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
+                    add_library(fault_egl SHARED console/tests/fault_egl.cpp)
+                    target_include_directories(fault_egl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/display)
+                    target_link_options(fault_egl PRIVATE -Wl,--no-as-needed)
+                    target_link_libraries(fault_egl PRIVATE ${EMBER_TEST_EGL} ${CMAKE_DL_LIBS})
+                    add_test(NAME pocket_halo_trial_e2e
+                        COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_halo_trial.sh
+                                $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> $<TARGET_FILE:fault_egl>)
+                    set_tests_properties(pocket_halo_trial_e2e PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
+                endif()
                 add_test(NAME pocket_shader_e2e
                     COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_shader_native.sh
                             $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> ${CMAKE_CURRENT_SOURCE_DIR})
@@ -4314,6 +4506,17 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             -sSTACK_SIZE=4MB -sSTACK_OVERFLOW_CHECK=1)
         # add_test on an executable target prepends CMAKE_CROSSCOMPILING_EMULATOR (node) automatically.
 
+        # The interpreter's decoder and its loop in the form they have in this module (WebAssembly or JavaScript), against the canonical
+        # handlers: tests/interp_bytecode_test.cpp with an interpreter of its own, which has the deliberate faults the web modules lack.
+        add_executable(console_interp_bytecode_test tests/interp_bytecode_test.cpp src/thin_interp.cpp)
+        target_compile_definitions(console_interp_bytecode_test PRIVATE EMBER_INTERP_FAULTS=1 $<$<BOOL:${EMBER_CONSOLE_WASM2JS}>:EMBER_WASM2JS=1>)
+        target_link_libraries(console_interp_bytecode_test PRIVATE ember_frontend ember ember_ed25519)
+        target_compile_options(console_interp_bytecode_test PRIVATE -ffp-contract=off ${EMBER_WASM_EH_COMPILE})
+        target_link_options(console_interp_bytecode_test PRIVATE ${EMBER_WASM_EH_LINK} $<$<BOOL:${EMBER_CONSOLE_WASM2JS}>:-sWASM=0>
+            -sENVIRONMENT=node -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=4MB)
+        add_test(NAME console_interp_bytecode COMMAND console_interp_bytecode_test --seeds 4000)
+        set_tests_properties(console_interp_bytecode PROPERTIES TIMEOUT 600)
+
         if(EMBER_WASM_EH STREQUAL "wasm" OR EMBER_CONSOLE_WASM2JS)
             add_executable(ember_console_web console/core/console_abi.cpp)
             target_compile_options(ember_console_web PRIVATE ${EMBER_WASM_EH_COMPILE})
@@ -4329,8 +4532,9 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_library(ember_console_carts_web STATIC ${EMBER_CONSOLE_CARTS_WEB_CPP})
             target_include_directories(ember_console_carts_web PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
             target_link_libraries(ember_console_web PRIVATE ember_console_core ember_console_carts_web)
-            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_palette_glow,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_tick_ex,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_audio_filters,_ec_audio_mix,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music,_ec_set_scripts_dir,_ec_catalog_count,_ec_catalog_name_ptr,_ec_catalog_name_len,_ec_catalog_title_ptr,_ec_catalog_title_len,_ec_catalog_src_ptr,_ec_catalog_src_len,_ec_register_cart_icon,_ec_has_pending_launch,_ec_take_pending_launch,_ec_pending_launch_ptr,_ec_pending_launch_len,_ec_runtime_version,_ec_runtime_version_ptr,_ec_runtime_version_len,_ec_set_bootloader_mode,_ec_bootloader_mode,_ec_bootloader_version_code,_ec_set_bootloader_version_code,_ec_catalog_upsert_cart,_ec_catalog_cart_version_code,_ec_catalog_baseline_sha,_ec_market_buffer,_ec_market_reset,_ec_market_set_enabled,_ec_market_set_state,_ec_market_set_progress,_ec_market_set_latest_runtime,_ec_market_clear_entries,_ec_market_set_dev_pubkey,_ec_market_add_entry,_ec_market_set_entry_icon,_ec_market_verify_download,_ec_market_take_refresh_request,_ec_market_take_install_request,_ec_market_entry_count,_ec_market_entry_slug_ptr,_ec_market_entry_slug_len,_ec_market_entry_kind,_ec_market_entry_official,_ec_market_set_entry_words,_ec_market_entry_meta_sig,_ec_market_entry_version_code,_ec_lb_reset,_ec_lb_set_enabled,_ec_lb_available,_ec_lb_set_cart,_ec_lb_clear_cart,_ec_lb_set_status,_ec_lb_set_my_rank,_ec_lb_clear_entries,_ec_lb_add_entry,_ec_lb_take_request,_ec_lb_req_slug_ptr,_ec_lb_req_slug_len,_ec_lb_req_board_ptr,_ec_lb_req_board_len,_ec_lb_req_tag_ptr,_ec_lb_req_tag_len,_ec_lb_req_score,_ec_lb_req_sha256_ptr,_ec_lb_req_sha256_len,_ec_lb_req_version_code,_ec_shade_host,_ec_shader_count,_ec_shader_glsl,_ec_shader_glsl_len,_ec_shader_info,_ec_shader_uniform_name,_ec_shader_uniform_kind,_ec_shader_array_count,_ec_shader_array_name,_ec_shader_array_len,_ec_shader_array_id,_ec_shader_array_data,_ec_shade_count,_ec_shade_each_tick,_ec_shade_forget,_ec_shade_has_last,_ec_shade_epoch,_ec_shade_reads_before,_ec_shade_grid_count,_ec_shade_grid_info,_ec_shade_grid_cells,_ec_shade_fill_count,_ec_shade_fills_done,_ec_shade_info,_ec_shade_limits,_ec_shade_uniforms,_ec_shade_snap_fb,_ec_shade_snap_lp,_ec_shade_vcam,_ec_shade_vend,_ec_see_glsl_endless,_ec_see_glsl_far,_ec_see_glsl_boxes,_ec_aim_glsl,_ec_see_glsl_aimed,_ec_vox_boxes,_ec_far_info,_ec_far_data,_ec_far_rows,_ec_far_rects,_ec_far_rect_data,_ec_far_set,_ec_shade_aim,_ec_see_glsl,_ec_shader_see_info,_ec_shader_see,_ec_vox_aim,_ec_away_hu,_ec_away_dist,_ec_vox_info,_ec_vox_cells,_ec_vox_heights,_ec_vox_look,_ec_vox_plan,_ec_vox_op,_ec_vox_gpu_reset,_ec_vox_stat,_ec_blob_buffer,_ec_blob_provide,_ec_blob_pending,_ec_blob_data,_ec_blob_len,_ec_blob_counter,_ec_blob_taken,_ec_blob_done,_ec_blob_used,_ec_reg_attach,_ec_reg_next,_ec_reg_pull,_ec_reg_req,_ec_reg_data,_ec_reg_buffer,_ec_reg_loaded,_ec_reg_written,_ec_reg_erased,_ec_reg_listed,_ec_reg_flush,_ec_reg_busy,_ec_reg_saved,_ec_set_leaving,_ec_set_pad_caps,_ec_set_backend,_ec_backend_reason,_ec_wasm_step,_ec_wasm_stat,_ec_see_glsl_clear,_ec_vox_clear,_ec_watch_buffer,_ec_watch")
+            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_palette_glow,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_tick_ex,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_audio_filters,_ec_audio_mix,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music,_ec_set_scripts_dir,_ec_catalog_count,_ec_catalog_name_ptr,_ec_catalog_name_len,_ec_catalog_title_ptr,_ec_catalog_title_len,_ec_catalog_src_ptr,_ec_catalog_src_len,_ec_register_cart_icon,_ec_has_pending_launch,_ec_take_pending_launch,_ec_pending_launch_ptr,_ec_pending_launch_len,_ec_runtime_version,_ec_runtime_version_ptr,_ec_runtime_version_len,_ec_set_bootloader_mode,_ec_bootloader_mode,_ec_bootloader_version_code,_ec_set_bootloader_version_code,_ec_catalog_upsert_cart,_ec_catalog_cart_version_code,_ec_catalog_baseline_sha,_ec_market_buffer,_ec_market_reset,_ec_market_set_enabled,_ec_market_set_state,_ec_market_set_progress,_ec_market_set_latest_runtime,_ec_market_clear_entries,_ec_market_set_dev_pubkey,_ec_market_add_entry,_ec_market_set_entry_icon,_ec_market_verify_download,_ec_market_take_refresh_request,_ec_market_take_install_request,_ec_market_entry_count,_ec_market_entry_slug_ptr,_ec_market_entry_slug_len,_ec_market_entry_kind,_ec_market_entry_official,_ec_market_set_entry_words,_ec_market_entry_meta_sig,_ec_market_entry_version_code,_ec_lb_reset,_ec_lb_set_enabled,_ec_lb_available,_ec_lb_set_cart,_ec_lb_clear_cart,_ec_lb_set_status,_ec_lb_set_my_rank,_ec_lb_clear_entries,_ec_lb_add_entry,_ec_lb_take_request,_ec_lb_req_slug_ptr,_ec_lb_req_slug_len,_ec_lb_req_board_ptr,_ec_lb_req_board_len,_ec_lb_req_tag_ptr,_ec_lb_req_tag_len,_ec_lb_req_score,_ec_lb_req_sha256_ptr,_ec_lb_req_sha256_len,_ec_lb_req_version_code,_ec_shade_host,_ec_shader_count,_ec_shader_glsl,_ec_shader_glsl_len,_ec_shader_info,_ec_shader_uniform_name,_ec_shader_uniform_kind,_ec_shader_array_count,_ec_shader_array_name,_ec_shader_array_len,_ec_shader_array_id,_ec_shader_array_data,_ec_shade_count,_ec_shade_each_tick,_ec_shade_forget,_ec_shade_has_last,_ec_shade_epoch,_ec_shade_reads_before,_ec_shade_grid_count,_ec_shade_grid_info,_ec_shade_grid_cells,_ec_shade_fill_count,_ec_shade_fills_done,_ec_shade_info,_ec_shade_limits,_ec_shade_uniforms,_ec_shade_snap_fb,_ec_shade_snap_lp,_ec_shade_vcam,_ec_shade_vend,_ec_see_glsl_endless,_ec_see_glsl_far,_ec_see_glsl_boxes,_ec_aim_glsl,_ec_see_glsl_aimed,_ec_vox_boxes,_ec_far_info,_ec_far_data,_ec_far_rows,_ec_far_rects,_ec_far_rect_data,_ec_far_set,_ec_shade_aim,_ec_see_glsl,_ec_shader_see_info,_ec_shader_see,_ec_vox_aim,_ec_away_hu,_ec_away_dist,_ec_vox_info,_ec_vox_cells,_ec_vox_heights,_ec_vox_look,_ec_vox_plan,_ec_vox_op,_ec_vox_gpu_reset,_ec_vox_rects,_ec_vox_stat,_ec_blob_buffer,_ec_blob_provide,_ec_blob_pending,_ec_blob_data,_ec_blob_len,_ec_blob_counter,_ec_blob_taken,_ec_blob_done,_ec_blob_used,_ec_reg_attach,_ec_reg_next,_ec_reg_pull,_ec_reg_req,_ec_reg_data,_ec_reg_buffer,_ec_reg_loaded,_ec_reg_written,_ec_reg_erased,_ec_reg_listed,_ec_reg_flush,_ec_reg_busy,_ec_reg_saved,_ec_set_leaving,_ec_set_pad_caps,_ec_set_backend,_ec_backend_reason,_ec_wasm_step,_ec_wasm_stat,_ec_see_glsl_clear,_ec_vox_clear,_ec_watch_buffer,_ec_watch")
             string(APPEND EC_EXPORTS ",_ec_shade_sun,_ec_sun_rows,_ec_sun_data,_ec_sun_sent,_ec_sun_resend,_ec_sun_ms")   # the sun map (vox_sunlit)
+            string(APPEND EC_EXPORTS ",_ec_blob_asks,_ec_hold_start,_ec_begin")   # big saves: whether a game that is being closed may be asked to save (console_blob.hpp); they are handed over before @entry
             set(EC_COMMON_LINK -sMODULARIZE=1 -sENVIRONMENT=web,node -sALLOW_MEMORY_GROWTH=1
                 -sINITIAL_MEMORY=32MB -sSTACK_SIZE=4MB -sSTACK_OVERFLOW_CHECK=1 -sFILESYSTEM=0
                 "-sEXPORTED_FUNCTIONS=${EC_EXPORTS}" "-sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32,UTF8ToString")
@@ -4447,7 +4651,7 @@ if(NOT EMBER_WASM_INTERP)   # (the wasm builds have no Threads::Threads and run 
 add_executable(list_store_faults_test tests/list_store_test.cpp src/list_store.cpp)
 target_compile_definitions(list_store_faults_test PRIVATE EMBER_LIST_STORE_FAULTS=1)
 target_link_libraries(list_store_faults_test PRIVATE ember ember_frontend Threads::Threads)
-foreach(_lf 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20)
+foreach(_lf 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21)
     add_test(NAME list_store_fault_${_lf} COMMAND ${CMAKE_COMMAND} -DEXE=${EMBER_TEST_TOOL_DIR}/list_store_faults_test -DARGS=guard
         -DENVVAR=LIST_FAULT -DENVVAL=${_lf} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
     set_tests_properties(list_store_fault_${_lf} PROPERTIES TIMEOUT 60)

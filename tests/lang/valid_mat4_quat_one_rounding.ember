@@ -1,0 +1,16 @@
+// expect: 0
+// mat4 * mat4 and quat * quat round after every product and every sum, on every machine. GCC fused them on AArch64 (one rounding for a
+// product and the sum it goes into), so the last bit was another one there than on x86-64.
+fn main() -> i64 {
+    let a = mat4_new();
+    let b = mat4_new();
+    let v: f32[4] = [0.1f, 0.1f, 0.1f, 0.2f];
+    for (let mut k: i64 = 0; k < 4; k = k + 1) { mat4_set(a, 0, k, v[k]); mat4_set(b, k, 0, v[k]); }
+    let c = a * b;
+    if (f32_bits(mat4_get(c, 0, 0)) != (0x3d8f5c2a as u64)) { return 1; }      // fused: 0x3d8f5c29
+    let p = quat_new(0.1f, 0.2f, 0.3f, 0.7f);
+    let q = quat_new(0.7f, 0.3f, 0.1f, 0.2f);
+    let r = p * q;
+    if (f32_bits(quat_w(r)) != (0xbca3d70c as u64)) { return 2; }          // fused: 0xbca3d70d
+    return 0;
+}

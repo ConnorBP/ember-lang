@@ -18,7 +18,15 @@ expect_red() { # description, grep pattern, extra args...
 out="$("${CHECK[@]}" 2>&1)"; rc=$?
 if [ $rc -eq 0 ]; then echo "ok   the tree as it is passes"; else echo "FAIL the tree as it is does not pass"; printf '%s\n' "$out" | tail; fails=$((fails + 1)); fi
 
-expect_red "a ctest that exists only with the console option and is in no -R list of linux-console" 'ctest not run.*zz_fake_console' --inject-ctest zz_fake_console@console
+# a test that exists only with the console option: linux-x64 builds the console and runs whatever is there, so it is covered; without the console in
+# linux-x64 it is in no list of linux-console and must be red. (The group `rest` of linux-arm64-qemu runs whatever is there as well, but does not build the
+# console, though two other groups of that job do: a check that looks at a job as a whole would count it and stay green here.)
+out="$("${CHECK[@]}" --inject-ctest zz_fake_console@console 2>&1)"; rc=$?
+if [ $rc -eq 0 ]; then echo "ok   a new test of the console is run by linux-x64 without being named"; else echo "FAIL a new test of the console counts as not run"; printf '%s\n' "$out" | tail -3; fails=$((fails + 1)); fi
+W0="$TMP/ci_x64_without_console.yml"
+sed 's/ -DEMBER_BUILD_LINUX_CONSOLE=ON -B build_linux_x64$/ -B build_linux_x64/' "$ROOT/.github/workflows/ci.yml" > "$W0"
+cmp -s "$W0" "$ROOT/.github/workflows/ci.yml" && { echo "FAIL self-test: the sed changed nothing (linux-x64 without the console)"; fails=$((fails + 1)); }
+expect_red "a ctest that exists only with the console option and is in no -R list, when linux-x64 does not build the console" 'ctest not run.*zz_fake_console' --inject-ctest zz_fake_console@console --workflow "$W0"
 expect_red "a test script that no job reaches" 'script not run.*zz_fake_test.cjs' --inject-script console/tests/zz_fake_test.cjs
 expect_red "an exception for a test that a job runs" 'stale exception.*pocket_pad' --inject-exception 'pocket_pad no reason'
 

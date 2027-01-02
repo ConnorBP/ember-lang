@@ -1,0 +1,13 @@
+// expect-error: case value type mismatch (switch on Dir, 'RED' is Color)
+// expect-error: case 300 can never match: the switch value is u8
+// expect-error-count: 2
+enum Dir : u8 { N, E }
+enum Color : u8 { Red, Blue }
+const RED: Color = Color::Red;
+const BIG: i64 = 300;
+fn f(d: Dir, v: u8) -> i64 {
+    switch (d) { case RED: return 1; default: break; }
+    switch (v) { case BIG: return 2; default: break; }
+    return 0;
+}
+fn main() -> i64 { return f(Dir::N, 1); }

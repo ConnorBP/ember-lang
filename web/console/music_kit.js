@@ -1711,11 +1711,13 @@
     return out;
   }
   function printBass(o, base) {   // ' bass <wave> <vol>' when it differs from what the line inherits (the tune's, or triangle 10)
+    if (base && o.bw === undefined) return '';                     // a section that says nothing has the tune's
     var bw = o.bw === undefined ? 2 : o.bw, bv = o.bw === undefined ? 10 : o.bv;
     var cw = base && base.bw !== undefined ? base.bw : 2, cv = base && base.bw !== undefined ? base.bv : 10;
     return (bw !== cw || bv !== cv) ? ' bass ' + WAVES[bw] + ' ' + bv : '';
   }
   function printFallback(o, base) {   // the line 'fallback <wave> <vol>' when it differs from what the section inherits (the tune's, or triangle 10)
+    if (base && o.dw === undefined) return '';
     var dw = o.dw === undefined ? 2 : o.dw, dv = o.dw === undefined ? 10 : o.dv;
     var cw = base && base.dw !== undefined ? base.dw : 2, cv = base && base.dw !== undefined ? base.dv : 10;
     return (dw !== cw || dv !== cv) ? 'fallback ' + WAVES[dw] + ' ' + dv + '\n' : '';
@@ -2229,7 +2231,7 @@
     anchor = pickAnchor(anchor);
     var lead = leadFor(anchor);
     return { ok: true, at: anchor, del: '', ins: lead + printed + '\n', caret: anchor + lead.length, kase: 3,
-      msg: (opts.start ? 'This cart already starts its own music; add ' + tn + '(); where it should start'
+      msg: (opts.start ? 'This game already starts its own music; add ' + tn + '(); where it should start'
         : 'Added ' + tn + '. Call ' + tn + '(); where it should start') };
   }
 

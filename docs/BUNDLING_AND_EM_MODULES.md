@@ -712,7 +712,9 @@ signed-only; keys absent (null `verify`) == unsigned dev OK.
   - `ember_cli emit-em input.ember output.em`, or
     `ember_cli run input.ember --emit-em output.em`, runs the full pipeline,
     serializes initialized globals, and does not execute.
-  - `ember_cli run --load-em file.em [--fn name]` registers the same standard
+  - `ember_cli run --load-em file.em [--fn name]` needs `--allow-unsigned-em`
+    (IR modules) or `--allow-raw-em` (raw native code): an unsigned module is
+    refused by default, here as in `pipe` and `link`. It registers the same standard
     native and overload-symbol allowlist, loads in a fresh process, and invokes
     the selected export. Source `link "file.em" as alias;` uses the same loader.
     v2 exports are type-checked from slot-indexed canonical signatures; only v1

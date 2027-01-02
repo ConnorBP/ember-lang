@@ -125,6 +125,15 @@ function blocks(md) {
       if (!m) off.push('not in the skill: ' + re.source.slice(0, 40)); else if (N(m[1]) !== v) off.push(m[0].slice(0, 60) + ' (the engine: ' + v + ')');
     }
     check(off.length === 0, facts.length + ' limits and costs of the tables are the engine\'s constants' + list(off));
+    // ranges that only the function itself knows: [the words of the skill, the line of the engine that makes them true]
+    const dev = repo('console', 'core', 'console_device.cpp');
+    const ranges = [
+      [/light\(level: i64\)[^\n]*0\.\.100 \(-1 = follow the backlight again/, /g_dev\.dl = level < 0 \? 255 : uint8_t\(std::min<int64_t>\(level, 100\)\)/],
+      [/palette_fade\([^\n]*t: 0\.\.256, 256 = the target/, /const int64_t k = clampi\(t, 0, 256\)/],
+      [/`2` while a chip draws but the block world is still being sent/, /return \(!vox::has_world\(\) \|\| vox::gpu_settled\(\)\) \? 1 : 2;/],
+      [/spr_fit[\s\S]{0,120}w x h \(0\.\.4096\)/, /h = clampi\(h, 0, 4096\)/], [/textscale\(s: i64\)[^\n]*1\.\.4/, /tscale = int\(clampi\(s, 1, 4\)\)/], [/tone\([^\n]*\(20\.\.20000\), duration 1\.\.2000 ms/, /clampi\(f1, 20, 20000\)\);\s*e\[3\] = int32_t\(clampi\(ms, 1, \(g_dev\.vwave & kAudioSoft\) \? kSoftMaxMs : 2000\)\)/],
+    ].filter(([said, is]) => !said.test(con) || !is.test(dev)).map(([said]) => said.source.slice(0, 50));
+    check(ranges.length === 0, 'the ranges of light, palette_fade, gpu, spr_fit, textscale and tone are the ones the functions have' + list(ranges));
   }
   // the code blocks
   const TICKS = 'right 20, a 2, wait 20, left 10, up 5, b 2, down 5, start 2, wait 20';
@@ -155,6 +164,14 @@ function blocks(md) {
     check((seen.length > 0 || which === 'ember-game-maker') && bad.length === 0, which + ': all ' + seen.length + ' ember blocks are right (' + Object.entries(seen.reduce((o, k) => ({ ...o, [k]: (o[k] || 0) + 1 }), {})).map(([k, n]) => n + ' ' + k).join(', ') + ')' + list(bad));
   }
   await codeBlocks('ember-console', con);
+  {
+    // the big save of the skill, over two starts: what the first stores is there in the @entry of the second
+    const f = path.join(fresh('big'), 'main.ember');
+    write(f, blocks(con).find((b) => /@cart\.title: Big Save/.test(b.text)).text);
+    const play = async (keep, keys) => { const g = await K.Game.boot(env, K.loadProject(f), { seed: 42, keep }); const start = g.get('gold'); for (const k of K.keyFrames(K.parseKeys(keys))) if (!g.step(k.mask, k.axes)) break; return { g, start, end: g.get('gold'), said: g.trace.map((t) => t.text).join(' ') }; };
+    const a = await play(null, 'a 1, wait 2, a 1, wait 2, a 1, wait 1800'), b = await play({ saves: a.g.slots(), blobs: a.g.blobs }, 'wait 3');
+    check(a.start === 0 && a.end === 3 && b.start === 3 && a.said + b.said === '', 'the big save of the skill: three pieces of gold are there again when the next start has run its @entry (' + [a.start, a.end, b.start, a.said + b.said].join(', ') + ')');
+  }
   // the rules of section 2 and what the natives do: [words of the skill, what must fail or run, what must hold]
   const RULES = [
     ['no f-strings', inTick('let n = 3; text(f"HP {n}");'), 'f-strings are not available'],
@@ -190,7 +207,10 @@ function blocks(md) {
     ['returns 1 ok, 0 rejected + log line', 'global v: i64 = 5;\n' + ENTRY.replace('return', 'v = music("nonsense here"); return') + '@on_tick fn t_() { }', { v: 0 }],
     ['current step or -1', 'global v: i64 = 5;\n' + inTick('v = music_pos();'), { v: -1 }],
     ['`gpu()` returns `1` when GPU shaders are active, `0` on CPU fallback', 'global v: i64 = 5;\n' + inTick('v = gpu();'), { v: 0 }],
-    ['states: 0 none, 1 writing, 2 stored', 'global v: i64 = 5;\nglobal w: i64 = 5;\nglobal b: u8[4];\nglobal n: i64 = 0;\n' + inTick('n += 1; if (n == 1) { v = blob_info(15, 0); blob_save(b[..], 15); } w = blob_info(15, 0);'), { v: 0, w: 2 }, 'wait 3'],
+    ['states: 0 none, 1 writing, 2 stored', 'global v: i64 = 5;\nglobal w: i64 = 5;\nglobal b: u8[4];\nglobal n: i64 = 0;\n' + inTick('n += 1; if (n == 1) { v = blob_info(15, 0); blob_save(b[..], 15 + 16 * 4); } w = blob_info(15, 0);'), { v: 0, w: 2 }, 'wait 3'],
+    ['arg = slot + 16 * length in bytes!', 'global v: i64 = 5;\nglobal w: i64 = 5;\nglobal x: i64 = 5;\nglobal b: u8[8];\nglobal c: u8[8];\n' + inTick('if (frame() == 1) { b[7] = 9; blob_save(b[..], 3 + 16 * 8); } v = blob_info(3, 1); w = blob_load(c[..], 3); x = c[7] as i64;'), { v: 8, w: 8, x: 9 }, 'wait 3'],
+    ['length 0 empties the slot', 'global v: i64 = 5;\nglobal w: i64 = 5;\nglobal b: u8[8];\n' + inTick('if (frame() == 1) { blob_save(b[..], 3 + 16 * 8); } if (frame() == 2) { v = blob_load(b[..], 3); blob_save(b[..], 3); } if (frame() == 3) { w = blob_load(b[..], 3); }'), { v: 8, w: 0 }, 'wait 4'],
+    ['minus the length if dst is too small', 'global v: i64 = 5;\nglobal b: u8[8];\nglobal c: u8[2];\n' + inTick('if (frame() == 1) { blob_save(b[..], 3 + 16 * 8); } v = blob_load(c[..], 3);'), { v: -8 }, 'wait 3'],
   ];
   const plain = con.replace(/\s+/g, ' ');
   async function rules(which, md, table) {
@@ -429,6 +449,9 @@ function blocks(md) {
       ['ember-console', 'Button bits: `0` Left, `1` Right, `2` Up, `3` Down,', 'Button bits: `0` Up, `1` Down, `2` Left, `3` Right,', /Button bits/],
       ['ember-console', 'lead saw 7 bass saw 9\n', 'lead saw 7 bass saw 9 pad triangle 6\n', /too many words on the line/],
       ['ember-console', 'slots 0..15, up to 128 KiB', 'slots 0..3, up to 128 KiB', /slots 0\.\.3/],
+      ['ember-console', 'blob_save(sv[..], 0 + 16 * 16);', 'blob_save(sv[..], 0);', /big save of the skill/],
+      ['ember-console', '(-1 = follow the backlight again', '(255 = follow the backlight again', /ranges of light/],
+      ['ember-console', 't: 0..256, 256 = the target', 't: 0..255, 255 = the target', /ranges of light/],
       ['ember-console', 'rectb(x: i64, y: i64, w: i64, h: i64)', 'rectb(x: i64, y: i64, w: i64)', /rectb takes 4/],
       ['ember-console', '`abs_i64`, `min_i64`', '`absi_i64`, `min_i64`', /absi_i64/],
       ['ember-game-maker', '`expected parameter name`', '`no such words`', /the compiler says/],

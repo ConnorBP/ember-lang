@@ -23,7 +23,7 @@ mkport() {   # mkport DIR: a ports folder with the launcher and a stub program
 echo "ARGS: $*" > "$PWD/stub_args.txt"
 echo "PWD: $PWD" >> "$PWD/stub_args.txt"
 echo "PAD: ${SDL_GAMECONTROLLERCONFIG:-none}" >> "$PWD/stub_args.txt"
-echo "ENV: dz=${EMBER_POCKET_STICK_DEADZONE-unset} rate=${EMBER_POCKET_AUDIO_RATE-unset} log=${EMBER_POCKET_PAD_LOG-unset}" >> "$PWD/stub_args.txt"
+echo "ENV: dz=${EMBER_POCKET_STICK_DEADZONE-unset} rate=${EMBER_POCKET_AUDIO_RATE-unset} log=${EMBER_POCKET_PAD_LOG-unset} out=${EMBER_POCKET_AUDIO_OUT-unset} halo=${EMBER_HALO-unset} jit=${EMBER_JIT_LEVEL-unset}" >> "$PWD/stub_args.txt"
 exit "${STUB_RC:-0}"
 STUB
     chmod 644 "$1/emberpocket/ember_pocket_native"       # the launcher must make it executable itself (a FAT card has no mode bits)
@@ -56,10 +56,13 @@ check "ember.conf: a known name with a plain value still counts (a trailing comm
 check "ember.conf: a value is text, not shell (a substitution is passed on as the letters it is)" grep -q -F -- '--display $(touch' "$A"
 check "ember.conf: an unknown name (PATH, EXTRA_ARGS) changes nothing" bash -c "! grep -q -- '--evil' '$A' && grep -q -- '^ARGS: ' '$A'"
 # a value in quotes with a comment after it (fine while the file was shell), and the names the program reads itself (README: the stick's deadzone)
-printf '%s\n' 'EMBER_POCKET_DISPLAY="crt"   # my look' "EMBER_POCKET_BORDER = 'full'" 'export EMBER_POCKET_STICK_DEADZONE=8000' 'EMBER_POCKET_AUDIO_RATE=$(id)' 'EMBER_POCKET_PAD_LOG="1"' > "$P/emberpocket/ember.conf"
+printf '%s\n' 'EMBER_POCKET_DISPLAY="crt"   # my look' "EMBER_POCKET_BORDER = 'full'" 'export EMBER_POCKET_STICK_DEADZONE=8000' 'EMBER_POCKET_AUDIO_RATE=$(id)' 'EMBER_POCKET_AUDIO_OUT=alsa' 'EMBER_POCKET_PAD_LOG="1"' 'EMBER_HALO=try' 'EMBER_JIT_LEVEL=0' > "$P/emberpocket/ember.conf"
 bash "$P/Ember Pocket.sh" >/dev/null 2>&1
 check "ember.conf: a value in quotes followed by a comment counts without its quotes" grep -q -- '--border full --display crt ' "$A"
-check "ember.conf: the stick's deadzone and the pad log reach the program, a value that is not a short word or number does not" grep -q -- '^ENV: dz=8000 rate=unset log=1$' "$A"
+check "ember.conf: the stick's deadzone, the pad log, the way to the sound card, the trial of the display and the level of the machine code reach the program, a value that is not a short word or number does not" grep -q -- '^ENV: dz=8000 rate=unset log=1 out=alsa halo=try jit=0$' "$A"
+: > "$P/emberpocket/ember.conf"
+bash "$P/Ember Pocket.sh" >/dev/null 2>&1
+check "without the line nobody asks for the trial of the display" grep -q -- '^ENV: .* halo=unset jit=unset$' "$A"
 printf '\xef\xbb\xbfEMBER_POCKET_DISPLAY=crt\r\nEMBER_POCKET_STATUS=off\r\n' > "$P/emberpocket/ember.conf"
 bash "$P/Ember Pocket.sh" >/dev/null 2>&1
 check "launcher passes the settings of the runner hook" bash -c "EMBER_POCKET_RUNNER='echo RUNNER' bash '$P/Ember Pocket.sh' >/dev/null 2>&1; grep -q '^RUNNER ./ember_pocket_native --fullscreen' '$P/emberpocket/log.txt'"
@@ -128,6 +131,30 @@ Z="$T/out/ember.zip"
 check "package_arkos --zip works" bash "$PKG" --bin "$BIN" --zip "$Z"
 check "the zip tests clean" unzip -tq "$Z"
 check "the zip holds the launcher, the program and the gamelist but no save" bash -c "unzip -Z1 '$Z' > '$T/zip.lst'; grep -qx 'Ember Pocket.sh' '$T/zip.lst' && grep -qx emberpocket/ember_pocket_native '$T/zip.lst' && grep -qx gamelist.xml '$T/zip.lst' && ! grep -E '\\.(sav|epsav)\$|^emberpocket/saves/.' '$T/zip.lst'"
+
+# ---- 4b. the PortMaster bundle's launcher: ember.conf gives the level of the machine code, read and never run, and nothing else ----
+PMB="$T/pm"; fake_elf "$T/pm_bin" pm
+check "package_portmaster --stage-only works" bash "$ROOT/tools/package_portmaster.sh" --stage-only --bin "$T/pm_bin" --out "$PMB"
+# PortMaster itself, stubbed: its control.txt names the folder of the games and brings the functions the launcher calls
+mkdir -p "$T/xdg/PortMaster"
+printf '%s\n' 'directory="${PM_ROOT#/}"' 'sdl_controllerconfig=none' 'ESUDO=' 'get_controls() { :; }' 'pm_platform_helper() { :; }' 'pm_finish() { :; }' > "$T/xdg/PortMaster/control.txt"
+mkdir -p "$PMB/ports"; mv "$PMB/emberpocket" "$PMB/ports/emberpocket"
+cat > "$PMB/ports/emberpocket/ember_pocket_native" <<'STUB'
+#!/bin/bash
+echo "JIT: ${EMBER_JIT_LEVEL-unset}" > "$PWD/stub_args.txt"
+STUB
+pm_level() {   # pm_level TEXT: what the program is given with this ember.conf
+    printf "$1" > "$PMB/ports/emberpocket/ember.conf"
+    env -u EMBER_JIT_LEVEL PM_ROOT="$PMB" XDG_DATA_HOME="$T/xdg" HOME="$T" bash "$PMB/Ember Pocket.sh" >/dev/null 2>&1; sleep 0.2
+    cat "$PMB/ports/emberpocket/stub_args.txt"
+}
+if [ -d /opt/system/Tools/PortMaster ] || [ -d /opt/tools/PortMaster ]; then echo "skip PortMaster is installed here"; else
+    check "PortMaster: EMBER_JIT_LEVEL=0 in ember.conf reaches the program" test "$(pm_level 'EMBER_JIT_LEVEL=0\n')" = "JIT: 0"
+    check "PortMaster: also from a file with a BOM and CR LF, the last line counts" test "$(pm_level '\xef\xbb\xbfEMBER_JIT_LEVEL=1\r\n# x\r\n EMBER_JIT_LEVEL = 2 \r\n')" = "JIT: 2"
+    check "PortMaster: no such line: the program's own default" test "$(pm_level 'FOO=1\n')" = "JIT: unset"
+    check "PortMaster: another value, or a command behind it, is not taken" test "$(pm_level 'EMBER_JIT_LEVEL=7\nEMBER_JIT_LEVEL=0; touch '"$T"'/pwned_pm\nEMBER_JIT_LEVEL=$(touch '"$T"'/pwned_pm)\n')" = "JIT: unset"
+    check "PortMaster: and no command in ember.conf ran" test ! -e "$T/pwned_pm"
+fi
 
 # ---- 5. the sysroot recipe and the program build refuse what they must (no network: the files are there already) ----
 DEBS="$T/debs"; mkdir -p "$DEBS"; echo "not a package" > "$DEBS/libc6_2.28-10+deb10u1_arm64.deb"

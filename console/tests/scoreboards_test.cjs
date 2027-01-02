@@ -21,13 +21,15 @@ const PARTIAL = process.env.SCOREBOARDS_PARTIAL === '1';
 
 const CONSOLE_CARTS = ['last_ember', 'ember_pong', 'iron_crater', 'tidewatch', 'sunward', 'mosskeep', 'homefire', 'warmlings',
   'ember_pinball', 'cinder_run', 'blaze_maze', 'ridge_run', 'updraft',
-  'wyrm_grid', 'lantern_cross', 'kiln_stack', 'drift_rock', 'prism_break', 'steamworks', 'glasskey_hall'];   // the six before the last set their own palette: overlay v3; glasskey_hall is Romi's: the overlay without colour 15
+  'wyrm_grid', 'lantern_cross', 'kiln_stack', 'drift_rock', 'prism_break', 'steamworks', 'glasskey_hall',
+  'ember_brawl', 'wildfire_karts'];   // the six before glasskey_hall set their own palette: overlay v3; glasskey_hall is Romi's: the overlay without colour 15; the last two draw their own values (scoreboard_own.cjs)
 const MARKET_CARTS = ['glacier_slide', 'star_hopper', 'ember_spark'];
 const TAG0 = { homefire: 57, warmlings: 57 };   // slot 63 is their checksum
 const BEGIN = '// ---- BEGIN scoreboard.ember (copy of console/carts/last_ember/scoreboard.ember) ----\n';
 const END = '// ---- END scoreboard.ember ----\n';
 const canonicalPath = path.join(root, 'console/carts/last_ember/scoreboard.ember');
 const canonicalV3Path = path.join(root, 'console/shared/scoreboard_v3.ember');   // overlay v3: the carts that set their own palette
+const Own = require(path.join(root, 'console/shared/scoreboard_own.cjs'));   // the rule that makes the overlay of the games that draw their own values from v3
 const marketLegacyV2Path = path.join(root, 'console/tests/scoreboards/market_legacy_v2.ember'); // frozen signed overlay for legacy Market carts until re-signed
 
 const failures = [];
@@ -65,7 +67,10 @@ function copiesProblems(canonical, sources, canonicalV3, marketLegacyV2) {
   const problems = [];
   for (const s of sources) {
     if (s.overlay === null) { problems.push(s.id + ': no overlay copy'); continue; }
-    if (ROMI_CARTS.includes(s.id)) {
+    if (Own.GAMES.includes(s.id)) {
+      if (s.overlay !== Own.ownOverlay(canonicalV3 || '')) problems.push(s.id + ': the game draws its own values: the overlay must be what console/shared/scoreboard_own.cjs makes of v3, byte for byte');
+      for (const need of [/^const LB_LOW: bool = (true|false);/m, /^fn lb_cart_value\(v: i64\) \{/m, /^fn lb_cart_value_w\(v: i64\) -> i64 \{/m, /^fn lb_cart_unit\(\) \{/m]) if (!need.test(s.rest)) problems.push(s.id + ': the game does not say how its values are drawn (' + need.source.slice(1, 26) + ')');
+    } else if (ROMI_CARTS.includes(s.id)) {
       if (s.overlay !== noTide(canonical)) problems.push(s.id + ': Romi\'s game: the overlay must be the canonical one with colour 15 turned into 14, byte for byte');
       if (drawsTide(s.overlay)) problems.push(s.id + ': the overlay draws colour 15 (Romi\'s)');
     } else if (MARKET_CARTS.includes(s.id) && marketLegacyV2 !== undefined) {
@@ -77,7 +82,7 @@ function copiesProblems(canonical, sources, canonicalV3, marketLegacyV2) {
     const m = /^const LB_SAV_TAG0: i64 = (\d+);/m.exec(s.rest);
     if (!m) problems.push(s.id + ': LB_SAV_TAG0 is not defined by the cart');
     else if (Number(m[1]) !== want) problems.push(s.id + ': LB_SAV_TAG0 is ' + m[1] + ', want ' + want);
-    if (!/^const LB_BOARDS: i64 = [1-4];/m.test(s.rest)) problems.push(s.id + ': LB_BOARDS (1..4) is not defined by the cart');
+    if (!/^const LB_BOARDS: i64 = [1-8];/m.test(s.rest)) problems.push(s.id + ': LB_BOARDS (1..8) is not defined by the cart');
     if (s.rest.includes('lb_submit(')) problems.push(s.id + ': lb_submit( appears outside the overlay');
     const at = s.overlay.indexOf('fn lb_ui_submit_now');
     const end = s.overlay.indexOf('\nfn ', at + 1);
@@ -121,6 +126,15 @@ for (const p of problems) console.log('       ' + p);
   check(copiesProblems(canonical, [romi], canonicalV3).length === 0, 'control: Romi\'s game with the colour-15-free overlay passes the copies check');
   check(copiesProblems(canonical, [Object.assign({}, romi, { overlay: canonical })], canonicalV3).length > 0, 'mutation: Romi\'s game with the canonical overlay (it draws colour 15) fails the copies check');
   check(copiesProblems(canonical, [Object.assign({}, romi, { overlay: noTide(canonical).replace('color(14); cursor(48, 28); text("SUBMITTED!")', 'color(15); cursor(48, 28); text("SUBMITTED!")') })], canonicalV3).length > 0, 'mutation: Romi\'s game with one colour 15 put back fails the copies check');
+  // the games that draw their own values: what the rule gives passes, v3 itself and a copy with one byte changed do not, nor does a game that does not say how
+  const own = { id: Own.GAMES[0], overlay: Own.ownOverlay(canonicalV3), rest: pal.rest + 'const LB_LOW: bool = true;\nfn lb_cart_value(v: i64) { num(v); }\nfn lb_cart_value_w(v: i64) -> i64 { return 4; }\nfn lb_cart_unit() { }\n' };
+  check(copiesProblems(canonical, [own], canonicalV3).length === 0, 'control: a game that draws its own values with the overlay of the rule passes the copies check');
+  check(!/lb_c\(15\)|\? 15 :|\blight\(/.test(own.overlay) && /lb_c\(15\)/.test(canonicalV3), 'the overlay of the rule draws no colour 15 and lights nothing');
+  check(copiesProblems(canonical, [Object.assign({}, own, { overlay: canonicalV3 })], canonicalV3).length > 0, 'mutation: such a game with overlay v3 as it is fails the copies check');
+  check(copiesProblems(canonical, [Object.assign({}, own, { overlay: own.overlay.replace('"POSTED! RANK #"', '"POSTED! RANG #"') })], canonicalV3).length > 0, 'mutation: one changed letter in such a copy fails the copies check');
+  check(copiesProblems(canonical, [Object.assign({}, own, { rest: own.rest.replace('const LB_LOW', 'const LB_LAW') })], canonicalV3).length > 0, 'mutation: a game that does not say which value is the best one fails the copies check');
+  let stale = false; try { Own.ownOverlay(canonicalV3.replace('text("PTS ");', 'text("POINTS ");')); } catch (e) { stale = /overlay v3 has changed/.test(e.message); }
+  check(stale, 'mutation: a v3 in which the rule does not find its place any more is noticed');
   const flipped = canonical.slice(0, 100) + String.fromCharCode(canonical.charCodeAt(100) ^ 1) + canonical.slice(101);
   check(copiesProblems(canonical, [Object.assign({}, good, { overlay: flipped })]).length > 0, 'mutation: one flipped byte in a copy fails the copies check');
   check(copiesProblems(canonical, [Object.assign({}, good, { rest: good.rest.replace('= 57', '= 58') })]).length > 0, 'mutation: homefire with LB_SAV_TAG0 = 58 fails the copies check');

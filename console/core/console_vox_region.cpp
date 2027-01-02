@@ -708,7 +708,7 @@ void reg_attach(bool on) {
     g_att = on;
 }
 bool reg_attached() { return g_att; }
-void reg_cold_start() { g_world_set = false; g_world_over = 0; g_cap_raw = g_cap_pend = 0; g_cap_pset = false; }
+void reg_cold_start() { g_th_next = 0; g_world_set = false; g_world_over = 0; g_cap_raw = g_cap_pend = 0; g_cap_pset = false; }
 void reg_set_cap(int n) { g_cap_pend = n < 1 ? 0 : n > 9999 ? 9999 : n; g_cap_pset = true; }
 void reg_set_world(int64_t id) { g_world_over = id; g_world_set = true; }
 void reg_open_world(int64_t seed) {

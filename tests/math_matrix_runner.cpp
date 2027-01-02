@@ -38,6 +38,7 @@
 #include "../src/ember_pass_registry.hpp"
 #include "../src/ember_pass_pipeline.hpp"
 #include "../src/jit_memory.hpp"
+#include "../src/list_store.hpp"
 #include "../src/import.hpp"
 #include "../src/trap_locs.hpp"
 #include "../src/source_map.hpp"
@@ -122,7 +123,7 @@ std::vector<std::string> parse_cases(const std::string& src) {
 #if MM_HAVE_TW && !defined(_WIN32)
 // The ext_gc natives are SysV; tree-walker code calls natives with the Win64 ABI. Wrap
 // each one in an ms_abi thunk (integer args only, at most 4 words).
-void* g_mm_real[16];
+void* g_mm_real[24];
 typedef int64_t (*MmSysV4)(int64_t, int64_t, int64_t, int64_t);
 template <int I> MM_W64 int64_t mm_thunk(int64_t a, int64_t b, int64_t c, int64_t d) {
     return reinterpret_cast<MmSysV4>(g_mm_real[I])(a, b, c, d);
@@ -138,16 +139,16 @@ bool wrap_natives_ms_abi(std::unordered_map<std::string, NativeSig>& natives) {
         int words = 0;
         bool ok = !s.ret.is_float() && s.fn_ptr != nullptr;
         for (auto& p : s.params) {
-            if (p.is_float() || p.is_slice || p.is_lambda) ok = false;
-            ++words;
+            if (p.is_float() || p.is_lambda) ok = false;
+            words += p.is_slice ? 2 : 1;   // a text is a pointer and a length
         }
-        if (words > 4 || n >= 16) ok = false;
+        if (words > 4 || n >= 24) ok = false;
         if (!ok) {
             std::fprintf(stderr, "ember: tw: cannot wrap native '%s' in an ms_abi thunk\n", kv.first.c_str());
             return false;
         }
         g_mm_real[n] = s.fn_ptr;
-        s.fn_ptr = MmMk<16>::T::v[n];
+        s.fn_ptr = MmMk<24>::T::v[n];
         ++n;
     }
     return true;
@@ -193,6 +194,11 @@ bool front_end(Module& m, const Opts& o) {
     m.layouts = build_struct_layouts(m.prog);
     m.prog.string_xor_key = 0;
     ext_gc::register_natives(m.natives);
+    {   // the two behind `a == b` and `a < b` of texts
+        std::unordered_map<std::string, NativeSig> lists;
+        register_list_natives(lists);
+        for (const char* n : {"__ember_text_eq", "__ember_text_cmp"}) m.natives[n] = lists.at(n);
+    }
 #if MM_HAVE_TW && !defined(_WIN32)
     if (o.backend == "tw" && !wrap_natives_ms_abi(m.natives)) return false;
 #endif

@@ -62,6 +62,7 @@
     var opened = null;                // the tune on the desk when it is a text in a function of the author's own: { name, text, path }; openedFrom is the name of a block of this tool
     var desk = false;                 // the desk is shown, not the list of the game's tunes
     var deskText = '', parked = [];   // what the desk held when it was opened; what was changed and not written into the code before another tune was opened
+    var ear = null, earAsked = false, earDone = false, earTune = null, wantPlay = false;      // the console that plays the tune (music_ear.js), and the text it has
     var hearBtns = [], hearing = '', mineBack = null;   // a tune played from the list: its key, and what the desk gets back afterwards
     var playing = false, P = null, frame = 0, acc = 0, lastT = null, raf = 0, rafFrames = 0, cartAtStart = null, playStep = -1;
     var cw = 14, rh = 12, dpr = 1, drawnStep = -2, drawnVaryKey = '';
@@ -967,7 +968,7 @@
         onList(secL, pb, 'click', function () {
           renamingSec = false; ctl.renBox.hidden = true;
           activeSection = nm;
-          if (playing && auditionMode === 'loop' && P && P.section) P.section(tune, activeSection, 0);
+          if (playing && auditionMode === 'loop') toSection(activeSection, 0);
           setControlsFromTune(tune);
           refreshAll(-1);
         });
@@ -1104,7 +1105,7 @@
       autoB.setAttribute('aria-pressed', !liveState.manualSec ? 'true' : 'false');
       onList(sbSecL, autoB, 'click', function () {
         liveState.manualSec = false; liveState.secName = '';
-        if (P && P.section) P.section(tune, '', liveState.quantized ? 1 : 0);
+        toSection('', liveState.quantized ? 1 : 0);
         ctl.sbQueued.hidden = true;
         refreshSandboxSections();
         updateLiveSnippet();
@@ -1115,7 +1116,7 @@
         onList(sbSecL, sb, 'click', function () {
           liveState.manualSec = true; liveState.secName = nm;
           if (P && P.section) {
-            P.section(tune, nm, liveState.quantized ? 1 : 0);
+            toSection(nm, liveState.quantized ? 1 : 0);
             ctl.sbQueued.hidden = !(P.dyn && P.dyn.pendingSec >= 0);
           }
           refreshSandboxSections();
@@ -1350,10 +1351,14 @@
       ctl.callBox.disabled = exists;
       ctl.insert.title = ro ? readOnlyWhy() : '';
     }
-    function refreshAll(skipLane) {
+    function refreshAlso() {
       var also = M.alsoIn(tune);
       ctl.also.hidden = !also.length;
-      ctl.also.textContent = also.length ? 'Also in this tune: ' + also.join(', ') + '. The game plays it and it stays in the code; here the tune sounds without it.' : '';
+      ctl.also.textContent = also.length ? 'Also in this tune: ' + also.join(', ') + '. It is played and stays in the code; there is no knob for it here.' + (earFailed() ? ' This browser plays the tune without it here, the game plays it.' : '') : '';
+    }
+    function earFailed() { return earAsked && earDone && !ear; }
+    function refreshAll(skipLane) {
+      refreshAlso();
       refreshLanes(skipLane);
       refreshChords();
       layout();
@@ -2068,15 +2073,49 @@
       if (anySolo) return !!solos[lane];
       return !mutes[lane];
     }
+    // the tune is played by a console of its own; until it is there, and where there is none, by the roll's player, which knows neither pad nor reverb
+    function askEar() {
+      if (earAsked || !EP.MusicEar || !host.audio.console) return;
+      earAsked = true;
+      host.audio.console().then(function (M2) {
+        earDone = true;
+        if (destroyed) return;
+        if (M2) ear = EP.MusicEar.create(M2);
+        if (wantPlay) { wantPlay = false; play(); }
+        refreshAlso();
+      }, function () { earDone = true; if (wantPlay) { wantPlay = false; play(); } });
+    }
+    function earText() { return M.printText(M.whole(tune)); }
+    function earLive() {
+      var solo = solos[0] || solos[1] || solos[2] || solos[3], v = [];
+      for (var l = 0; l < 4; l++) v.push(laneAudible(l) ? liveState.laneVol[l] : 0);
+      v.push(solo ? 0 : 15);
+      return { lanes: v, semi: liveState.keyShift, mode: liveState.modeOvr, tps: liveState.tpsOvr };
+    }
+    // a section for both: the one that is heard and the one that is shown
+    function toSection(name, q) {
+      if (P && P.section) P.section(tune, name, q);
+      if (ear && playing) ear.section(name, !!q);
+    }
+    function earTick() {
+      if (tune !== earTune && !tuneErrors().length) {             // a change is heard from the next step on; a row that is not finished yet waits
+        earTune = tune;
+        var r = ear.change(earText());
+        if (!r.ok) setResult('The console does not take this tune: ' + r.error + '.');
+      }
+      ear.tick(earLive());
+      host.audio.drain(ear.M);
+    }
     function tickOnce() {
       frame++;
       var ev = P.call(frame, tune), out = [];
+      if (ear) { earTick(); ev = []; }
       for (var k = 0; k < ev.length; k++) {
         var e = ev[k];
         if (e[5] >= 0 && e[5] < 4 && !laneAudible(e[5])) continue;
         out.push(e[0], e[1], e[2], e[3], e[4]);
       }
-      if (out.length) host.audio.play(new Int32Array(out), undefined, undefined, P.filters ? P.filters(true) : undefined);
+      if (out.length) host.audio.play(new Int32Array(out), undefined, undefined, P.filters ? P.filters(true) : undefined);      // (no second console: an old browser, or no room for one)
       var pSec = playingSecName();
       if (followPlay && auditionMode === 'song' && pSec !== activeSection) {
         activeSection = pSec;
@@ -2122,12 +2161,19 @@
     }
     function scrollToPlay() { if (playStep >= 0) scrollToStep(playStep); }
     function play() {
-      if (playing) return;
+      if (playing || wantPlay) return;
       var errs = tuneErrors();
       if (errs.length) { setResult('Fix the highlighted rows first: ' + errs[0].msg + '.'); return; }
+      if (!ear && EP.MusicEar && host.audio.console && !earFailed()) { wantPlay = true; askEar(); return; }      // pressed before the second console is there: it begins as soon as it is
+      wantPlay = false;
       drawnStep = -2; drawnVaryKey = '';
       P = M.createVaryPlayer ? M.createVaryPlayer() : M.createPlayer(); frame = 0; acc = 0; lastT = null; rafFrames = 0; playStep = -1;
       applyLiveStateToPlayer();
+      if (ear) {
+        earTune = tune;
+        var r = ear.start(earText(), earLive(), auditionMode === 'loop' ? activeSection : liveState.manualSec && liveState.secName ? liveState.secName : '');
+        if (!r.ok) { P = null; setResult('The console does not take this tune: ' + r.error + '.'); return; }
+      }
       cartAtStart = host.cartId();
       playing = true;
       host.hold(true);
@@ -2138,6 +2184,7 @@
       raf = win.requestAnimationFrame(loop);
     }
     function stop() {
+      wantPlay = false;
       if (!playing) return;
       playing = false;
       if (raf && win.cancelAnimationFrame) win.cancelAnimationFrame(raf);
@@ -2285,13 +2332,13 @@
       auditionMode = 'loop';
       ctl.modeLoop.setAttribute('aria-pressed', 'true');
       ctl.modeSong.setAttribute('aria-pressed', 'false');
-      if (playing && P && P.section) P.section(tune, activeSection, 0);
+      if (playing) toSection(activeSection, 0);
     });
     on(ctl.modeSong, 'click', function () {
       auditionMode = 'song';
       ctl.modeLoop.setAttribute('aria-pressed', 'false');
       ctl.modeSong.setAttribute('aria-pressed', 'true');
-      if (playing && P && P.section && !liveState.manualSec) P.section(tune, '', 0);
+      if (playing && !liveState.manualSec) toSection('', 0);
     });
     on(ctl.tunesPick, 'change', function () {
       var v = ctl.tunesPick.value;
@@ -2364,7 +2411,7 @@
     on(ctl.halveBars, 'click', function () { var nb = curView().chords.length; if (nb >= 2) doResizeBars(Math.max(1, Math.floor(nb / 2))); });
     on(ctl.section, 'change', function () {
       activeSection = ctl.section.value || 'main';
-      if (playing && auditionMode === 'loop' && P && P.section) P.section(tune, activeSection, 0);
+      if (playing && auditionMode === 'loop') toSection(activeSection, 0);
       setControlsFromTune(tune);
       refreshAll(-1);
     });
@@ -2431,7 +2478,7 @@
     on(ctl.sbMixCombat, 'click', function () { [15, 15, 14, 15].forEach(function (v, l) { setLiveLaneVol(l, v); }); });
     on(ctl.sbQuant, 'change', function () { liveState.quantized = ctl.sbQuant.checked; updateLiveSnippet(); });
     on(ctl.sbDuck, 'click', function () {
-      if (P && P.duck) { P.duck(400); setResult('Ducked arpeggio and drums for 400 ms.'); }
+      if (P && P.duck) { P.duck(400); if (ear && playing) ear.duck(400); setResult('Ducked arpeggio and drums for 400 ms.'); }
       else setResult('Start Play first to preview ducking.');
     });
     on(ctl.sbCueBtn, 'click', function () {
@@ -2442,6 +2489,7 @@
       if (!playing) play();
       if (P && P.cue) {
         P.cue(cue, playing, liveState.quantized ? 1 : 0);
+        if (ear) ear.cue(M.printText(cue), liveState.quantized);
         setResult('Triggered cue ' + b.name + (liveState.quantized ? ' (next bar).' : ' (immediate).'));
       }
     });
@@ -2488,6 +2536,7 @@
     function show() {
       if (destroyed) return;
       visible = true;
+      askEar();                                         // so that the first press of Play finds it ready
       if (!docListeners.length) onDoc('visibilitychange', function () { if (doc.hidden) stop(); });
       var cart = host.cartId();
       if (cart !== lastCart) { if (lastCart !== null) { desk = false; deskText = ''; parked = []; } lastCart = cart; openedFrom = null; opened = null; nameTouched = false; }

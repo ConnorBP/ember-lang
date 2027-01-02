@@ -1,39 +1,42 @@
 # Cart Market & Signing Guide
 
-The Ember Pocket **Cart Market** lets players browse, install, and update carts straight from the Bootloader (`MKT` tab) without leaving the handheld. Every downloaded cart is verified in C++/WASM before it touches storage: SHA-256 content hashes, 24x24 BMP icon checks, anti-rollback version checks, dry-run compilation, and Ed25519 signatures for official carts and bootloader updates.
+The Ember Pocket **Cart Market** lets players get games and newer versions of them from the start menu, without leaving the handheld. Every downloaded cart is verified in C++/WASM before it touches storage: SHA-256 content hashes, 24x24 BMP icon checks, anti-rollback version checks, dry-run compilation, and Ed25519 signatures for official carts and updates of the menu.
 
-## 1. Browsing & Installing in the Bootloader (`MKT` tab)
+## 1. The start menu and the Market
 
-When the console runs on a host with a Market endpoint (default `/api/v1`, or `?market=https://...` / `http://localhost:...`), the Bootloader displays a **CART MARKET** storefront tile as the very first selectable icon (`slot 0`) in the `LIB` grid (hidden when offline/embedded).
+The start menu lists the games that are here. Its mark begins on the game that was started from the menu last, also after the console was switched off, and on the first game when there was none: the first press of `A` always starts a game. (A game opened by a link or from the web page's own list does not move the mark.)
+
+When the console runs on a host with a Market endpoint (default `/api/v1`, or `?market=https://...` / `http://localhost:...`), a tile **THE MARKET** stands before the first game; without one it is not there.
 
 | Input | Action |
 |---|---|
-| `A` on **CART MARKET** tile (or `SELECT`) | Enter the `MKT` Cart Market browser |
-| `B` (or `SELECT`) in `MKT` | Return to the `LIB` game grid |
-| `LEFT` / `RIGHT` in `MKT` | Cycle the header filter pill: `ALL`, `OFFICIAL`, `UPDATES`, `INSTALLED` |
-| `UP` / `DOWN` in `MKT` | Move cursor through the filtered list |
-| `A` in `MKT` | Install or update the selected cart, launch if current, or retry/sync when offline |
-| `START` in `MKT` | Install/update and immediately launch the cart |
+| `A` on the tile, or `SELECT` | Open the Market |
+| `B` (or `SELECT`) in the Market | Back to the games that are here |
+| `LEFT` / `RIGHT` in the Market | Another list: `ALL GAMES`, `OFFICIAL`, `UPDATES`, `I HAVE` |
+| `UP` / `DOWN` in the Market | Choose a game |
+| `A` in the Market | Get or update the game, play it when it is here, or try again when there was no connection |
+| `START` in the Market | Get or update it and play at once |
 
-### Badges & Status Indicators
+### What stands on a card
 
-- **Action pill (top right of each card):**
-  - `[GET]` — not installed yet.
-  - `[PLAY]` — installed and up to date (`A` or `START` launches it).
-  - `[UPD]` — a newer `version_code` is available; row 3 shows `v1.0.0 -> v1.1.0`.
-  - `[BOOT]` — signed official bootloader update ready to install (`[OK]` when current).
-  - `[INST]` — download, hash verification, and dry-run compile in progress.
-  - `[RT!]` — cart requires a newer Ember Pocket runtime (`min_runtime_version > runtime_version()`).
-- **Trust badge (row 2):**
-  - `[VERIFIED]` (with star) — Ed25519 signature verified against a trusted official public key.
-  - `[SYSTEM]` — signed official bootloader release (`kind: "bootloader"`).
-  - `[COMM]` — community cart (hash-verified and dry-run compiled, unsigned).
+- **Top right, what one can do with the game:**
+  - `GET`: it is not here yet.
+  - `PLAY`: it is here and is the newest version.
+  - `UPDATE`: there is a newer `version_code`; the third line shows `v1.0.0 -> v1.1.0`. Also for an update of the menu itself (`OK` when it is the newest).
+  - `COMING`: it is being fetched, checked and compiled.
+  - `TOO NEW`: it needs a newer Ember Pocket (`min_runtime_version > runtime_version()`).
+- **Second line, who stands behind it:**
+  - a star and `OFFICIAL`: the Ed25519 signature was checked against a trusted official key, or the text is the one the console came with.
+  - `PLAYER-MADE`: a game of the community (its hash was checked and it compiled; nobody signed it).
+  - `THIS MENU`: a signed release of the start menu (`kind: "bootloader"`).
+  - neither word: the entry says it is by the Ember Team, but this console cannot prove it, because the entry is not signed and its text is another one than the console has (an older handheld beside a newer site).
+- **Third line:** the author. A name that is too long for the card ends in two dots.
 
-Installed market carts are saved under their slug, appear immediately in `LIB`, and keep their 64 save slots across updates.
+Installed market carts are saved under their slug, appear at once among the games, and keep their 64 save slots across updates.
 
 ### Linked Pre-Loaded Official Carts
 
-All 25 pre-loaded Ember Pocket carts (`last_ember`, `homefire`, `warmlings`, `ridge_run`, `mosskeep`, `iron_crater`, `ember_pong`, `cinder_run`, `ember_pinball`, `blaze_maze`, `steamworks`, `tidewatch`, `sunward`, `updraft`, `cairnlight`, `glasskey_hall`, `lantern_wall`, `spire_flight`, `romis_castle`, `wyrm_grid`, `lantern_cross`, `kiln_stack`, `drift_rock`, `prism_break`, `hello`) remain bundled offline at baseline `version_code: 100` (`v1.0.0`) and are automatically linked to official entries in `/api/v1/index.json` by `tools/market/build_index.cjs`. At baseline they appear as `[VERIFIED]` / `[PLAY]`; if the Market ships a signed official release with `version_code > 100`, the Bootloader shows `[UPD]` and installs the signed update over the pre-loaded cart while preserving saves. Unsigned entries cannot override a pre-loaded official cart.
+All 25 pre-loaded Ember Pocket carts (`last_ember`, `homefire`, `warmlings`, `ridge_run`, `mosskeep`, `iron_crater`, `ember_pong`, `cinder_run`, `ember_pinball`, `blaze_maze`, `steamworks`, `tidewatch`, `sunward`, `updraft`, `cairnlight`, `glasskey_hall`, `lantern_wall`, `spire_flight`, `romis_castle`, `wyrm_grid`, `lantern_cross`, `kiln_stack`, `drift_rock`, `prism_break`, `hello`) remain bundled offline at baseline `version_code: 100` (`v1.0.0`) and are automatically linked to official entries in `/api/v1/index.json` by `tools/market/build_index.cjs`. At baseline they appear as `OFFICIAL` / `PLAY`; if the Market ships a signed official release with `version_code > 100`, the menu shows `UPDATE` and installs the signed update over the pre-loaded cart while preserving saves. Unsigned entries cannot override a pre-loaded official cart.
 
 ## 2. Cart Headers, Versioning & `runtime_version()`
 
@@ -70,7 +73,7 @@ fn tick() {
 - `version_code`: strictly increasing positive integer (conventionally `MAJOR * 100 + MINOR * 10 + PATCH` for `<= 9.9.9`, e.g. `1.1.0 -> 110`). The Market rejects downgrades or duplicate `version_code` values (`HTTP 409`) and the client blocks older versions during verification.
 - `min_runtime_version`: minimum console runtime code (`MAJOR * 10000 + MINOR * 100 + PATCH`, e.g. `1.2.0` is `10200`).
 - `shell` (optional): `plus` asks for the Ember Pocket Plus (EP-16+) shell on the web page, with two analog sticks, X Y, L1 L2 R1 R2 and L3 R3 on screen; `pocket` asks for the classic one. Only the first 32 lines are read and any other value is ignored. The player has the last word: `?console=plus` or `?console=pocket` in the page address and the **Console shell** choice in the Screen popover (Auto, Pocket, Plus) both win over the header; with Auto a Market entry's `shell` comes before the cart's own header, and a cart with neither gets Pocket. The header changes only the on-screen controls, so keep every action reachable with the classic buttons and read `pad_caps()` for what the player really has.
-- **Runtime alerts:** Any cart can query `runtime_version()` or draw the current runtime string with `runtime_draw_version(x, y)`. In the Bootloader `MKT` tab, when `index.json` advertises `latest_runtime.version_code > runtime_version()`, the footer flashes `NEW RT!` and the banner prompts the player to update the runtime.
+- **Runtime alerts:** Any cart can query `runtime_version()` or draw the current runtime string with `runtime_draw_version(x, y)`. In the Market, when `index.json` advertises `latest_runtime.version_code > runtime_version()`, the bottom line blinks `UPDATE!` and now and then the box says `THERE IS A NEWER EMBER POCKET`.
 - **Sandbox isolation:** All `market_*` natives only operate in Bootloader mode. Inside a normal game cart, `market_available()`, `market_count()`, `market_refresh()`, and `market_install()` return `0` and cannot trigger network or storage actions.
 
 ## 3. Ed25519 Official Signing (`tools/market/sign_cart.cjs`)
@@ -171,7 +174,7 @@ Sign-in without a provider (the development login of the local server and the Pa
   - **Limits:** `EMBER_MAX_COMMUNITY_CARTS` (default 300, 1 to 1000) bounds the community carts that are public; one that waits or is held back takes no place. An author may hold 20, an account of less than a week 2 (`EMBER_NEW_AUTHOR_CARTS`), a trusted author 20 from the start. `EMBER_AI_DAILY_MAX` (default 300) bounds the paid review calls of a day for the whole Market, on top of 20 per sender; a cart past a limit waits for a person. `EMBER_AI_TIMEOUT_MS` (default 10000) bounds one review call. An account may publish 10 versions a minute and 40 a day, star 30 and 100 times, look at its own carts 30 and 500 times and remove 10 and 40. These limits are counted in the memory of the program and write nothing to the store.
   - **The store's writes:** Cloudflare's free plan has 1,000 writes, 1,000 deletes and 1,000 lists of keys a day. What is written for somebody without an account (scores, the counters of downloads) takes at most 600 of the writes together (`EMBER_ANON_WRITES_PER_DAY`; on a paid plan a larger number, 0 for no limit), so that about 400 stay for signing in, publishing and the admin pages. The copies of the program tell one another what they wrote, with about one more write in ten. A new best takes 2 writes, a score that is not better none, a download 1 or less (they are counted together), a sign-in 1 to 3, a new cart 8. `console/tests/market_store_test.cjs` holds the number for each request.
   - **Agent logins:** the codes an agent asks for ("let my coding agent publish one game") have a count of their own: `EMBER_AGENT_CODES_PER_DAY` (default 90 for the whole site) and `EMBER_AGENT_CODES_PER_HOME` (default 12 for one home). Set `EMBER_AGENT_CODES_PER_DAY=0` to switch agent logins off for a day (the agent is told so in a friendly sentence; signing in and publishing by hand go on). An empty value, text or a negative number keeps the default.
-  - **Scoreboards:** every board of a game of the site stands in `tools/market/boards.json` with the highest score the game can give. `node tools/market/board_table.cjs` makes the file from the games' sources: **a game with a new board needs a line in `RULES` of that tool**, or the test (`market_boards_test`) and the deployment check fail. Other boards of these games are refused. A community cart has the boards whose names stand in its text in quotes, and `main`. Scores are taken from the site's own pages, from origins in `EMBER_ALLOWED_ORIGINS`, and from programs (which send no `Origin`). One sender may post 30 scores a minute (`EMBER_LB_RATE_IP_MAX`), 5 for one name (`EMBER_LB_RATE_TAG_MAX`) and have 150 new bests stored a day (`EMBER_LB_DAY_IP_MAX`). A sender is an IPv4 address; for a minute an IPv6 /64, for a day the whole home, a /56.
+  - **Scoreboards:** every board of a game of the site stands in `tools/market/boards.json` with the highest score the game can give (a board of times, where the lowest is the best, also with the time nobody can beat). A board whose values are no plain numbers names its display there (`show`: `{ as: 'time', per_second: 60 }` or `{ as: 'steps', step, word, last, last_word, digits }`), and the Market's page writes them as the game does. A game with more than one board gives each a `label`, its name in the game: the page shows them as a list. `node tools/market/board_table.cjs` makes the file from the games' sources: **a game with a new board needs a line in `RULES` of that tool**, or the test (`market_boards_test`) and the deployment check fail. Other boards of these games are refused. A community cart has the boards whose names stand in its text in quotes, and `main`. Scores are taken from the site's own pages, from origins in `EMBER_ALLOWED_ORIGINS`, and from programs (which send no `Origin`). One sender may post 30 scores a minute (`EMBER_LB_RATE_IP_MAX`), 5 for one name (`EMBER_LB_RATE_TAG_MAX`) and have 150 new bests stored a day (`EMBER_LB_DAY_IP_MAX`). A sender is an IPv4 address; for a minute an IPv6 /64, for a day the whole home, a /56.
   - **Where records live** (`tools/market/kv_store.cjs` says why): what may not get lost has a key of its own; lists are made from those keys. A score is the key `lbe:<slug>:<board>:<score>:<NAME>:<time>`; `lbv:<slug>:<board>` and `lbq:<slug>:<board>` are the board ready to read (as the last player left it, as the first visitor three quiet minutes later found it), `lb:<slug>:<board>` a board of an earlier version, which goes on counting as it is, `lbx:` the names an admin took off, `lbn:<slug>` how many boards a cart has made while it ran. `stats:v1` holds counters only. A community cart is `cart:`, `icon:`, `meta:`, `auth:` (owner) and `status:<slug>` (what its publishing and review left); `index:slugs` lists them and is compared with the keys `meta:` three minutes after each change and once a day (`index:changed`, `index:checked`). What an admin decides is `held:<slug>`, `ban:<account>` and `role:<account>`, written by admins only and read over the rest; the state of shipped carts is `mod:static`; a removed cart leaves `deleted:<slug>`. The log is `aud:<time>:<id>` for the decisions of admins (kept two years) and `audit:v1` for the newest 100 of everything else. `day:<date>` counts the writes without an account, review quotas are `aiq:<day>:<sender>` and `aiq:<day>:all`. Records of earlier versions are read where they are and are never moved by a program; an admin action writes the new key, which then takes precedence.
   - **Moderator decisions:** a cart an admin rejected, delisted or set to pending stays so when its author publishes again, also after taking it off; an approval is about the version the admin saw. What an admin removed is brought back by an admin only (an official release with a higher number); what its author removed by the author, an admin or an official release. Accounts that the settings name as admins are changed in the settings.
   - **Names:** a game that ships with the site is the one under its name, in the list, the download, the scoreboard and a removal; only an official release that is not older takes its place. Somebody's cart of that name is kept, and its author sees why it is not listed. The names of the site's games are kept for the site (`boards.json`, `names`). The author of a community cart is the handle of its account; an admin may name somebody else. Author names that read as the Market's own (Ember Team and the like) are for official releases and admins.
@@ -246,12 +249,13 @@ fn tick() {
 
 ## 9. Community Features: Deep Links, Author Filter, Stars & Remix
 
-The **Market** button at the top of the page opens the Market. Besides the search, the kinds and **Play**, every game offers:
+The **Market** button at the top of the page (on a phone: in the menu) opens the Market: the search, the kind of game, and behind **Filter** who made it, by whom and the order; the
+button wears a dot while something of that is set. **Play** starts the game and puts its link into the address bar. Besides, every game offers (on a phone behind its three dots):
 
 - **Copy link** copies a `?market_cart=<slug>` link: whoever opens it plays the game at once. If the clipboard is blocked, the link is shown in a read-only field to copy by hand.
 - **The star** with its number gives the game your star or takes it back. You need to be signed in; one star per user per cart. The count is public. **Most stars** orders the list by stars (installs break ties) and **With my star** shows only those you gave one.
 - **Remix** makes a copy of the published game that is yours to change (see below).
-- **Author filter:** the author list in the controls (or a click on the author name on any card) shows only carts by that author. The match is exact and ignores case.
+- **Author filter:** the author list behind **Filter** (or a click on the author name on any card) shows only carts by that author. The match is exact and ignores case.
 
 ### Deep links
 

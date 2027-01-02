@@ -53,6 +53,9 @@ done < <(grep -oE "load(Script|Style)\('[^']*'\)" "$ROOT/web/console/app.js" | s
 node "$ROOT/tools/bundle_carts.cjs" --check "$ROOT" || { echo "::error::a committed cart bundle is stale: run node tools/bundle_carts.cjs"; rc=1; }
 bash "$ROOT/tools/test_console_inputs_hash.sh" "$ROOT" > "$LOGDIR/inputs_hash.out" 2>&1 || { cat "$LOGDIR/inputs_hash.out"; echo "::error::test_console_inputs_hash failed"; rc=1; }
 node "$ROOT/tools/build_web_carts.cjs" --check "$ROOT" || { echo "::error::web/console/carts is stale: run node tools/build_web_carts.cjs (the games the page fetches, and their list)"; rc=1; }
+# the interpreter's loop in the JavaScript fallback is below the size up to which V8 makes fast code of a function (control: a limit no loop can meet)
+node "$ROOT/tools/perf/fallback_loop_size.cjs" "$ROOT/web/console/ember_console_js.js" || { echo "::error::the interpreter's loop in ember_console_js.js is too large for V8's compiler: every game runs several times slower there (src/thin_interp.cpp, EMBER_OWN_FN)"; rc=1; }
+if node "$ROOT/tools/perf/fallback_loop_size.cjs" "$ROOT/web/console/ember_console_js.js" 100 > /dev/null; then echo "::error::fallback_loop_size.cjs passes a loop over its limit"; rc=1; fi
 node "$ROOT/tools/build_game_faces.cjs" --check || { echo "::error::web/console/game_faces.js is stale: run node tools/build_game_faces.cjs (the pictures of the games in the Open panel)"; rc=1; }
 node "$ROOT/tools/embed_console_docs.cjs" --check "$ROOT" || { echo "::error::ide_docs_data.js is stale: run node tools/embed_console_docs.cjs"; rc=1; }
 
@@ -138,6 +141,11 @@ wave1_music_wasm_and_fast() {
   grep -q '^display_lut_test: PASS$' "$LOGDIR/display_lut.log" || { show_log 20 "$LOGDIR/display_lut.log"; echo "::error::display_lut_test printed no PASS line"; sub_rc=1; }
   node "$ROOT/tools/display/gen_native_display.cjs" --check "$ROOT" > "$LOGDIR/display_native_gen.log" 2>&1 || { show_log 20 "$LOGDIR/display_native_gen.log"; echo "::error::gen_native_display --check failed (native shader/preset tables are stale)"; sub_rc=1; }
   node "$ROOT/tools/make_title_logos.cjs" --check "$ROOT" > "$LOGDIR/title_logos_gen.log" 2>&1 || { show_log 20 "$LOGDIR/title_logos_gen.log"; echo "::error::make_title_logos --check failed (a title_logo.ember is stale)"; sub_rc=1; }
+  # title_words_test: on the title of every game no word lies over another and the line of the scoreboard is there; start_menu_test: the first press starts a game, and the menu's words
+  for t in title_words_test start_menu_test; do
+    node "$ROOT/console/tests/$t.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/$t.log" 2>&1 || { show_log 40 "$LOGDIR/$t.log"; echo "::error::$t failed"; sub_rc=1; }
+    grep -q "^$t: PASS$" "$LOGDIR/$t.log" || { show_log 20 "$LOGDIR/$t.log"; echo "::error::$t printed no PASS line"; sub_rc=1; }
+  done
   node "$ROOT/console/tests/title_logo_test.cjs" "$ROOT" > "$LOGDIR/title_logo.log" 2>&1 || { show_log 40 "$LOGDIR/title_logo.log"; echo "::error::title_logo_test failed"; sub_rc=1; }
   grep -q '^title_logo_test: PASS$' "$LOGDIR/title_logo.log" || { show_log 20 "$LOGDIR/title_logo.log"; echo "::error::title_logo_test printed no PASS line"; sub_rc=1; }
   node "$ROOT/tools/gen_vox_sin.cjs" --check "$ROOT" > "$LOGDIR/vox_sin.log" 2>&1 || { show_log 20 "$LOGDIR/vox_sin.log"; echo "::error::gen_vox_sin --check failed (console_vox_sin.inc is stale)"; sub_rc=1; }
@@ -243,6 +251,9 @@ wave1_music_wasm_and_fast() {
   # blob_leave_page_test: the page's layer for it (app.js cut out, a model of IndexedDB and of localStorage): the cases of the numbers, imports, late stores; node only
   node "$ROOT/console/tests/blob_leave_page_test.cjs" "$ROOT" > "$LOGDIR/blob_leave_page.log" 2>&1 || { show_log 40 "$LOGDIR/blob_leave_page.log"; echo "::error::blob_leave_page_test failed"; sub_rc=1; }
   grep -q '^blob_leave_page_test: PASS' "$LOGDIR/blob_leave_page.log" || { show_log 20 "$LOGDIR/blob_leave_page.log"; echo "::error::blob_leave_page_test printed no PASS line"; sub_rc=1; }
+  # blob_menu_page_test: a game closed in its menu, after CONTINUE, a new game over an old save, two tabs, a page that ends at every moment (the real core; skipped with a module older than the rule)
+  node "$ROOT/console/tests/blob_menu_page_test.cjs" "$ROOT" > "$LOGDIR/blob_menu_page.log" 2>&1 || { show_log 40 "$LOGDIR/blob_menu_page.log"; echo "::error::blob_menu_page_test failed"; sub_rc=1; }
+  grep -Eq '^blob_menu_page_test: (PASS|skipped)' "$LOGDIR/blob_menu_page.log" || { show_log 20 "$LOGDIR/blob_menu_page.log"; echo "::error::blob_menu_page_test printed no PASS line"; sub_rc=1; }
   # store_hang_test: a save store that never answers, fails or answers late: the game starts after a limit, nothing goes over what was not read, the player is asked; node only
   node "$ROOT/console/tests/store_hang_test.cjs" "$ROOT" > "$LOGDIR/store_hang.log" 2>&1 || { show_log 40 "$LOGDIR/store_hang.log"; echo "::error::store_hang_test failed"; sub_rc=1; }
   grep -q '^store_hang_test: PASS' "$LOGDIR/store_hang.log" || { show_log 20 "$LOGDIR/store_hang.log"; echo "::error::store_hang_test printed no PASS line"; sub_rc=1; }
@@ -289,6 +300,12 @@ wave1_music_wasm_and_fast() {
   # music_rewrite_test: a tune is changed in the text it stands in and nothing else is touched; every word of the engine's reader is read and kept; node only
   node "$ROOT/console/tests/music_rewrite_test.cjs" "$ROOT" > "$LOGDIR/music_rewrite.log" 2>&1 || { show_log 40 "$LOGDIR/music_rewrite.log"; echo "::error::music_rewrite_test failed"; sub_rc=1; }
   grep -q '^music_rewrite_test: PASS' "$LOGDIR/music_rewrite.log" || { show_log 20 "$LOGDIR/music_rewrite.log"; echo "::error::music_rewrite_test printed no PASS line"; sub_rc=1; }
+  # page_words_test: the page says "game" to a person, "cart" only where the file format is meant
+  node "$ROOT/console/tests/page_words_test.cjs" "$ROOT" > "$LOGDIR/page_words.log" 2>&1 || { show_log 40 "$LOGDIR/page_words.log"; echo "::error::page_words_test failed"; sub_rc=1; }
+  grep -q '^page_words_test: PASS' "$LOGDIR/page_words.log" || { show_log 20 "$LOGDIR/page_words.log"; echo "::error::page_words_test printed no PASS line"; sub_rc=1; }
+  # music_ear_test: what the Music tab plays is what a game plays: the first tune of every shipped game in two consoles of its own, every sound compared
+  node "$ROOT/console/tests/music_ear_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/music_ear.log" 2>&1 || { show_log 40 "$LOGDIR/music_ear.log"; echo "::error::music_ear_test failed"; sub_rc=1; }
+  grep -q '^music_ear_test: PASS' "$LOGDIR/music_ear.log" || { show_log 20 "$LOGDIR/music_ear.log"; echo "::error::music_ear_test printed no PASS line"; sub_rc=1; }
   # publish_words_test: every answer of the Market to a game that is sent has a sentence of its own on the publish page; node only
   node "$ROOT/console/tests/publish_words_test.cjs" "$ROOT" > "$LOGDIR/publish_words.log" 2>&1 || { show_log 40 "$LOGDIR/publish_words.log"; echo "::error::publish_words_test failed"; sub_rc=1; }
   grep -q '^publish_words_test: PASS' "$LOGDIR/publish_words.log" || { show_log 20 "$LOGDIR/publish_words.log"; echo "::error::publish_words_test printed no PASS line"; sub_rc=1; }

@@ -50,6 +50,8 @@ for (const [name, text, mark] of [['route', sources.route, 'must be 24x24'], ['c
   add(name, b);
 }
 add('rules', errorsIn(rules).filter((e) => /^(this name was|version_code|the Market has|an author may|an account may|shell must)/.test(e)));
+// what the rule about the graphics chip says, asked of the rule itself (its texts are put together from numbers and names)
+add('rules', ['@shader\n'.repeat(R.MAX_SHADERS + 1), '@shader\nfn a() { __x(); }\n'].map((s) => R.checkShaders(s).error));
 check(all.size >= 45, 'the answers of both servers were read (' + all.size + ')');
 
 const ABOUT = { title: 'Star Hopper', slug: 'star_hopper', kb: 1300, name: 'mara' };

@@ -101,16 +101,16 @@ fn title_menu_draw() {
         else if (id == 1) { ui_menu_row("CONTINUE", y, sel); }
         else { ui_menu_row("OPTIONS", y, sel); }
     }
-    lb_ui_draw_hint(89 + 9 * n);
+    lb_ui_draw_hint(91 + 9 * n);
     if (!sv_has_progress()) {
         ui_panel(30, 122, 100, 13, DUSK);
         ui_text_c("UP DOWN: CHOOSE   A: GO", 126, MIST);
     }
     if (sv_has_progress()) {
-        ui_panel(48, 125, 64, 13, DUSK);
-        ui_star(53, 128, true);
+        ui_panel(48, 129, 64, 13, DUSK);
+        ui_star(53, 132, true);
         color(FROST);
-        cursor(63, 130);
+        cursor(63, 134);
         num(sv_total_stars());
         text("/12 STARS");
     }

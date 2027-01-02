@@ -748,8 +748,8 @@ async function runModule(tag, hash, first, q) {
         await resetRecorders();
         check(await wait('window.__plays.length > 0', 5000), T('options: the audition still plays with the switch off'));
         const note = await ev("document.querySelector('#musicBody .mk-sound').textContent");
-        const aud = await evj('window.__plays.map(function (p) { return p.n; })');
-        check(/Music is off; the tune still plays here\./.test(note) && aud.every((n) => n === 1), T('options: the panel says so, and the audition does not go through the option path (' + JSON.stringify(note.slice(0, 80)) + ')'));
+        const aud = await evj('window.__plays.map(function (p) { return p.a.length; })');
+        check(/Music is off; the tune still plays here\./.test(note) && aud.length > 0 && aud.every((n) => n > 0), T('options: the panel says so, and the notes of the tune are not dropped as those of the game are (' + JSON.stringify(note.slice(0, 80)) + ')'));
         await mkClick('Stop');
         // the pref is restored: a reload with the same query keeps the switch off, and the music records are still dropped
         await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + '&cart=last_ember' + q + hash);

@@ -109,11 +109,11 @@ int main(int argc, char** argv) {
             if (!e32 || !e64 || !ei || std::sqrt(e / double(a.size())) < 1e-4) ++failures;
             if (q == 1 && fi == 0) {
                 // control: a changed constant in a script copy must differ from the generated code
-                std::string src = slurp(path); const std::string needle = "27.0 + x2";
+                std::string src = slurp(path); const std::string needle = "27.0 * e0";
                 const auto pos = src.find(needle);
                 if (pos == std::string::npos) { std::printf("FAIL control: needle not found\n"); ++failures; }
                 else {
-                    src.replace(pos, needle.size(), "27.5 + x2");
+                    src.replace(pos, needle.size(), "27.5 * e0");
                     EmberModule mut; if (!mut.compileSource(src, "mut", err)) { std::printf("FAIL control compile: %s\n", err.c_str()); ++failures; }
                     else {
                         std::vector<float> m;

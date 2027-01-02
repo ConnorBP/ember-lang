@@ -55,15 +55,15 @@ let m = P.readMemory(null);
 same(m, { no: 0, until: 0, seen: false }, 'a first visit');
 same(P.mayAsk(m, NOW), true, 'may ask on a first visit');
 m = P.afterNo(m, NOW);
-same([P.mayAsk(m, NOW + 13 * DAY), P.mayAsk(m, NOW + 14 * DAY)], [false, true], 'the first no lasts 14 days');
+same([P.mayAsk(m, NOW + 29 * DAY), P.mayAsk(m, NOW + 30 * DAY)], [false, true], 'the first no lasts 30 days');
 m = P.afterNo(m, NOW);
-same([P.mayAsk(m, NOW + 59 * DAY), P.mayAsk(m, NOW + 60 * DAY)], [false, true], 'the second no lasts 60 days');
+same([P.mayAsk(m, NOW + 89 * DAY), P.mayAsk(m, NOW + 90 * DAY)], [false, true], 'the second no lasts 90 days');
 m = P.afterNo(m, NOW);
 same([P.mayAsk(m, NOW + DAY), P.mayAsk(m, NOW + 4000 * DAY)], [false, false], 'the third no is for good');
 same(P.mayAsk({ no: 1, until: NOW + 5000 * DAY, seen: true }, NOW), true, 'a clock that ran years ahead does not silence it for ever');
 for (const bad of ['', '{', '7', 'null', '[]', '{"no":"x","until":{}}', '{"no":-3,"until":-1}', '{"no":1e999}']) same(P.readMemory(bad), { no: 0, until: 0, seen: false }, 'damaged memory ' + bad);
 same(P.readMemory(JSON.stringify(P.afterNo(P.readMemory(null), NOW))).no, 1, 'what is written is read back');
-same(P.RULES.WAIT_FIRST >= 15000 && P.RULES.WAIT_AGAIN >= 3000, true, 'it never comes at once');
+same(P.RULES.WAIT_FIRST >= 60000 && P.RULES.WAIT_AGAIN >= 3000, true, 'it never comes in the first minute of a first visit, and never at once');
 
 console.log(checks + ' checks, ' + failures + ' failed');
 console.log(failures ? 'pwa_install_test: FAIL' : 'pwa_install_test: PASS');

@@ -11,7 +11,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <filesystem>
 #include <functional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -163,7 +165,7 @@ struct Merged {
   void bind(int u, GLuint t) { g.ActiveTexture(gl::TEXTURE0 + (GLenum)u); g.BindTexture(gl::TEXTURE_2D, t); }
   void init(DisplayGl& dg) {
     d = &dg;
-    std::string cell = std::string(glsl::kFS_EMIT);
+    std::string cell = std::string(today::glsl::kFS_EMIT);
     cell = cell.substr(0, cell.find("vec3 em("));         // HEAD + CELL
     cell = swap_all(cell, "uniform float u_level, u_plane;", "uniform float u_level, u_plane; uniform vec4 u_ch;");
     cell = swap_all(cell, "floor(texture2D(u_lvl, (cell + 0.5) / R).r * 255.0 + 0.5)", "floor(dot(texture2D(u_lvl, (cell + 0.5) / R), u_ch) * 255.0 + 0.5)");

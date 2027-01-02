@@ -214,6 +214,14 @@ inline constexpr int64_t THIN_PASS_BACKEND_FRAME_RESERVE = 256;
 // room). A pass that would go deeper must stop (or skip the site).
 int64_t thin_max_pass_frame_depth(const ThinFunction& f);
 
+// The bytes of the frame `in` names and writes, each range [lo, hi) (`by`: the value written there is this register's own). The
+// result of a call that returns an aggregate counts with its first eight bytes only.
+struct ThinFrameWrite { int64_t lo, hi; VReg by; };
+void thin_frame_writes(const ThinInstr& in, std::vector<ThinFrameWrite>& out);
+// Where the register `in` defines lives in the frame, if it does: the variable an ordinary LoadFrame reads, or the place its
+// producer writes it to.
+bool thin_value_home(const ThinInstr& in, int64_t* lo, int64_t* hi);
+
 // Verify the CFG-aware GC root-home invariant (follow-up (i)): no ordinary
 // LoadFrame (src1 == 0) of a GC-root slot (in f.frame.gc_ptr_frame_offs) has a
 // use reachable along a CFG path that writes that slot without redefining the

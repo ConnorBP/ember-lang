@@ -381,6 +381,20 @@ int main() {
             CHECK(tail > 1e-4 && after == 0.0, "a reset leaves no reverb tail (before %g, after %g)", tail, after);
         }
 
+        // The handheld's quality 0 is that of the lane filters alone: the glue, the reverb and the pads' detune are the web's there, too, bit for bit
+        // (at a quality of its own the glue took 2.4 dB more off the music than the web's).
+        {
+            EmberLaneFilters q0, q1; q0.init(kRate, 0, err); q1.init(kRate, 1, err);
+            std::vector<float> in(24000), a, b, ra(24000), rb(24000);
+            for (int i = 0; i < 24000; ++i) in[size_t(i)] = float(0.35 * std::sin(0.02 * i) * (1.0 + 0.5 * std::sin(0.0007 * i)) + 0.2 * std::sin(0.31 * i));
+            a = in; b = in;
+            for (int at = 0; at < 24000; at += 480) { q0.glue_process(a.data() + at, 480, 2, 15, 8, 140, uint32_t(1 + at / 4800)); q1.glue_process(b.data() + at, 480, 2, 15, 8, 140, uint32_t(1 + at / 4800)); }
+            q0.reverb_process(in.data(), ra.data(), 24000, 9, 5); q1.reverb_process(in.data(), rb.data(), 24000, 9, 5);
+            CHECK(ndiff(a, b) == 0 && ndiff(a, in) > 20000, "the glue at quality 0 is not the one at quality 1 (%zu samples differ)", ndiff(a, b));
+            CHECK(ndiff(ra, rb) == 0 && rms(ra, 12000, 24000) > 1e-3, "the reverb at quality 0 is not the one at quality 1 (%zu samples differ)", ndiff(ra, rb));
+            CHECK(q0.pad_detune() && q1.pad_detune(), "the pads are not detuned at every quality");
+        }
+
         // Kick (mix_lane 5) must NOT feed reverb even when drums send is 15.
         int32_t mix_krev[16] = {10, 4, 15, 0, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0};
         EmberLaneFilters hk; hk.init(kRate, quality, err);

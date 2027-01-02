@@ -108,6 +108,12 @@ void main() {
       ok(fa === expectFused && fb === false, name + ': fused flag ' + fa + ' / ' + fb);
       ok(d === 0, name + ': the fused window differs from the separate passes in ' + d + ' pixels');
       ok(ea === 0 && eb === 0, name + ': GL errors ' + ea + ' ' + eb);
+      // with a halo the display makes the cells itself, beside the emission; without one (the flat look) the window shows the cells the one pass made
+      R.setScreen('off'); fill(o); seed = 777;
+      R.setFuse(true); const fa0 = frame(o), ffa = R.shadeInfo().fused; R.setFuse(false); const fb0 = frame(o), df = same(fa0, fb0); R.setScreen('soft');
+      say('FUSE_WEB scene=' + name + ' flat look fused=' + ffa + ' window_bytes_differing=' + df);
+      ok(ffa === expectFused && df === 0 && same(fa0, a) > 1000, name + ': in the flat look the fused window differs from the separate passes in ' + df + ' pixels');
+      fill(o); seed = 777; frame(o);
       return a;
     };
     R.setPalette(pal(0));
@@ -129,9 +135,12 @@ void main() {
     st.rx0 = 0; st.ry0 = 0; st.rx1 = 160; st.ry1 = 144;
     // controls: the pass given a wrong level, and one that reads the table before the palette is taken over, must not be equal
     fill({ level: 80, hud: true, plane: true }); seed = 777;
-    R.setFuse(false); const ref = frame({ level: 80, hud: true, plane: true });
+    R.setScreen('off');
+    R.setFuse(false); const ref0 = frame({ level: 80, hud: true, plane: true });
     R.setFuse(true); level_shift = 9; const bad = frame({ level: 80, hud: true, plane: true }); level_shift = 0;
-    ok(same(ref, bad) > 100, 'control: a fused pass with the wrong level differs from the separate passes (' + same(ref, bad) + ' pixels)');
+    ok(same(ref0, bad) > 100, 'control: a fused pass with the wrong level differs from the separate passes (' + same(ref0, bad) + ' pixels)');
+    R.setScreen('soft');
+    R.setFuse(false); const ref = frame({ level: 80, hud: true, plane: true }); R.setFuse(true);
     // a program without u_fuse (an older module) is never fused, and its window is the same
     st.glsl = LEGACY; st.hash = 2;
     R.setFuse(true);

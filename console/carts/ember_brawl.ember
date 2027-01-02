@@ -5,7 +5,7 @@
 //           forward and B, back and B: the two specials   START pause, the list of moves
 //   Menus:  UP DOWN choose   LEFT RIGHT change   A go on   B back
 //
-// Save slots: see save.ember (0 to 24; 54 to 57 are the test harness's, 58 to 63 the scoreboard's).
+// Save slots: see save.ember (0 to 24; 25 and 26 and 58 to 63 are the scoreboard's, 54 to 57 the test harness's).
 // --- begin import: colours.ember ---
 // EMBER BRAWL - colours. Twelve slots are the same everywhere (the fighters, the signs, the HUD), four belong to the stage: 2 3 4 5.
 // Call pal_stage(st) once when a fight loads and pal_menu() when a menu opens.
@@ -11892,6 +11892,7 @@ au_seq_start(0);
 //
 //   0 magic  1 version  2 bits: 0 WILD open, 1 the first-time question was asked, 2 practice done, 3 Romi's calls OFF, 4 last heat
 //   3 fighter last chosen   4 a ladder under way: 0 none, else step 1 to 5, + 8 WILD, + 16 * fighter   5 its score so far   6 longest chain ever
+//   7 what it is worth on the scoreboard so far (board.ember)
 //   8 to 23 records: per fighter WARM step, WARM score, WILD step, WILD score (step 6 = the king fell; the cards read them from rec)   24 checksum
 
 const SV_MAGIC: i64 = 0x45424C;
@@ -11913,8 +11914,8 @@ g_sv[0] = SV_MAGIC; g_sv[1] = 1;
 fn sv_clamp() {
 g_sv[2] = g_sv[2] & 31; g_sv[3] = sv_clampn(g_sv[3], 0, 3);
 let l: i64 = g_sv[4];
-if (l < 0 || l > 63 || (l & 7) < 1 || (l & 7) > 5 || (l >> 4) > 3 || (l & 8) != 0 && ((g_sv[2] & 1) == 0)) { g_sv[4] = 0; g_sv[5] = 0; }
-g_sv[5] = sv_clampn(g_sv[5], 0, SV_TOP); g_sv[6] = sv_clampn(g_sv[6], 0, 99);
+if (l < 0 || l > 63 || (l & 7) < 1 || (l & 7) > 5 || (l >> 4) > 3 || (l & 8) != 0 && ((g_sv[2] & 1) == 0)) { g_sv[4] = 0; g_sv[5] = 0; g_sv[7] = 0; }
+g_sv[5] = sv_clampn(g_sv[5], 0, SV_TOP); g_sv[6] = sv_clampn(g_sv[6], 0, 99); g_sv[7] = sv_clampn(g_sv[7], 0, 0x3FFFFFFF);
 for (let mut i: i64 = 8; i < 24; i += 1) {
 if (i % 2 == 0) { g_sv[i] = sv_clampn(g_sv[i], 0, 6); } else { g_sv[i] = sv_clampn(g_sv[i], 0, SV_TOP); }
 }
@@ -11939,6 +11940,503 @@ fn sv_setbit(b: i64, on: bool) { if (on) { g_sv[2] = g_sv[2] | (1 << b); } else 
 fn sv_reach(f: i64, h: i64, step: i64) { let i: i64 = f * 4 + h * 2; if (step > rec[i]) { rec[i] = step; } }
 fn sv_best(f: i64, h: i64, score: i64) { let i: i64 = f * 4 + h * 2 + 1; if (score > rec[i]) { rec[i] = sv_clampn(score, 0, SV_TOP); } }
 // --- end import: save.ember ---
+// --- begin import: board.ember ---
+// EMBER BRAWL - the global scoreboard: what a ladder is worth there, and where its board opens. The overlay (the list, the name) is scoreboard.ember.
+//
+// The value of a ladder: EB_FIGHT for every fight won (how far), and on top of it the points of the fights won (how cleanly and how fast: the card POINTS), which a
+// lost try halves like the score. So a fight more beats any points, and among those who came as far the points decide. It is taken at every fight won; what is
+// lost later does not take it back, so one more try never costs anything. Only one thing counts otherwise than on the card: at most EB_FRESH_MAX fresh
+// guards a fight, because who taps the guard until the time runs out gets dozens of them (measured: console/tests/scoreboards/pars.json).
+// A ladder ends when the king falls, when it is left, or when a new one is begun over it. WARM and WILD have a board each.
+
+const LB_SAV_TAG0: i64 = 58;
+const LB_BOARDS: i64 = 2;
+const LB_LOW: bool = false;
+const EB_PAR_MEASURED: i64 = 1;          // 0: the scoreboard stays dark (the game asks for nothing and shows nothing of it)
+const EB_FIGHT: i64 = 100000;            // more than any points: SV_TOP is 99999
+const EB_FRESH_MAX: i64 = 10;
+const EB_SAV_BEST: i64 = 25;             // and 26: the best value of this player on WARM and WILD that the board was open for (outside the checksum: a hint only)
+
+global g_btop: i64 = 0;                  // the value at the last fight won, 0 = none yet
+global g_btry: i64 = 0;                  // tries lost since then: each halves the points that go on
+
+fn lb_cart_board(i: i64) -> i64 { if (i == 1) { return lb_board("wild"); } return lb_board("main"); }
+fn lb_cart_board_label(i: i64) { if (i == 1) { text("WILD"); } else { text("WARM"); } }
+fn lb_cart_unit() { }
+fn lb_cart_value(v: i64) {
+if (v >= EB_FIGHT * 5) { text("KING  "); } else { num(v / EB_FIGHT); text(" WON "); }
+numz(v % EB_FIGHT, 5);
+}
+fn lb_cart_value_w(v: i64) -> i64 { return textw("KING  00000"); }
+
+fn eb_board_on() -> bool { return EB_PAR_MEASURED != 0 && lb_available() != 0; }
+fn eb_points() -> i64 { return (g_btop % EB_FIGHT) >> sv_clampn(g_btry, 0, 20); }
+// a fight is won: what it was worth on the card, and how many fresh guards were in it
+fn eb_win(sum: i64, fresh: i64) {
+let over: i64 = fresh > EB_FRESH_MAX ? (fresh - EB_FRESH_MAX) * 50 : 0;
+g_btop = (g_step + 1) * EB_FIGHT + sv_clampn(eb_points() + sum - over, 0, SV_TOP);
+g_btry = 0;
+}
+// slot 7: the value and the tries lost since, with `more` lost ones on top (a fight under way counts as lost until it is won)
+fn eb_code(more: i64) -> i64 { return g_btop + (sv_clampn(g_btry + more, 0, 1000) << 20); }
+// the ladder in the save goes on. A save of an older copy has no value: its score is taken for the points
+fn eb_resume() {
+g_btop = g_sv[7] & 0xFFFFF; g_btry = g_sv[7] >> 20;
+if (g_btop / EB_FIGHT != g_step || eb_points() > g_score) { g_btop = g_step == 0 ? 0 : g_step * EB_FIGHT + g_score; g_btry = 0; }
+}
+// the ladder is over: its value may be sent, once
+fn eb_end() {
+if (g_btop > 0 && eb_board_on()) {
+let best: bool = g_btop > load(EB_SAV_BEST + g_heat);
+if (best) { save(EB_SAV_BEST + g_heat, g_btop); }
+lb_ui_run_end_best(g_btop, g_heat, best);
+}
+g_btop = 0; g_btry = 0;
+}
+// SELECT on the title and the ending: the name for a ladder that waits, else the list
+fn eb_board_key() -> bool {
+if (!btnp(7) || !eb_board_on()) { return false; }
+if (g_lb_run_open) { lb_ui_open_run(); } else { lb_ui_open_browse(g_heat); }
+return true;
+}
+// --- end import: board.ember ---
+// --- begin import: scoreboard.ember ---
+// Shared Global Scoreboard (lb_*) overlay v3 (palette_ui colours) and 3-6 char arcade initials submitter.
+// Made from console/shared/scoreboard_v3.ember by `node console/shared/scoreboard_own.cjs`; do not edit. The game draws its own
+// values, colour 15 is left to Romi, and the light plane is never touched. Tests check it byte for byte.
+// The cart defines these things in its own file, never here:
+//   const LB_SAV_TAG0: i64 = 58;    // first of 6 save slots holding the player's tag
+//   const LB_BOARDS: i64 = 1;       // number of boards, 1..8 (board 0 is "main")
+//   fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }   // makes board i the active board
+//   fn lb_cart_board_label(i: i64) { text("MAIN"); }               // draws board i's label at the cursor
+//   const LB_LOW: bool = false;     // true: the lowest value is the best one (a time)
+//   fn lb_cart_value(v: i64)        // draws a value at the cursor in the colour that is set, and lb_cart_value_w(v) is its width
+//   fn lb_cart_unit()               // draws what stands before the value in the initials entry
+// The cart calls:
+//   lb_ui_run_begin()               where a run starts (closes the run's submit latch)
+//   lb_ui_run_end(score, board)     ONCE, where the run ends (opens the latch when score > 0)
+//   lb_ui_run_end_best(score, board, is_new_best)   same, and auto-opens submit when online on a new best
+//   lb_ui_auto_tick()               call each tick on the run-end screen before restart input
+//   lb_ui_open_browse(board)        SELECT on the title: read-only board
+//   lb_ui_open_run()                SELECT on the run-end screen: initials entry while the latch is open
+//   lb_ui_tick() / lb_ui_draw()     while g_lb_open (the game does not step), lb_ui_draw_hint(y) on the screens
+// Raw button IDs: 0=L 1=R 2=U 3=D 4=A 5=B 6=START 7=SELECT.
+
+const LB_ALPHA_COUNT: i64 = 39; // 0=blank (slots 3..5), 1..26=A..Z, 27..36=0..9, 37=_, 38=-
+
+global g_lb_open: bool = false;
+global g_lb_inited: bool = false;
+global g_lb_run_open: bool = false;   // this run's score may still be submitted (the per-run latch)
+global g_lb_run_score: i64 = 0;
+global g_lb_run_board: i64 = 0;
+global g_lb_run_mode: bool = false;   // the board was opened on the run-end screen
+global g_lb_board: i64 = 0;           // the board on screen
+global g_lb_sub_wait: bool = false;   // a submit is waiting for its result
+global g_lb_sent: bool = false;       // this run's score was accepted for posting
+global g_lb_failed: bool = false;     // the last post failed: A sends it again
+global g_lb_auto_pending: bool = false; // waiting to auto-open submit on a new personal best (online)
+global g_lb_auto_t: i64 = 0;            // countdown ticks before auto-open
+global g_lb_is_new_best: bool = false;  // current run beat the player's previous personal best
+global g_lb_auto_opened: bool = false;  // overlay was auto-opened (stronger B/A mash guard)
+global g_lb_cur: i64 = 0;
+global g_lb_t: i64 = 0;
+global g_lb_ch: i64[6] = [5, 13, 2, 0, 0, 0]; // Default: EMB
+
+fn lb_ui_idx_to_ascii(idx: i64) -> i64 {
+if (idx >= 1 && idx <= 26) { return 64 + idx; }   // 'A'..'Z'
+if (idx >= 27 && idx <= 36) { return 21 + idx; }  // '0'..'9'
+if (idx == 37) { return 95; }                     // '_'
+if (idx == 38) { return 45; }                     // '-'
+return 32;                                        // ' '
+}
+
+fn lb_ui_load_tag() {
+if (g_lb_inited) { return; }
+g_lb_inited = true;
+let c0: i64 = load(LB_SAV_TAG0);
+let c1: i64 = load(LB_SAV_TAG0 + 1);
+let c2: i64 = load(LB_SAV_TAG0 + 2);
+if (c0 >= 1 && c0 < LB_ALPHA_COUNT && c1 >= 1 && c1 < LB_ALPHA_COUNT && c2 >= 1 && c2 < LB_ALPHA_COUNT) {
+g_lb_ch[0] = c0;
+g_lb_ch[1] = c1;
+g_lb_ch[2] = c2;
+for (let mut i: i64 = 3; i < 6; i += 1) {
+let v: i64 = load(LB_SAV_TAG0 + i);
+g_lb_ch[i] = (v >= 0 && v < LB_ALPHA_COUNT) ? v : 0;
+}
+} else {
+g_lb_ch[0] = 5;  // E
+g_lb_ch[1] = 13; // M
+g_lb_ch[2] = 2;  // B
+g_lb_ch[3] = 0;
+g_lb_ch[4] = 0;
+g_lb_ch[5] = 0;
+}
+}
+
+fn lb_ui_save_tag() {
+for (let mut i: i64 = 0; i < 6; i += 1) {
+save(LB_SAV_TAG0 + i, g_lb_ch[i]);
+}
+}
+
+fn lb_ui_tag_len() -> i64 {
+let mut n: i64 = 3;
+if (g_lb_ch[3] > 0) {
+n = 4;
+if (g_lb_ch[4] > 0) {
+n = 5;
+if (g_lb_ch[5] > 0) {
+n = 6;
+}
+}
+}
+return n;
+}
+
+// The only place a score is posted. Runs only from lb_ui_tick, with initials entry showing.
+fn lb_ui_submit_now() -> i64 {
+lb_ui_save_tag();
+lb_cart_board(g_lb_run_board);
+let n: i64 = lb_ui_tag_len();
+if (n == 3) {
+let mut b3: u8[3] = [65, 65, 65];
+b3[0] = lb_ui_idx_to_ascii(g_lb_ch[0]) as u8;
+b3[1] = lb_ui_idx_to_ascii(g_lb_ch[1]) as u8;
+b3[2] = lb_ui_idx_to_ascii(g_lb_ch[2]) as u8;
+return lb_submit(b3[..], g_lb_run_score);
+}
+if (n == 4) {
+let mut b4: u8[4] = [65, 65, 65, 65];
+for (let mut i: i64 = 0; i < 4; i += 1) { b4[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+return lb_submit(b4[..], g_lb_run_score);
+}
+if (n == 5) {
+let mut b5: u8[5] = [65, 65, 65, 65, 65];
+for (let mut i: i64 = 0; i < 5; i += 1) { b5[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+return lb_submit(b5[..], g_lb_run_score);
+}
+let mut b6: u8[6] = [65, 65, 65, 65, 65, 65];
+for (let mut i: i64 = 0; i < 6; i += 1) { b6[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+return lb_submit(b6[..], g_lb_run_score);
+}
+
+// A run starts: its score cannot be submitted until it ends.
+fn lb_ui_run_begin() {
+g_lb_run_open = false;
+g_lb_sub_wait = false;
+g_lb_sent = false;
+g_lb_failed = false;
+g_lb_auto_pending = false;
+g_lb_auto_t = 0;
+g_lb_is_new_best = false;
+g_lb_auto_opened = false;
+}
+
+// A run ended with this score on this board. Call once, where the cart moves to its run-end screen.
+fn lb_ui_run_end(score: i64, board: i64) {
+g_lb_run_open = score > 0;
+g_lb_run_score = score;
+g_lb_run_board = board;
+g_lb_sub_wait = false;
+g_lb_sent = false;
+g_lb_failed = false;
+g_lb_auto_pending = false;
+g_lb_auto_t = 0;
+g_lb_is_new_best = false;
+g_lb_auto_opened = false;
+}
+
+// A run ended, flagging whether this score beat the player's previous personal best.
+// When online and is_new_best, arms a short countdown that auto-opens the submit overlay.
+fn lb_ui_run_end_best(score: i64, board: i64, is_new_best: bool) {
+lb_ui_run_end(score, board);
+g_lb_is_new_best = is_new_best && score > 0;
+if (g_lb_is_new_best && lb_available() != 0) {
+g_lb_auto_pending = true;
+g_lb_auto_t = 45;
+}
+}
+
+// Call once per tick on the run-end screen (while !g_lb_open) before checking restart input.
+// Returns true when it auto-opens the submit overlay (consume the tick so the score is not lost).
+fn lb_ui_auto_tick() -> bool {
+if (!g_lb_auto_pending || g_lb_open) { return false; }
+if (!g_lb_run_open || lb_available() == 0) {
+g_lb_auto_pending = false;
+g_lb_auto_t = 0;
+return false;
+}
+if (g_lb_auto_t < 30 && (btnp(4) || btnp(6))) {
+g_lb_auto_t = 0;
+} else if (g_lb_auto_t > 0) {
+g_lb_auto_t -= 1;
+}
+if (g_lb_auto_t <= 0) {
+g_lb_auto_pending = false;
+g_lb_auto_opened = true;
+lb_ui_open_run();
+return true;
+}
+return false;
+}
+
+// A submit is waiting: when its result settles, a failed post opens the latch again so A can send it again.
+fn lb_ui_poll_sub() {
+if (!g_lb_sub_wait) { return; }
+let st: i64 = lb_status();
+if (st == 2) {
+g_lb_sub_wait = false;
+} else if (st == 3) {
+g_lb_sub_wait = false;
+g_lb_run_open = true;
+g_lb_sent = false;
+g_lb_failed = true;
+}
+}
+
+fn lb_ui_fetch() {
+if (lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+lb_cart_board(g_lb_board);
+lb_fetch("");
+}
+}
+
+fn lb_ui_open_at(run_mode: bool, board: i64) {
+lb_ui_load_tag();
+g_lb_open = true;
+g_lb_t = 0;
+g_lb_cur = 0;
+g_lb_run_mode = run_mode;
+g_lb_board = board;
+g_lb_auto_pending = false;
+g_lb_auto_t = 0;
+lb_ui_poll_sub();
+lb_ui_fetch();
+voice(1, 7);
+tone(520, 780, 45);
+}
+
+fn lb_ui_open_browse(board: i64) {
+lb_ui_open_at(false, board);
+}
+
+fn lb_ui_open_run() {
+lb_ui_open_at(true, g_lb_run_board);
+}
+
+fn lb_ui_close() {
+g_lb_open = false;
+g_lb_auto_opened = false;
+voice(1, 6);
+tone(480, 320, 40);
+}
+
+// Initials entry is showing: opened on the run-end screen while the run's latch is open.
+fn lb_ui_entry() -> bool {
+return g_lb_run_mode && g_lb_run_open;
+}
+
+fn lb_ui_tick() -> bool {
+if (!g_lb_open) { return false; }
+g_lb_t += 1;
+lb_ui_poll_sub();
+
+if (btnp(5) && (!g_lb_auto_opened || g_lb_t > 24)) {
+lb_ui_close();
+return false;
+}
+if (btnp(7) && lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+lb_ui_fetch();
+voice(1, 6);
+beep(660, 35);
+}
+
+if (lb_ui_entry()) {
+if (btnp(0)) {
+g_lb_cur = (g_lb_cur + 5) % 6;
+voice(0, 6); beep(440, 22);
+} else if (btnp(1)) {
+g_lb_cur = (g_lb_cur + 1) % 6;
+voice(0, 6); beep(480, 22);
+} else if (btnp(2)) {
+let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+let mut v: i64 = g_lb_ch[g_lb_cur] + 1;
+if (v >= LB_ALPHA_COUNT) { v = min_v; }
+g_lb_ch[g_lb_cur] = v;
+voice(0, 6); beep(560, 20);
+} else if (btnp(3)) {
+let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+let mut v: i64 = g_lb_ch[g_lb_cur] - 1;
+if (v < min_v) { v = LB_ALPHA_COUNT - 1; }
+g_lb_ch[g_lb_cur] = v;
+voice(0, 6); beep(420, 20);
+} else if (g_lb_t > (g_lb_auto_opened ? 24 : 8) && (btnp(4) || btnp(6))) {
+if (lb_available() != 0 && lb_status() != 1) {
+let ok: i64 = lb_ui_submit_now();
+if (ok != 0) {
+g_lb_run_open = false;
+g_lb_sub_wait = true;
+g_lb_sent = true;
+g_lb_failed = false;
+voice(1, 10);
+tone(520, 1040, 110);
+} else {
+voice(0, 8);
+tone(240, 160, 70);
+}
+}
+}
+} else if (LB_BOARDS > 1 && lb_status() != 1 && (btnp(0) || btnp(1))) {
+if (btnp(1)) { g_lb_board = (g_lb_board + 1) % LB_BOARDS; }
+else { g_lb_board = (g_lb_board + LB_BOARDS - 1) % LB_BOARDS; }
+lb_ui_fetch();
+voice(1, 6);
+beep(600, 25);
+}
+return true;
+}
+
+// The player's best on this board: the server keeps the better score per tag and ranks that entry, so the entry that
+// holds lb_my_rank() is it. -1 when the player is not in the list (then nothing is known).
+fn lb_ui_my_best() -> i64 {
+let mr: i64 = lb_my_rank();
+if (mr <= 0) { return -1; }
+for (let mut i: i64 = 0; i < lb_count(); i += 1) {
+if (lb_rank(i) == mr) { return lb_score(i); }
+}
+return -1;
+}
+
+// v3: every colour goes through palette_ui(), so the overlay reads in whatever 16 colours the game set. On the console
+// palette palette_ui is the identity, and the frame is the v2 frame except the selected initial (dark on light).
+fn lb_c(slot: i64) { color(palette_ui(slot)); }
+
+fn lb_ui_draw() {
+camera(0, 0); textscale(1); palreset(); zmode(0);
+lb_c(0); rect(6, 6, 148, 132);
+lb_c(1); rect(7, 7, 146, 14);
+lb_c(12); rectb(6, 6, 148, 132);
+
+lb_c(13); cursor(12, 11);
+if (lb_ui_entry() && g_lb_is_new_best) { text("NEW BEST!"); }
+else { text("GLOBAL TOP 10"); }
+if (LB_BOARDS > 1) {
+lb_c(14); cursor(70, 11); lb_cart_board_label(g_lb_board);
+}
+let st: i64 = lb_status();
+if (lb_available() == 0) {
+lb_c(6); cursor(116, 11); text("OFFLINE");
+} else if (st == 1) {
+lb_c(12); cursor(120, 11); text("SYNC..");
+} else if (st == 3) {
+lb_c(10); cursor(124, 11); text("ERROR");
+} else {
+lb_c(14); cursor(124, 11); text("LIVE");
+}
+
+let mut list_y: i64 = 27;
+let mut max_rows: i64 = 9;
+let entry: bool = lb_ui_entry();
+// the banner belongs to the board the score was posted to: browsing another board (LEFT, RIGHT) shows none
+let posted: bool = g_lb_run_mode && g_lb_sent && !entry && g_lb_board == g_lb_run_board;
+
+if (entry) {
+lb_c(2); rect(11, 24, 138, 28);
+lb_c(11); rectb(11, 24, 138, 28);
+lb_c(14); cursor(15, 28); text("TAG:");
+let mut ch: u8[1] = [65];
+for (let mut i: i64 = 0; i < 6; i += 1) {
+let cx: i64 = 36 + i * 10;
+let active: bool = (i == g_lb_cur);
+lb_c(active ? 14 : 1);
+rect(cx - 1, 27, 8, 9);
+if (active && (g_lb_t / 8) % 2 == 0) {
+lb_c(13); rect(cx - 1, 36, 8, 1);
+}
+let code: i64 = lb_ui_idx_to_ascii(g_lb_ch[i]);
+ch[0] = ((code == 32) ? 46 : code) as u8;
+lb_c(active ? 0 : ((code == 32) ? 5 : 13));
+cursor(cx + 1, 29);
+text(ch[..]);
+}
+lb_c(7); cursor(15, 41); lb_cart_unit();
+lb_c(13); lb_cart_value(g_lb_run_score);
+if (g_lb_failed) {
+lb_c(10); cursor(76, 41); text("FAILED");
+lb_c(12); cursor(106, 41); text("A:RETRY");
+} else {
+lb_c(12); cursor(106, 41); text("A:SEND");
+}
+list_y = 57;
+max_rows = 6;
+} else if (posted) {
+lb_c(2); rect(11, 24, 138, 12);
+lb_c(14); rectb(11, 24, 138, 12);
+let mr: i64 = lb_my_rank();
+if (st == 1) {
+lb_c(12); cursor(42, 28); text("SUBMITTING...");
+} else if (mr > 0) {
+let best: i64 = lb_ui_my_best();
+if (best >= 0 && (LB_LOW ? best < g_lb_run_score : best > g_lb_run_score)) {
+lb_c(14); cursor(48 - lb_cart_value_w(best) / 2, 28); text("YOUR BEST STAYS "); lb_cart_value(best);
+} else {
+lb_c(13); cursor(34, 28); text("POSTED! RANK #"); num(mr);
+}
+} else if (st == 3) {
+lb_c(10); cursor(38, 28); text("SUBMIT FAILED");
+} else {
+lb_c(14); cursor(48, 28); text("SUBMITTED!");
+}
+list_y = 41;
+max_rows = 8;
+}
+
+let cnt: i64 = lb_count();
+let my_r: i64 = lb_my_rank();
+if (cnt <= 0) {
+lb_c(6);
+cursor(24, list_y + 18);
+if (st == 1) { text("LOADING SCORES..."); }
+else if (st == 3) { text("SCOREBOARD UNAVAIL"); }
+else { text("NO SCORES YET!"); }
+} else {
+for (let mut i: i64 = 0; i < cnt && i < max_rows; i += 1) {
+let ry: i64 = list_y + i * 10;
+let rk: i64 = lb_rank(i);
+let is_me: bool = posted && my_r > 0 && rk == my_r;
+if (is_me) {
+lb_c(2); rect(11, ry - 1, 138, 9);
+lb_c(14); rectb(11, ry - 1, 138, 9);
+}
+lb_c(is_me ? 14 : ((rk == 1) ? 13 : ((rk <= 3) ? 12 : 7)));
+cursor(14, ry); text("#"); num(rk);
+lb_c(14);
+lb_draw_name(i, 36, ry);
+lb_c(is_me ? 13 : ((rk == 1) ? 13 : 12));
+cursor(94, ry); lb_cart_value(lb_score(i));
+}
+}
+
+lb_c(1); rect(7, 125, 146, 12);
+lb_c(6);
+if (entry) {
+cursor(12, 128); text("UD:CH LR:POS A:OK B:EXIT");
+} else if (LB_BOARDS > 1) {
+cursor(14, 128); text("LR:BOARD SEL:REFRESH B:BACK");
+} else {
+cursor(20, 128); text("SEL:REFRESH   B:BACK");
+}
+}
+
+// The line that says what SELECT does on a title. Its plate is 65 x 9 in the middle of the screen; the game says how far down, where nothing else stands.
+fn lb_ui_draw_hint(y: i64) {
+if (lb_available() == 0) { return; }
+lb_c(0); rect(47, y, 65, 9);
+lb_c(14); rectb(47, y, 65, 9);
+lb_c(14); cursor(52, y + 2); text("SELECT: SCORES");
+}
+// --- end import: scoreboard.ember ---
 // --- begin import: game.ember ---
 // EMBER BRAWL - the game: modes, a fight from the first banner to the last (rounds, K.O., time, draws), the ladder, points, save. The fight itself is
 // fight.ember (the model's step) and the rival's head is head.ember; this file only feeds them buttons and counts.
@@ -11958,7 +12456,6 @@ const FS_PLAY: i64 = 1;                  // FIGHT! for 30 ticks over it; the clo
 const FS_KO: i64 = 2;
 const FS_TIME: i64 = 3;
 const FS_RESULT: i64 = 4;                // YOU WIN, YOU LOSE
-const EB_PAR_MEASURED: i64 = 0;          // 0: the scoreboard stays dark (no lb_ calls) until the pars of the ladder are measured; the best scores are kept in the save from the first day
 const END_T: i64 = 130;                  // ticks from the last blow to the next round
 
 global g_mode: i64 = 0;
@@ -12016,8 +12513,8 @@ return m;
 fn foe_of(me: i64, step: i64) -> i64 { return LADDER[me * 5 + step]; }
 fn level_of(step: i64, heat: i64) -> i64 { return step + heat * 3; }
 fn ladder_code() -> i64 { return g_step + 1 + g_heat * 8 + g_me * 16; }
-fn save_ladder(score: i64) { g_sv[3] = g_me; g_sv[4] = ladder_code(); g_sv[5] = score; sv_setbit(4, g_heat == 1); sv_commit(); }
-fn leave_ladder() { g_sv[4] = 0; g_sv[5] = 0; sv_commit(); }
+fn save_ladder(score: i64, lost: i64) { g_sv[3] = g_me; g_sv[4] = ladder_code(); g_sv[5] = score; g_sv[7] = eb_code(lost); sv_setbit(4, g_heat == 1); sv_commit(); }
+fn leave_ladder() { eb_end(); g_sv[4] = 0; g_sv[5] = 0; g_sv[7] = 0; sv_commit(); }
 
 fn open_mode(m: i64) {
 g_mode = m; g_age = 0; g_ask = 0 - 1; g_pause = 0; g_sel = m == M_TITLE ? g_sel : 0;
@@ -12034,11 +12531,12 @@ else { au_select(); }
 
 // ---------------------------------------------------------------- a fight
 fn begin_fight() {
+lb_ui_run_begin();
 g_foe = foe_of(g_me, g_step);
 f_fight(g_me, g_foe, level_of(g_step, g_heat), 1 + rnd(100000));
 g_round = 1; g_rw[0] = 0; g_rw[1] = 0; g_drawn = 0; g_pt_h = 0; g_pt_s = 0; g_pt_f = 0;
 for (let mut i: i64 = 0; i < 5; i += 1) { g_hitn[i] = 0; }
-save_ladder(g_score / 2);                                                         // a console switched off now counts as a lost try
+save_ladder(g_score / 2, 1);                                                       // a console switched off now counts as a lost try
 sv_reach(g_me, g_heat, g_step + 1); sv_commit();
 open_mode(M_FIGHT);
 begin_round();
@@ -12100,13 +12598,14 @@ pt_n[2] = best; pt_v[2] = best > 1 ? (best - 1) * (best - 1) * 50 : 0;
 pt_n[3] = g_fresh; pt_v[3] = g_fresh * 50; pt_n[4] = g_pt_f; pt_v[4] = g_pt_f * 500;
 let mut sum: i64 = 0;
 for (let mut i: i64 = 0; i < 5; i += 1) { sum += pt_v[i]; }
+eb_win(sum, g_fresh);
 g_score = sv_clampn(g_score + sum, 0, SV_TOP);
 sv_best(g_me, g_heat, g_score);
 if (best > g_sv[6]) { g_sv[6] = sv_clampn(best, 0, 99); }
 if (g_step >= 4) {                                                                // the king fell
 g_wild_was = sv_bit(0);
-sv_reach(g_me, g_heat, 6); sv_setbit(0, true); g_sv[4] = 0; g_sv[5] = 0; sv_commit();
-} else { g_step += 1; save_ladder(g_score); }
+sv_reach(g_me, g_heat, 6); sv_setbit(0, true); leave_ladder();
+} else { g_step += 1; save_ladder(g_score, 0); }
 open_mode(M_POINTS);
 if (g_step >= 4) { au_stinger(4); }
 }
@@ -12366,11 +12865,12 @@ let k: i64 = g_ask;
 let r: i64 = ask_poll();
 if (r >= 0) {
 if (k == 0) { sv_setbit(1, true); sv_commit(); if (r == 0) { practice_begin(); } else { new_ladder(); } }
-else if (k == 2) { if (r == 1) { leave_ladder(); new_ladder(); } }
+else if (k == 2) { if (r == 1) { load_ladder(); leave_ladder(); new_ladder(); } }
 }
 card_title(g_sel, go, sv_bit(0), g_heat, g_calls, g_age); ask_box(k, g_asel);
 return;
 }
+if (eb_board_key() || lb_ui_auto_tick()) { return; }
 if (btnp(3)) { g_sel = (g_sel + 1) % 5; sfx_ui_move(); }
 if (btnp(2)) { g_sel = (g_sel + 4) % 5; sfx_ui_move(); }
 if ((btnp(0) || btnp(1)) && g_sel == 0 && sv_bit(0) && !go) { g_heat = 1 - g_heat; sfx_ui_move(); }
@@ -12389,17 +12889,20 @@ else if (g_sel == 3) { g_me = sv_clampn(g_sv[3], 0, 3); open_mode(M_HOW); }
 else { g_calls = !g_calls; sv_setbit(3, !g_calls); sv_commit(); }
 }
 card_title(g_sel, go, sv_bit(0), g_heat, g_calls, g_age);
+if (eb_board_on() && (g_age / 150) % 2 == 1) { foot(g_lb_run_open ? "SELECT: SEND YOUR SCORE" : "SELECT: SCORES"); }
 }
-fn resume_ladder() {
+fn resume_ladder() { load_ladder(); open_mode(M_NEXT); }
+fn load_ladder() {
 let l: i64 = g_sv[4];
 g_step = (l & 7) - 1; g_heat = (l >> 3) & 1; g_me = (l >> 4) & 3; g_score = g_sv[5];
-open_mode(M_NEXT);
+eb_resume();
 }
 fn pick_tick() {
+if (lb_ui_auto_tick()) { return; }
 if (btnp(1)) { g_me = (g_me + 1) % 4; g_age = 0; sfx_ui_move(); }
 if (btnp(0)) { g_me = (g_me + 3) % 4; g_age = 0; sfx_ui_move(); }
 if (btnp(5)) { sfx_ui_back(); open_mode(M_TITLE); return; }
-if (btnp(4)) { sfx_ui_ok(); g_sv[3] = g_me; g_step = 0; g_score = 0; save_ladder(0); open_mode(M_NEXT); return; }
+if (btnp(4)) { sfx_ui_ok(); g_sv[3] = g_me; g_step = 0; g_score = 0; g_btop = 0; g_btry = 0; save_ladder(0, 0); open_mode(M_NEXT); return; }
 card_pick(g_me, rec[g_me * 4 + g_heat * 2], g_age);
 }
 fn next_tick() {
@@ -12415,13 +12918,18 @@ else { sfx_ui_ok(); open_mode(M_NEXT); return; }
 card_points(g_me, g_wstep, g_score, g_age);
 }
 fn why_tick() {
-if (btnp(4)) { sfx_ui_ok(); g_score = g_score / 2; begin_fight(); return; }
+if (btnp(4)) { sfx_ui_ok(); g_score = g_score / 2; g_btry += 1; begin_fight(); return; }
 if (btnp(5)) { sfx_ui_back(); au_stinger(3); leave_ladder(); open_mode(M_TITLE); return; }
 card_why(g_foe, g_score / 2, g_age);
 }
 fn ending_tick() {
+if (eb_board_key() || (g_age >= 240 && lb_ui_auto_tick())) { return; }      // the two lines of the ending are read first
 if (btnp(4) && g_age > 90) { sfx_ui_ok(); open_mode(M_TITLE); return; }
 card_ending(g_me, g_wild_was, g_score, g_age);
+if (!eb_board_on()) { return; }
+if (g_age > 90 && (g_age / 150) % 2 == 1) { foot(g_lb_run_open ? "A: ON  SELECT: SEND YOUR SCORE" : "A: ON  SELECT: SCORES"); }
+let p: i64 = g_lb_run_score % EB_FIGHT;
+if ((g_lb_run_open || g_lb_sent) && p != g_score) { color(0); rect(0, 127, 160, 7); color(12); cursor(30, 128); text("SCORE "); num(g_score); color(6); cursor(86, 128); text("BOARD "); num(p); }   // more fresh guards than the board counts
 }
 fn records_tick() {
 if (btnp(5) || btnp(4)) { sfx_ui_back(); open_mode(M_TITLE); return; }
@@ -12564,6 +13072,7 @@ open_mode(g_mode == M_FIGHT || g_mode == M_PRACTICE ? M_TITLE : g_mode);
 }
 @on_tick
 fn tick() {
+if (g_lb_open) { au_tick(); foot(""); if (lb_ui_tick()) { lb_ui_draw(); } return; }        // the game stands still under the scoreboard
 g_age += 1; g_anim += 1; au_tick();
 if (g_mode == M_FIGHT) { fight_screen(); }
 else if (g_mode == M_TITLE) { title_tick(); }
@@ -12576,4 +13085,4 @@ else if (g_mode == M_RECORDS) { records_tick(); }
 else if (g_mode == M_HOW) { how_tick(); }
 else { practice_tick(); }
 }
-// --- indentation left out (1:08f73158:808a15a20a3a3a3a3a3a3a3a3a7a3a3a3a3a4a3a4a8a3a4a3a3a3a3a3a7a4a4a4a4a3a5a8a3a5a5a4a5a8a4a5a4a3a3a3a9a4a4a5a5a8a3a4a4a3a5a3a3a3a9a5a3a3a4a4a3a5a8a4a4a4a4a3a4a5a9a3a3a3a3a3a3a3a2a7a4a3a4a3a4a4a5a7a3a3a4a4a3a5a3a7a5a5a5a5a9a5a5a5a5a9a4a5a5a5a9a5a5a5a5a9a5a5a5a5a) ---
+// --- indentation left out (1:58053f2c:808a15a20a3a3a3a3a3a3a3a3a7a3a3a3a3a4a3a4a8a3a4a3a3a3a3a3a7a4a4a4a4a3a5a8a3a5a5a4a5a8a4a5a4a3a3a3a9a4a4a5a5a8a3a4a4a3a5a3a3a3a9a5a3a3a4a4a3a5a8a4a4a4a4a3a4a5a9a3a3a3a3a3a3a3a2a7a4a3a4a3a4a4a5a7a3a3a4a4a3a5a3a7a5a5a5a5a9a5a5a5a5a9a4a5a5a5a9a5a5a5a5a9a5a5a5a5a) ---

@@ -96,8 +96,8 @@ the same before and after.
   A note that does not join a lane (not ready, cut, over the lane limit) plays its record's fallback sound from its first sample, and never switches inside a note (section 10.2).
   Web: a filter processor that dies (WebAssembly off, a failed compile or instantiation) leaves the lanes dry with one log
   line (`node.onprocessorerror`; the worklet passes the input through instead of throwing).
-- **Per-machine defaults** (`pocket_sdl.cpp`): quality 1 and 3 lanes on a PC; quality 0 and ONE lane on aarch64 (the
-  handheld; the device measured 45 percent of a core for one lane and two tripped the cut, section 10.3). With fewer lanes than filters
+- **Per-machine defaults** (`pocket_sdl.cpp`): quality 1 and 3 lanes on a PC; quality 0 and, since 2027-01-02, all 3 lanes on aarch64 (the
+  handheld took ONE lane while that cost 45 percent of a core, section 10.3; `plan_SOUND_THREAD.md` made a lane five to ten times cheaper). With fewer lanes than filters
   the preference is bass, then lead, then arp (`AudioScheduler::queue`); the others play without a filter. Overrides: `EMBER_POCKET_FILTERS=0`,
   `EMBER_POCKET_FILTER_QUALITY`, `EMBER_POCKET_FILTER_LANES`. The first lanes to sound are the ones filtered.
 

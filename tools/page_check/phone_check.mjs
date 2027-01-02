@@ -229,7 +229,9 @@ async function main() {
           const fabBox = { x: fab.x, y: fab.y, r: fab.r, b: fab.b };
           const overlaps = Object.keys(pad).filter((k) => hit(fabBox, pad[k]));
           check(overlaps.length === 0, T('float: the Code button covers none of the pad, A, B, START, SELECT (their tap zones included)' + (overlaps.length ? ': ' + overlaps.join(',') : '')));
-          check(!hit(fabBox, { x: shellR.x, y: shellR.y, r: shellR.r, b: shellR.b }), T('float: the Code button does not overlap the shell (' + Math.round(shellR.b) + ' bottom of shell, ' + Math.round(fab.y) + ' top of button, left ' + Math.round(fab.x) + ' of ' + Math.round(shellR.r) + ')'));
+          const over = place === 'side' ? await evj(`(function () { const b = ${JSON.stringify(fabBox)}; return ['dpad', 'btnA', 'btnB', 'btnStart', 'btnSelect', 'btnMute', 'btnFx', 'infoBtn', 'screenWell'].filter(function (id) { const r = document.getElementById(id).getBoundingClientRect(); return b.x < r.right && b.r > r.left && b.y < r.bottom && b.b > r.top; }); })()`) : [];
+          if (place === 'side') check(over.length === 0 && fab.b <= pad.btnA.y, T('float: held sideways the Code button stands on the handheld, over A, and on no other button or the picture ' + JSON.stringify(over)));
+          else check(!hit(fabBox, { x: shellR.x, y: shellR.y, r: shellR.r, b: shellR.b }), T('float: the Code button does not overlap the shell (' + Math.round(shellR.b) + ' bottom of shell, ' + Math.round(fab.y) + ' top of button, left ' + Math.round(fab.x) + ' of ' + Math.round(shellR.r) + ')'));
           check(fab.x >= 0 && fab.r <= w && fab.y >= 0 && fab.b <= h && fab.h >= 44, T('float: the Code button is on the screen and at least 44 px high'));
         }
       });
@@ -596,7 +598,7 @@ async function main() {
         check((await ev(`document.querySelector('${badgeSel}').textContent`)) === String(await ev('EP.App.state.errCount')) && (await vis(badgeSel)).w > 0, T('the Code button shows the error count'));
         await openCode();
         const status = await ev("document.getElementById('statusText').textContent");
-        check(/^(Line \d+|[\w.]+, line \d+): /.test(status) && await ev("document.getElementById('statusbar').classList.contains('ph-has-errors')") && (await vis('.ph-errjump')).w >= 60, T('the status line says what is wrong and offers the jump (' + status + ')'));
+        check(/^(Line \d+|[\w.]+, line \d+): /.test(status) && await ev("document.getElementById('statusbar').classList.contains('ph-has-errors')") && (await vis('.ph-errjump')).w >= 44 && (await ev("(function () { const t = document.getElementById('statusText'); return t.scrollHeight <= t.clientHeight + 1 && t.scrollWidth <= t.clientWidth; })()")), T('the status line says all of what is wrong and offers the jump (' + status + ')'));
         await ev("document.getElementById('statusText').textContent = '2 errors \u00b7 still running build #123'");
         const fit = await evj(`(function () { const t = document.getElementById('statusText'); return { sw: t.scrollWidth, cw: t.clientWidth, chip: getComputedStyle(document.getElementById('statusChip')).display }; })()`);
         check(fit.sw <= fit.cw && fit.chip === 'none', T('with errors the status line shows a three-digit build number whole (' + fit.sw + ' in ' + fit.cw + ', chip ' + fit.chip + ')'));
@@ -1283,8 +1285,8 @@ async function main() {
         await sleep(300);
         await ev("document.getElementById('statusText').textContent = '2 errors \u00b7 still running build #123'");
         const n = await evj(`(function () { const p = document.querySelector('.ph-errjump'), t = document.getElementById('statusText'); return { w: p.getBoundingClientRect().width, label: p.getAttribute('aria-label'), fs: getComputedStyle(p).fontSize, sw: t.scrollWidth, cw: t.clientWidth }; })()`);
-        check(n.w <= 70 && n.fs === '0px' && n.label === 'Go to error', '320x568: the pill reads Go to and is short (' + n.w.toFixed(0) + ' px wide, font ' + n.fs + ', label ' + n.label + ')');
-        check(n.sw <= n.cw, '320x568: the status text shows whole beside the pill (' + n.sw + ' in ' + n.cw + ')');
+        check(n.w >= 44 && n.w <= 50 && n.fs === '0px' && n.label === 'Go to error', '320x568: the way to the mistake is a round arrow (' + n.w.toFixed(0) + ' px wide, font ' + n.fs + ', label ' + n.label + ')');
+        check(n.sw <= n.cw, '320x568: the status text shows whole beside the arrow (' + n.sw + ' in ' + n.cw + ')');
         await shot('m3_320x568_error');
         await closeAll();
       });

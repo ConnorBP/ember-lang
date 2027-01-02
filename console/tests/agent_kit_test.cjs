@@ -39,8 +39,8 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   check(sha(fs.readFileSync(KIT)) === manifest.files['agent/ember-kit.mjs'].sha256, 'the kit the site serves is the kit of the repository');
   const sw = fs.readFileSync(path.join(SITE_DIR, 'sw.js'), 'utf8');
   check(fs.existsSync(path.join(SITE_DIR, 'agent', 'index.html')) && !/agent\//.test(sw), 'the offline store (sw.js) holds none of the kit files, though they are staged');
-  check(!/agent\//.test(START_PAGE.toString().replace(/<footer class="foot">[^]*?<\/footer>/, '')), 'the start page mentions the kit only in its footer link (no script, no style)');
-  check(/<a href="agent\/">Make games with your own AI agent<\/a>/.test(START_PAGE.toString()), 'the start page links to the agent page');
+  check(!/agent\//.test(START_PAGE.toString().replace(/<a class="(?:top-agent|tb-btn menu-i)" href="agent\/">[^<]*<\/a>/g, '')), 'the start page mentions the kit only in two links, at the top and in the menu (no script, no style)');
+  check((START_PAGE.toString().match(/<a class="(?:top-agent|tb-btn menu-i)" href="agent\/">Make games with your own AI agent<\/a>/g) || []).length === 2, 'the start page links to the agent page');
   const agentPage = fs.readFileSync(path.join(SITE_DIR, 'agent', 'index.html'), 'utf8');
   check(!/[^\x09\x0a\x20-\x7e]/.test(agentPage) && !/[^\x09\x0a\x20-\x7e]/.test(KIT_TEXT) && !/[^\x09\x0a\x20-\x7e]/.test(fs.readFileSync(path.join(REPO, 'ai-skills', 'ember-game-maker', 'SKILL.md'), 'utf8')), 'the page, the kit and the new skill are ASCII only');
   const refs = [...agentPage.matchAll(/(?:src|href)="([^"#]+)["#]/g)].map((m) => m[1]).filter((r) => !/^https?:/.test(r));

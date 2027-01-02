@@ -13,6 +13,14 @@ the back ends must agree on.
 
 Features (all on by default): ints floats structs arrays slices enums match lambdas
 loops calls ns globals subslice natives
+Only when asked for (so that the program of a seed stays what it was): charge, and
+  floatbits  folds the exact bits of every float with f64_bits and f32_bits into the result, and makes NaN in many ways
+  texts    `<` `<=` `>` `>=` `==` `!=` between two texts (literals, parts of a global buffer, variables, results)
+  defer    `defer` in any block, also in a recursion and in blocks that call functions
+  blists   bounded lists `T[..N]` of every number type (push, pop, remove, resize, clear, elements) and `let x: T;` without a start
+A name with a plus in front is added to the default set (`--feature +floatbits`).
+Apart from these, each alone: "hot" makes programs in the shape of a game's inner loops (gen_hot.py), "far" programs with large structs, whose
+fields lie on both sides of every limit of an address form (gen_far.py).
 """
 import argparse
 import os
@@ -20,8 +28,9 @@ import random
 import sys
 
 ALL_FEATURES = ["ints", "floats", "structs", "arrays", "slices", "enums", "match",
-                "lambdas", "loops", "calls", "ns", "globals", "subslice", "natives", "charge"]
-DEFAULT_FEATURES = [x for x in ALL_FEATURES if x != "charge"]
+                "lambdas", "loops", "calls", "ns", "globals", "subslice", "natives", "charge", "floatbits", "texts", "defer", "blists"]
+ON_REQUEST = ("charge", "floatbits", "texts", "defer", "blists")
+DEFAULT_FEATURES = [x for x in ALL_FEATURES if x not in ON_REQUEST]
 
 INT_T = {"i8": (8, True), "i16": (16, True), "i32": (32, True), "i64": (64, True),
          "u8": (8, False), "u16": (16, False), "u32": (32, False), "u64": (64, False)}
@@ -37,7 +46,9 @@ class Gen:
     def __init__(self, seed, size=3, features=None):
         self.r = random.Random(seed)
         self.size = size
-        self.f = set(features or DEFAULT_FEATURES)
+        extra = [x[1:] for x in features or [] if x.startswith("+")]       # "+name": the default set and this one
+        features = [x for x in features or [] if not x.startswith("+")] or None
+        self.f = set(features or DEFAULT_FEATURES) | set(extra)
         if features is None and self.r.random() > 0.2:
             # most programs avoid lambdas: the WebAssembly emitter refuses them, so those programs
             # would be compared on the native back ends only
@@ -101,6 +112,10 @@ class Gen:
             if t == "i64":
                 return f"({v})" if v < 0 else str(v)
             return f"({v} as {t})"
+        if t in FLT_T and self.has("floatbits") and self.chance(0.12):
+            # a NaN the compiler can fold, so also where a global starts: each way of making one may give other bits
+            z, big = ("0.0", "1e300") if t == "f64" else ("0.0f", "1e30f")
+            return self.pick([f"({z} / {z})", f"(-({z} / {z}))", f"(({big} * {big}) - ({big} * {big}))", f"(({big} * {big}) * {z})"])
         if t == "f64":
             return self.pick(["0.0", "1.0", "0.5", "-0.5", "2.25", "1e10", "-1e10", "3.14159", "1e300", "-1e300", "1e-300",
                               f"{r.uniform(-100, 100):.3f}", f"{r.uniform(-5, 5):.6f}", "255.9", "-128.9", "65536.5", "(0.0 / 0.0)", "(1e300 * 1e300)", "(-1e300 * 1e300)"]) \
@@ -134,6 +149,9 @@ class Gen:
             return self.leaf(t, env)
         k = r.random()
         if t == "bool":
+            if self.has("texts") and self.chance(0.3):
+                op = self.pick(['<', '<=', '>', '>=', '==', '!='])
+                return f"({self.text_pair(env, d - 1, ' ' + op + ' ')})"
             if k < 0.5:
                 ct = self.pick(self.itypes + self.ftypes + ["bool"])
                 op = self.pick(["==", "!=", "<", "<=", ">", ">="] if ct != "bool" else ["==", "!="])
@@ -166,6 +184,10 @@ class Gen:
                 return self.tern(t, env, d)
             if k < 0.94 and self.has("arrays"):
                 return self.index_read(t, env, d)
+            if t in ("i64", "u64") and self.has("floatbits") and self.chance(0.5):
+                e = f"{self.pick(['f64_bits', 'f32_bits'])}"
+                e = f"{e}({self.expr(e[:3], env, d - 1)})"
+                return e if t == "u64" else f"({e} as i64)"
             if t == "i64" and (self.has("natives") or self.has("charge")) and self.chance(0.4):
                 return self.native(t, env, d)
             return self.call_or_leaf(t, env, d)
@@ -181,10 +203,40 @@ class Gen:
                 return self.tern(t, env, d)
             if k < 0.93 and self.has("arrays"):
                 return self.index_read(t, env, d)
+            if self.has("floatbits") and self.chance(0.5):
+                # NaN made while the program runs, and bits of any kind (quiet and signalling NaN with a payload, subnormals)
+                v = {"f64": ["0xfff8000000000000", "0x7ff8000000001234", "0xfff0000000000001", "0x7ff0000000000000", "1", "0x8000000000000000"],
+                     "f32": ["0xffc00000", "0x7fc01234", "0xff800001", "0x7f800000", "1", "0x80000000"]}[t]
+                if self.chance(0.6):
+                    return f"{t}_from_bits(({self.pick(v)} as u64))"
+                return f"{t}_from_bits({self.expr('u64', env, d - 1)})"
             if self.has("natives") and self.chance(0.5):
                 return self.native(t, env, d)
             return self.call_or_leaf(t, env, d)
         return self.leaf(t, env)
+
+    TEXTS = ["", "a", "b", "ab", "abc", "abd", "B", "zz", "a longer text that runs on over more than one unit of work, a",
+             "a longer text that runs on over more than one unit of work, b", "a longer text that runs on"]
+
+    def text_pair(self, env, d, sep):
+        """Two texts to compare. One of them is never a mere literal: two literals alone are `string` handles where the host has those."""
+        a, b = self.text(env, d, False), self.text(env, d)
+        return f"{a}{sep}{b}" if self.chance(0.5) else f"{b}{sep}{a}"
+
+    def text(self, env, d, lit=True):
+        """A u8[]: a literal, a part of the buffer txb (its bytes are any, also above 127), a variable, a conditional, a result."""
+        k = self.r.random()
+        vs = [n for scope in env for n, (ty, mu) in scope.items() if ty == "text"]
+        if vs and k < 0.3:
+            return self.pick(vs)
+        if k < 0.55:
+            lo = self.r.randint(0, 12)
+            return f"txb[{lo}..{self.r.randint(lo, 12)}]"
+        if d > 0 and k < 0.65:
+            return f"({self.expr('bool', env, d - 1)} ? {self.text(env, d - 1, lit)} : {self.text(env, d - 1, lit)})"
+        if d > 0 and k < 0.75:
+            return f"tx_pick({self.expr('i64', env, d - 1)})"
+        return '"' + self.pick(self.TEXTS) + '"' if lit else f"txb[{self.r.randint(0, 12)}..]"
 
     def native(self, t, env, d):
         """A call of a math native whose answer is the same on every back end (no libm transcendentals)."""
@@ -357,6 +409,8 @@ class Gen:
             return f"h = h * 31 + {e};"
         if t in INT_T:
             return f"h = h * 31 + ({e} as i64);"
+        if t in FLT_T and self.has("floatbits"):
+            return f"h = h * 31 + ({t}_bits({e}) as i64);"
         if t == "f64":
             return f"h = h * 31 + (({e}) * 16.0) as i64; if (!(({e}) == ({e}))) {{ h = h + 77; }}"
         if t == "f32":
@@ -382,7 +436,7 @@ class Gen:
 
     def stmt(self, env, d, ret_t, in_loop):
         r = self.r
-        weights = [("let", 22), ("assign", 18), ("fold", 14), ("if", 9), ("arr", 8 if self.has("arrays") else 0),
+        weights = [("text", 12 if self.has("texts") else 0), ("defer", 9 if self.has("defer") else 0), ("blist", 12 if self.has("blists") else 0), ("let", 22), ("assign", 18), ("fold", 14), ("if", 9), ("arr", 8 if self.has("arrays") else 0),
                    ("loop", 9 if self.has("loops") and in_loop < 2 else 0),
                    ("match", 6 if self.has("match") else 0), ("lambda", 5 if self.has("lambdas") else 0),
                    ("slice", 5 if self.has("slices") else 0), ("struct", 6 if self.has("structs") else 0),
@@ -394,6 +448,56 @@ class Gen:
                 break
             x -= w
         getattr(self, "st_" + name)(env, d, ret_t, in_loop)
+
+    def st_text(self, env, d, ret_t, in_loop):
+        k = self.r.random()
+        ms = [n for scope in env for n, (ty, mu) in scope.items() if ty == "text" and mu]
+        if k < 0.25:
+            n = self.fresh("t")
+            self.emit(f"let mut {n}: u8[] = {self.text(env, 1)};")
+            env[-1][n] = ("text", True)
+        elif k < 0.45 and ms:
+            self.emit(f"{self.pick(ms)} = {self.text(env, 2)};")
+        elif k < 0.65:
+            self.emit(f"txb[{self.r.randrange(12)}] = {self.pick(['97', '98', '0', '127', '128', '200', '255'])};")
+        else:
+            self.emit(f"h = h * 31 + tx_order({self.text_pair(env, 2, ', ')});")
+
+    def st_defer(self, env, d, ret_t, in_loop):
+        k = self.r.random()
+        if k < 0.4:
+            self.emit(f"defer dnote({self.expr('i64', env, 2)});")
+        elif k < 0.75:
+            self.emit(f"defer dlog = dlog * 7 + {self.expr('i64', env, 1)};")
+        else:
+            self.emit(f"defer h = h * 3 + {self.r.randint(0, 9)};")
+
+    def st_blist(self, env, d, ret_t, in_loop):
+        r = self.r
+        if self.chance(0.12):      # no start: it is 0
+            t = self.pick(self.scalars)
+            n = self.fresh("z")
+            self.emit(f"let mut {n}: {t};")
+            env[-1][n] = (t, True)
+            return
+        n, t, cap = self.pick(self.blists)
+        k = r.random()
+        if k < 0.35:
+            self.emit(f"if (len({n}) < {cap if self.chance(0.97) else cap + 1}) {{ push({n}, {self.canon(t, self.expr(t, env, 2))}); }}")
+        elif k < 0.55:
+            self.emit(f"resize({n}, {r.randint(0, cap) if self.chance(0.97) else cap + 1});")
+        elif k < 0.62:
+            self.emit(f"if (len({n}) > 1) {{ {self.pick(['remove', 'remove_swap'])}({n}, {r.randint(0, 1)}); }}")
+        elif k < 0.68:
+            x = self.fresh("x")
+            self.emit(f"if (len({n}) > 0) {{ let {x} = pop({n}); {self.fold(t, x)} }}")
+        elif k < 0.72:
+            self.emit(f"clear({n});")
+        elif k < 0.86:
+            self.emit(f"if (len({n}) > 2) {{ {n}[{r.randint(0, 2)}] = {self.canon(t, self.expr(t, env, 2))}; }}")
+        else:
+            x = self.fresh("x")
+            self.emit(f"for ({x} in {n}) {{ {self.fold(t, x)} }}")
 
     def st_let(self, env, d, ret_t, in_loop):
         t = self.pick(self.scalars)
@@ -787,6 +891,21 @@ class Gen:
                 self.emit("fn cn64(x: f64) -> f64 { if (x == x) { return x; } return 0.0; }")
             if "f32" in self.ftypes:
                 self.emit("fn cn32(x: f32) -> f32 { if (x == x) { return x; } return 0.0f; }")
+        if self.has("texts"):
+            self.emit(f"global txb: u8[12] = [{', '.join(self.pick(['97', '98', '99', '0', '200']) for _ in range(12))}];")
+            self.emit("fn tx_order(a: u8[], b: u8[]) -> i64 {")
+            self.emit("    return (a < b ? 1 : 0) + (a <= b ? 2 : 0) + (a > b ? 4 : 0) + (a >= b ? 8 : 0) + (a == b ? 16 : 0) + (a != b ? 32 : 0);")
+            self.emit("}")
+            self.emit('fn tx_pick(k: i64) -> u8[] { if (k < 0) { return txb[4..4]; } if (k > 50) { return txb[2..9]; } return txb[5..]; }')
+        if self.has("defer"):
+            self.emit("global dlog: i64 = 1;")
+            self.emit("fn dnote(k: i64) -> i64 { dlog = dlog * 31 + k; return k; }")
+        self.blists = []
+        if self.has("blists"):
+            for i in range(r.randint(1, 3)):
+                t, cap = self.pick(self.scalars), r.randint(1, 9)
+                self.emit(f"global bl{i}: {t}[..{cap}];")
+                self.blists.append((f"bl{i}", t, cap))
         if self.has("lambdas"):
             self.emit("fn apply_fn(g: fn(i64) -> i64, v: i64) -> i64 { return g(v) + g(v + 1); }")
         # bounded recursion: r<k>(n) calls itself with n - 1 and, now and then, an earlier function
@@ -796,6 +915,8 @@ class Gen:
             self.emit(f"fn {nm}(n: i64, acc: {self.pick(['i64', 'i32', 'u8'])}) -> i64 {{")
             self.ind += 1
             at = self.lines[-1].split("acc: ")[1].split(")")[0]
+            if self.has("defer") and self.chance(0.7):
+                self.emit(f"defer dlog = dlog * 5 + n;")
             self.emit(f"if (n <= 0) {{ return {self.expr('i64', [{'acc': (at, False)}], 2)}; }}")
             self.emit(f"let nx: {at} = {self.expr(at, [{'acc': (at, False)}], 2)};")
             self.emit(f"return {nm}(n - 1, nx) * 3 + n + ({self.expr(at, [{'acc': (at, False)}], 1)} as i64);")
@@ -842,12 +963,19 @@ class Gen:
                     self.emit(self.fold(f["ret"], call))
         for nm, at in self.rec_funcs:
             self.emit(self.fold("i64", f"{nm}({self.pick([0, 1, 5, 12, 40])}, {self.expr(at, env, 1)})"))
+            if self.has("defer") and self.chance(0.5):   # more defers in one run than may be open at once (256)
+                self.emit(f"for (let mut rq: i64 = 0; rq < 9; rq += 1) {{ {self.fold('i64', f'{nm}(35, {self.lit(at)})')} }}")
         for (q, ty, mu) in self.globals:
             if isinstance(ty, tuple):
                 for i in range(ty[2]):
                     self.emit(self.fold(ty[1], f"{q}[{i}]"))
             else:
                 self.emit(self.fold(ty, q))
+        if self.has("defer"):
+            self.emit(self.fold("i64", "dlog"))
+        for n, t, cap in self.blists:
+            self.emit(f"for (x in {n}) {{ {self.fold(t, 'x')} }}")
+            self.emit(self.fold("i64", f"len({n})"))
         self.emit("return h;")
         self.ind -= 1
         self.emit("}")
@@ -856,6 +984,12 @@ class Gen:
 
 
 def generate(seed, size=3, features=None):
+    if features and "hot" in features:
+        import gen_hot
+        return gen_hot.generate(seed, size)
+    if features and "far" in features:
+        import gen_far
+        return gen_far.generate(seed, size)
     return Gen(seed, size, features).program()
 
 

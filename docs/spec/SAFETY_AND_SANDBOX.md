@@ -49,40 +49,40 @@ the `.em` loader or the CLI policy flags; see
   host supplies an `EmVerifyPolicy` keyring to `load_em_file`/`link_em_file`. A
   non-empty keyring = SIGNED-ONLY (v1/v2/v3 unsigned modules rejected; v4 loads
   only if its signature verifies against a trusted key). An empty/null keyring =
-  DEV MODE (unsigned v1/v2/v3 accepted — the development convenience; a v4 module
-  rejected with a clear error, since a v4 module IS signed and running it unverified
+  DEV MODE (an unsigned module only as far as `EmLoadPolicy` allows it, none by
+  default; a v4 module rejected with a clear error, since a v4 module IS signed and running it unverified
   is worse than honest unsigned dev code). **Correction (2026-12 audit, F138):**
   an earlier revision of this paragraph named a CLI `--verify-em-key <path>`
   flag; no such flag exists, and no shipped host (`ember_cli`, the bundler
   stub, the bundler) fills the keyring. A host opts into signed-only mode by
   passing a non-empty `EmVerifyPolicy` keyring itself (`src/em_loader.hpp`).
-  What `ember_cli` does control is script `link` policy (F90/F117, D1(d)): a
-  script's `link "x.em"` refuses unsigned `.em` modules by default until the
-  operator passes `--allow-unsigned-em` (accepts all-IR v5/v6 modules that the
-  loader re-emits and validates) or `--allow-raw-em` (also accepts raw native
-  code, v1-v4 and v5 `is_ir=0`, and implies `--allow-unsigned-em`);
-  `--link-any-path` lets the link path leave the script's directory. `--load-em`
-  / `pipe` modules are named by the operator and keep the back-compat raw opt-in
-  unless `--deny-raw-em` asks for the secure default there too. Re-emitted IR is
+  **An unsigned module is refused by default, IR and raw code alike.** The C++
+  loader takes v5/v6 IR without a signature only with
+  `EmLoadPolicy::allow_unsigned_ir`, raw code only with
+  `EmLoadPolicy::allow_raw_x86` (which implies the other); under the default
+  policy nothing behind the version word of such a file is read. `ember_cli` has
+  no keyring, so there every `.em` needs the operator's word: `--load-em`, the
+  `.em` modules of a pipe and a script's `link "x.em"` are refused until the
+  operator passes `--allow-unsigned-em` (all-IR v5/v6) or `--allow-raw-em` (also
+  raw native code, v1-v4 and v5 `is_ir=0`; implies `--allow-unsigned-em`).
+  `--deny-raw-em` keeps raw code out of `--load-em` and pipes in any case;
+  `--link-any-path` lets a link path leave the script's directory. Re-emitted IR is
   budget/depth-metered only when the loading host passes
   `EmLoadPolicy::context_reg_guards = true` plus a `trap_stub` (F124; `ember_cli`
   and the bundler stub do); with the default policy a loaded IR module runs
   unmetered.
-  A host that loads `.em` from an untrusted source WITHOUT a keyring is
+  A host that allows unsigned `.em` from an untrusted source is
   loading a code-injection vector; a host that loads only signed `.em` with a
   trusted keyring gets cryptographic content authentication. This is the standard
   "signed native artifact" model (analogous to signed DLLs / signed firmware).
-  **This holds for IR modules too (2026-12 audit).** The v5/v6 re-emit removes
-  raw native code and validates every direct frame and globals access, but it
-  is not a memory-safety verifier for hostile IR: it does not track pointer
-  provenance (a `FieldAddr` / frame-based `IndexAddr` to the saved fp/lr
-  followed by a `StoreAddr` redirects the return, reproduced on AArch64), and
-  it does not require a `BoundsCheck` before an `IndexAddr`. `ember_cli`
-  therefore refuses unsigned script `link` loads by default (D1(d)); passing
-  `--allow-unsigned-em` (or calling the C++ loader directly without a keyring)
-  runs that module's author's code with host privileges, so link only modules
-  you trust. Only raw-x86 v4 modules can be signed today; signed-only mode
-  rejects every v5/v6 module (see `docs/audit/BACKLOG_2026-12-01.md`, D1).
+  **This holds for IR modules too.** The v5/v6 re-emit removes raw native code,
+  and the loader checks the IR before it compiles it (types, calls, and that
+  every memory access stays inside what the function may touch). That check is a
+  second line, not a reason to load a stranger's module: who sets
+  `allow_unsigned_ir` or passes `--allow-unsigned-em` runs the code of that
+  module's author with the rights of the host, so do it only for modules you
+  trust. v5/v6 modules can be signed like v4 (`em_sign_bytes`,
+  `write_em_*_signed`) and are then loaded with a keyring or a pinned key.
 
 ## 2. Execution entry point & non-local abort mechanism
 

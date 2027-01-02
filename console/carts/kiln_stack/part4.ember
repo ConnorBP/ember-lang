@@ -268,11 +268,11 @@ fn update_over() {
 // The board hint, in the game's own colours (online only; offline the screens are unchanged)
 fn draw_board_hint(y: i64) {
     if (lb_available() == 0) { return; }
-    let wb: i64 = textw("SEL:BOARD");
+    let wb: i64 = textw("SELECT: SCORES");
     let xb: i64 = (SCREEN_W - wb) / 2;
     color(C_SOOT);
     rect(xb - 3, y - 1, wb + 6, 9);
-    draw_text_shadow("SEL:BOARD", xb, y, C_BISQUE);
+    draw_text_shadow("SELECT: SCORES", xb, y, C_BISQUE);
 }
 
 fn draw_bevel_panel(x: i64, y: i64, w: i64, h: i64) {
@@ -403,7 +403,7 @@ fn draw_hearth_footer() {
     // Compact control legend on left & right footers (cleanly fits 40px each!)
     color(C_LOAM);
     cursor(3, hy + 3);
-    let _a: i64 = text("A/SEL:TURN");
+    let _a: i64 = text(g_scene == (Kiln::Scene::Title as i64) ? "A: TURN" : "A/SEL:TURN");      // (on the title SELECT shows the scores)
     cursor(114, hy + 3);
     let _b: i64 = text("UP:DROP IT");
 }

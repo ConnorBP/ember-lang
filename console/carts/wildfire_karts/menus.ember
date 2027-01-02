@@ -90,6 +90,7 @@ fn card_how(pg: i64, t: i64) {
 // ---- records: best race, best lap and the three flames of every track, the best cup of each heat
 global g_rec_race: i64[4];
 global g_rec_lap: i64[4];
+global g_rec_seen: bool[4];       // it was driven, though perhaps never to the line
 global g_rec_fl: i64[4];
 global g_rec_cup: i64[2];         // best cup time in ticks, 0 = none
 global g_rec_place: i64[2];       // best cup place, 0 = none
@@ -98,12 +99,12 @@ fn card_records(t: i64) {
     for (let mut i: i64 = 0; i < 4; i += 1) {
         let y: i64 = 18 + i * 22;
         panel(3, y, 154, 21, 3); color(7); cursor(8, y + 4); track_name(i);
-        if (g_rec_race[i] > 0) { clock_at(g_rec_race[i], 56, y + 11, 12); clock_at(g_rec_lap[i], 92, y + 11, 7); } else { color(6); cursor(56, y + 11); text("NOT DRIVEN YET"); }
+        if (g_rec_seen[i]) { clock_or_none(g_rec_race[i], 56, y + 11, 12); clock_or_none(g_rec_lap[i], 92, y + 11, 7); } else { color(6); cursor(56, y + 11); text("NOT DRIVEN YET"); }
         for (let mut k: i64 = 0; k < 3; k += 1) { draw_flame(127 + k * 11, y + 11, ((g_rec_fl[i] >> k) & 1) != 0); }
     }
     for (let mut h: i64 = 0; h < 2; h += 1) {
         color(h == 0 ? 11 : 10); cursor(8, 110 + h * 10); if (h == 0) { text("WARM CUP"); } else { text("WILD CUP"); }
-        if (g_rec_place[h] > 0) { color(7); cursor(56, 110 + h * 10); num(g_rec_place[h]); ordinal(g_rec_place[h]); clock_at(g_rec_cup[h], 92, 110 + h * 10, 12); } else { color(6); cursor(56, 110 + h * 10); text("-"); }
+        if (g_rec_place[h] > 0) { color(7); cursor(56, 110 + h * 10); num(g_rec_place[h]); ordinal(g_rec_place[h]); clock_or_none(g_rec_cup[h], 92, 110 + h * 10, 12); } else { color(6); cursor(56, 110 + h * 10); text("-"); }
     }
     foot("B: BACK");
 }

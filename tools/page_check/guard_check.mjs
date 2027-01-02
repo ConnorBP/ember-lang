@@ -80,6 +80,8 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     n = await note();
     check(n.kind === 'refused' && n.msg === N.refused, T('refused: in plain words (' + n.msg.slice(0, 60) + '...)'));
     await S.shot(label + '_guard_refused');
+    const said = await evj("Array.prototype.map.call(document.querySelectorAll('#logList > *'), function (x) { return x.textContent; }).filter(function (x) { return x.indexOf(" + JSON.stringify(N.refused.slice(0, 40)) + ") >= 0; })");
+    check(said.length === 1 && /The reason: \S/.test(said[0]), T('refused: the Log has the text once, with the reason for the author (' + String(said[0]).slice(-60) + ')'));
     await ev("WebGL2RenderingContext.prototype.getShaderParameter = window.__gsp");
     await S.pressSel('#gpuTry');
     await wait("document.getElementById('gpuNote').hidden || document.getElementById('gpuNote').dataset.kind !== 'refused'", 10000);
@@ -89,4 +91,17 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     check(S.errs().length === 0, T('no console error (' + S.errs().slice(0, 2).join(' ; ') + ')'));
   });
 }
+// The note in a game that stands in another site's page: the Sound button at the bottom of the picture stays free and can be pressed.
+await section('embedded: the note and the Sound button', async () => {
+  for (const [w, h] of [[640, 576], [480, 432]]) {
+    await S.setViewport(w, h, false);
+    await S.g.nav(S.BASE + '?embed=1&cart=hello&run=' + w);
+    check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'embedded ' + w + ' x ' + h + ': the game loads');
+    const look = () => evj("(function () { const n = document.getElementById('gpuNote'), b = document.getElementById('btnSound'); document.getElementById('gpuMsg').textContent = EPS.notices.slow; n.hidden = false; const a = n.getBoundingClientRect(), r = b.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); const o = { over: a.left < r.right && a.right > r.left && a.top < r.bottom && a.bottom > r.top, free: at === b || b.contains(at), seen: r.width > 0, game: document.documentElement.classList.contains('embed-game'), in: a.top >= 0 && a.bottom <= innerHeight }; n.hidden = true; return o; })()");
+    const now = await look();
+    check(now.game && now.seen && now.in && !now.over && now.free, 'embedded ' + w + ' x ' + h + ': the note does not cover Sound (' + JSON.stringify(now) + ')');
+    await ev("(function () { const s = document.createElement('style'); s.textContent = 'html.embed-game:not(.embed-shell) .gpu-note { top: auto; bottom: 6px; }'; document.head.appendChild(s); return 1; })()");
+    check((await look()).over, 'embedded ' + w + ' x ' + h + ': control, where the note stood before it covered the button');
+  }
+});
 S.finish('guard_check');

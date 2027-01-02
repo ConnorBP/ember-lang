@@ -93,7 +93,7 @@ fn card_next(race: i64, t: i64, place: i64, points: i64, best: i64, flames: i64)
     draw_map(g_trk, 14, 54, 7);
     color(6); cursor(72, 50); text("3 LAPS   8 KARTS");
     cursor(72, 62); text("TO BEAT"); clock_at(TRK_PAR[g_trk], 116, 62, 12);
-    color(6); cursor(72, 72); text("YOUR BEST"); if (best > 0) { clock_at(best, 116, 72, 7); } else { cursor(116, 72); text("-:--.-"); }
+    color(6); cursor(72, 72); text("YOUR BEST"); clock_or_none(best, 116, 72, 7);
     card_flames(flames, 82, 86);
     panel(4, 106, 152, 26, 11);
     color(11); cursor(10, 111); text("NEW"); color(7); track_news(g_trk, 28, 111);

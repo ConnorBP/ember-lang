@@ -320,7 +320,9 @@ function wideProblems(L, v) {
     if (rectOverlap(r, L.bezel)) bad.push(id + ' over the screen');
   });
   for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) if (overlaps(ids[i], L.rects[ids[i]], ids[j], L.rects[ids[j]])) bad.push(ids[i] + ' overlaps ' + ids[j]);
-  if (L.fab) ids.forEach((id) => { if (rectOverlap(L.rects[id], L.fab)) bad.push(id + ' under the Code button'); });
+  if (L.fab && !L.rects.btnFx) bad.push('no btnFx');
+  if (L.fab) ids.concat('stickR').forEach((id) => { if (rectOverlap(L.rects[id], L.fab)) bad.push(id + ' under the Code button'); if (L.line && rectOverlap(L.rects[id], L.line)) bad.push(id + ' under the line'); });
+  if (L.fab && (L.fab.x < 0 || L.fab.y + L.fab.h > L.area.h || rectOverlap(L.fab, L.bezel) || (L.line && (L.line.x < 0 || L.line.y + L.line.h > L.area.h)))) bad.push('the Code button or the line is cut');
   if (L.brand) ids.forEach((id) => { if (rectOverlap(L.rects[id], L.brand)) bad.push(id + ' over the brand'); });
   const d = v.dpr;
   if (Math.floor(L.screen.w * d / 160 + 1e-9) !== L.screen.cells || Math.floor(L.screen.h * d / 144 + 1e-9) !== L.screen.cells) bad.push('screen is not whole device pixels per cell');
@@ -338,6 +340,43 @@ const SIDE_VIEWS = [
   { w: 932, h: 430, dpr: 3, l: 59, r: 59, b: 21 }, { w: 568, h: 320, dpr: 2 }, { w: 640, h: 360, dpr: 3 }, { w: 1024, h: 500, dpr: 1 }
 ];
 
+test('wideLayout, the classic handheld: picture in the middle, every button beside it, big enough, none over another, the Code button over A, at every size a phone has sideways', () => {
+  const hit = (a, b, gap) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
+  const IDS = ['dpad', 'btnA', 'btnB', 'btnStart', 'btnSelect', 'btnMute', 'btnFx', 'infoBtn'];
+  let n = 0, pictures = {};
+  for (let w = 560; w <= 960; w += 4) for (let h = 300; h <= 499; h += 7) for (const dpr of [2, 2.625, 3]) for (const ins of [{}, { l: 32 }, { l: 47, r: 47, b: 21 }, { l: 59, b: 21 }]) {
+    if (w < h * 1.5 || (ins.b && w < 740) || (ins.l === 32 && w < 640)) continue;      // the phones with an island are 780 px wide and more
+    const L = PlusShell.wideLayout(Object.assign({ w, h, dpr, fab: true, plain: true }, ins)), at = w + 'x' + h + '@' + dpr + ' ' + JSON.stringify(ins);
+    assert.ok(L, at + ': there is a layout');
+    n++;
+    assert.deepStrictEqual(Object.keys(L.rects).sort(), IDS.slice().sort(), at + ': the buttons of the classic handheld and no others');
+    const scr = { x: L.bezel.x, y: L.bezel.y, w: L.bezel.w, h: L.bezel.h };
+    assert.ok(Math.abs((scr.x + scr.w / 2) - L.area.w / 2) <= 1, at + ': the picture is in the middle');
+    if (L.brand) assert.ok(L.brand.y + L.brand.h <= L.body.y + L.body.h && !hit(L.brand, scr, 0), at + ': the name is on the handheld, clear of the picture');
+    assert.ok(Math.abs(L.screen.w * dpr - 160 * L.screen.cells) < dpr + 1e-6, at + ': whole device pixels to a cell');
+    IDS.forEach((a, i) => {
+      const r = L.rects[a];
+      assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.w <= L.area.w && r.y + r.h <= L.area.h, at + ': ' + a + ' is inside ' + JSON.stringify(r));
+      assert.ok(!hit(r, scr, 4), at + ': ' + a + ' leaves the picture free');
+      assert.ok(!hit(r, L.fab, 0) && !(L.line && hit(r, L.line, 4)), at + ': ' + a + ' leaves the Code button and the line of a link\'s game free');
+      if (a !== 'btnStart') assert.ok(!(r.x > L.area.w / 2 && r.y > L.rects.btnB.y + L.rects.btnB.h), at + ': nothing but START under A and B: ' + a);
+      assert.ok(r.w >= 44 && r.h >= 44, at + ': ' + a + ' is big enough for a thumb');
+      IDS.slice(i + 1).forEach((b) => assert.ok(!hit(r, L.rects[b], a === 'btnFx' || b === 'btnFx' || (a === 'btnA' && b === 'btnB') ? 0 : 4), at + ': ' + a + ' and ' + b + ' do not touch'));
+    });
+    assert.ok(L.fab.y + L.fab.h < L.rects.btnA.y && L.fab.w >= 44 && L.fab.h >= 44, at + ': the Code button is over A');
+    assert.ok(L.rects.dpad.w >= 104 && L.rects.btnA.w >= 54, at + ': the D-pad and A are not small');
+    assert.ok(L.rects.dpad.x + L.rects.dpad.w < L.area.w / 2 && L.rects.btnB.x > L.area.w / 2, at + ': the D-pad is at the left hand, A and B at the right');
+    pictures[w + 'x' + h + '@' + dpr] = L.screen.w;
+  }
+  assert.ok(n > 3000, 'many sizes: ' + n);
+  const size = (w, h, dpr) => PlusShell.wideLayout({ w, h, dpr, fab: true, plain: true }).screen;
+  assert.ok(size(844, 390, 3).w >= 320 && size(740, 360, 2).w >= 320 && size(932, 430, 3).w >= 373 && size(568, 320, 2).w >= 240, 'the picture is large: ' + [size(844, 390, 3).w, size(740, 360, 2).w, size(932, 430, 3).w].join(', '));
+  [[844, 390, 3], [740, 360, 2], [932, 430, 3]].forEach(([w, h, dpr]) => assert.ok(PlusShell.wideLayout({ w, h, dpr, fab: true, plain: true }).line.w >= 90, w + 'x' + h + ': the line of a linked game has room'));
+  assert.strictEqual(PlusShell.wideLayout({ w: 390, h: 844, dpr: 3, plain: true }), null);      // upright: not this layout
+  // the control: the same measure finds a button that was moved over the picture
+  const bad = PlusShell.wideLayout({ w: 844, h: 390, dpr: 3, fab: true, plain: true }); bad.rects.btnB.x = bad.bezel.x + 10;
+  assert.ok(hit(bad.rects.btnB, bad.bezel, 4), 'control: a button over the picture is found');
+});
 test('wideLayout: not for an upright viewport; whole-device-pixel screen as large as the height allows', () => {
   assert.strictEqual(PlusShell.wideLayout({ w: 390, h: 844, dpr: 3 }), null);
   assert.strictEqual(PlusShell.wideLayout({ w: 500, h: 500, dpr: 2 }), null);

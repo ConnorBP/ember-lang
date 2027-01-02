@@ -37,13 +37,18 @@ inline int64_t cell_index(int64_t x, int64_t y, int64_t z) { return (x * mut().s
 // sync point is handed out by gpu_plan() and then raised, so a row is "changed since" a copy when its stamp is above that copy's.
 extern uint32_t g_row_stamp[4096];
 extern uint32_t g_piece_stamp[256];   // an endless world: the stamp of the last change of each piece of 16 x 16 columns (slot = (x >> 4) << 4 | z >> 4 of its physical columns); what the chip's copy is owed is sent a piece at a time
+extern uint32_t g_piece_cols[256][32];   // ... and of each row of 16 columns in it: [x & 15] the columns x, [16 + (z & 15)] the columns z. What changed lies where a changed x meets a changed z: the chip is sent that rectangle, not the piece
+extern uint32_t g_piece_bcols[256][32];  // ... the same for blocks alone. Where the light has a plane of its own (State::xl_on) the cells' plane is only asked which block a cell holds, so light that moves is owed to the light's plane only
+extern uint32_t g_piece_blocks[256];  // ... and the last change of anything but light (the far map takes its cells from the blocks)
 inline int piece_of_index(int64_t i) { return int((((i >> 14) & 255) >> 4) << 4 | (((i >> 6) & 255) >> 4)); }   // the piece of cell index i = (x * 256 + z) * 64 + y of the 256 x 64 x 256 window
 extern uint32_t g_stamp;
 extern bool g_world_moved;   // some cell changed since the last look at the highest block
 extern bool g_heights_dirty;   // some cell changed since heights_sync() (the map of heights, console_vox_gpu.cpp)
-inline void touch_idx(int64_t i) { if (mut().endless) g_piece_stamp[piece_of_index(i)] = g_stamp; g_row_stamp[(i >> 11) & 4095] = g_stamp; if (mut().xl_on) g_row_stamp[((i >> 11) + (mut().xl_off >> 11)) & 4095] = g_stamp;   // and the same row of the light plane
+inline void touch_light_idx(int64_t i) { if (mut().endless) { const int p = piece_of_index(i); g_piece_stamp[p] = g_piece_cols[p][(i >> 14) & 15] = g_piece_cols[p][16 + ((i >> 6) & 15)] = g_stamp; } g_row_stamp[(i >> 11) & 4095] = g_stamp; if (mut().xl_on) g_row_stamp[((i >> 11) + (mut().xl_off >> 11)) & 4095] = g_stamp;   // and the same row of the light plane
     g_world_moved = true; g_heights_dirty = true; }
+inline void touch_idx(int64_t i) { if (mut().endless) { const int p = piece_of_index(i); g_piece_blocks[p] = g_piece_bcols[p][(i >> 14) & 15] = g_piece_bcols[p][16 + ((i >> 6) & 15)] = g_stamp; } touch_light_idx(i); }   // a block (or anything a writer does not name: only the light's own writers call the one above)
 inline void touch_ptr(const uint8_t* p) { const State& S = mut(); touch_idx(S.xl && p >= S.xl && p < S.xl + S.xl_off ? p - S.xl : p - S.cells); }   // a cell, or a cross cell's light (xl)
+inline void touch_light_ptr(const uint8_t* p) { const State& S = mut(); touch_light_idx(S.xl && p >= S.xl && p < S.xl + S.xl_off ? p - S.xl : p - S.cells); }   // only the light of an air cell (or of a cross cell, in xl) changed
 void touch_range(int64_t i, int64_t n);   // cells i .. i + n - 1
 void heights_kinds_changed();             // a block became a liquid or stopped being one (console_vox_gpu.cpp)
 void touch_all();                         // a new world, a load: every row

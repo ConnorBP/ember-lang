@@ -56,6 +56,7 @@
 #include "../extensions/lifecycle/ext_lifecycle.hpp"
 #include "../extensions/io/ext_io.hpp"
 #include "../extensions/gc/ext_gc.hpp"
+#include "../src/list_store.hpp"   // growable lists and maps: the module-owned store and its natives
 
 #include <cstdio>
 #include <cstdlib>
@@ -82,6 +83,7 @@ struct WasmModule {
     std::unordered_map<std::string, int> slots;
     GlobalsBlock gb;
     std::vector<uint8_t> gb_store;      // the typed globals block (outlives the run)
+    std::unique_ptr<ListStore> lists;   // growable lists and maps of the globals block and the frames (after gb_store, so it goes first)
     StructLayoutTable layouts;
     Program prog;
     std::unordered_map<std::string, NativeSig> natives;
@@ -160,6 +162,7 @@ static void register_wasm_natives(std::unordered_map<std::string, NativeSig>& na
     ext_lifecycle::register_natives(natives);
     ext_io::register_natives(natives);
     ext_gc::register_natives(natives);
+    register_list_natives(natives);     // growable lists T[..] and maps (src/list_store.cpp), as in ember_cli
     // operator overloads (vec/quat/mat/string) — published into the native
     // table the same way ember_cli's register_standard_bindings does, so sema
     // resolves the overload fn names.
@@ -260,6 +263,8 @@ static std::unique_ptr<WasmModule> compile_source(const std::string& src,
     }
     m->gb_store.assign(size_t(tgl.total_size), 0);
     m->gb.base = int64_t(m->gb_store.data());
+    if (auto places = list_places(m->prog, m->gb.offsets, m->layouts); !places.empty())
+        m->lists = std::make_unique<ListStore>(m->gb_store.data(), m->gb_store.size(), std::move(places), nullptr, nullptr);
     g_globals_for_codegen = &m->gb;
     {
         auto string_alloc_thunk = [](const char* bytes, int64_t len) -> int64_t {
@@ -329,13 +334,15 @@ static std::unique_ptr<WasmModule> compile_source(const std::string& src,
 static void usage(FILE* out) {
     std::fprintf(out,
         "ember_wasm — ThinIR interpreter runner (WebAssembly)\n"
-        "usage: ember_wasm <input.ember> [--fn NAME] [--budget N] [--max-depth N]\n"
+        "usage: ember_wasm <input.ember> [--fn NAME] [--budget N] [--max-depth N] [--mem-limit N]\n"
         "       ember_wasm -            (read source from stdin)\n"
         "  --fn NAME      entry function (default: main); must be fn() -> void|int|bool\n"
         "  --budget N     instruction budget for the run (default 100000000, the\n"
         "                 native CLI's; 0 = unlimited, for trusted long runs)\n"
         "  --max-depth N  script call-depth limit (default 256: fits V8's native\n"
         "                 stack with headroom, see below)\n"
+        "  --mem-limit N  bytes the script's lists, maps, arrays and strings may hold\n"
+        "                 (default: the native CLI's)\n"
         "  --help         show this help\n"
         "Prints: RESULT <i64>\\n  (or TRAP <reason> on an unhandled trap)\n"
         "Exit code: (result & 0xFF), or 2 on a compile/usage error.\n");
@@ -348,8 +355,17 @@ int main(int argc, char** argv) {
     std::string entry = "main";
     int64_t budget = 100000000;          // F149: the native CLI's per-call budget
     int32_t max_depth = kWasmDefaultMaxDepth;
+    auto quota = std::make_shared<StoreQuota>();      // what the script's lists, maps, arrays and strings may hold
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
+        if (a.rfind("--mem-limit", 0) == 0) {         // --mem-limit N or --mem-limit=N
+            const char* text = a.size() > 11 && a[11] == '=' ? argv[i] + 12 : a.size() == 11 && i + 1 < argc ? argv[++i] : "";
+            char* end = nullptr;
+            const long long v = std::strtoll(text, &end, 10);
+            if (!*text || *end != '\0' || v <= 0) { std::fprintf(stderr, "ember_wasm: --mem-limit needs a number of bytes\n"); return 2; }
+            quota->set_mem_limit(uint64_t(v));
+            continue;
+        }
         if (a == "--help" || a == "-h") { usage(stdout); return 0; }
         if (a == "--fn") { if (++i >= argc) { usage(stderr); return 2; } entry = argv[i]; continue; }
         if (a == "--budget" || a == "--max-depth") {
@@ -475,6 +491,8 @@ int main(int argc, char** argv) {
     // RangeError instead of trapping (Fu). The WASM default is 256 (~360 KB);
     // --max-depth raises it for hosts that know their stack.
     ectx.max_call_depth = max_depth;
+    ectx.store_quota = quota;
+    StoreContextScope store_scope(&ectx);
     ectx.last_trap = TrapReason::None;
     ectx.catch_depth = 0;
     ectx.has_checkpoint = false;

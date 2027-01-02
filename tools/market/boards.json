@@ -10,8 +10,12 @@
     "drift_rock": {
       "main": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"}
     },
+    "ember_brawl": {
+      "main": {"best":"high","max":599999,"why":"all five fights of the WARM ladder and the most points the save keeps","show":{"as":"steps","step":100000,"word":"WON","last":5,"last_word":"KING","digits":5},"label":"WARM"},
+      "wild": {"best":"high","max":599999,"why":"all five fights of the WILD ladder and the most points the save keeps","show":{"as":"steps","step":100000,"word":"WON","last":5,"last_word":"KING","digits":5},"label":"WILD"}
+    },
     "ember_pinball": {
-      "main": {"best":"high","max":null,"why":"the board of the first table, which an older copy of the game still plays; a ball can stay in play without end"},
+      "main": {"best":"high","max":null,"why":"the board of the first table, which an older copy of the game still plays; a ball can stay in play without end","earlier":true},
       "table2": {"best":"high","max":null,"why":"a ball can stay in play without end"}
     },
     "ember_pong": {
@@ -24,16 +28,16 @@
       "main": {"best":"high","max":4000,"why":"100 points for each stage"}
     },
     "glasskey_hall": {
-      "main": {"best":"high","max":13950,"why":"the perfect run, played by glasskey_hall_test"},
-      "song2": {"best":"high","max":29900,"why":"the perfect run, played by glasskey_hall_test"},
-      "song3": {"best":"high","max":36550,"why":"the perfect run, played by glasskey_hall_test"},
-      "song4": {"best":"high","max":46900,"why":"the perfect run, played by glasskey_hall_test"}
+      "main": {"best":"high","max":13950,"why":"the perfect run, played by glasskey_hall_test","label":"CANDLESTEP"},
+      "song2": {"best":"high","max":29900,"why":"the perfect run, played by glasskey_hall_test","label":"INK AND GLASS"},
+      "song3": {"best":"high","max":36550,"why":"the perfect run, played by glasskey_hall_test","label":"TURRET REEL"},
+      "song4": {"best":"high","max":46900,"why":"the perfect run, played by glasskey_hall_test","label":"HUSH NOCTURNE"}
     },
     "homefire": {
-      "fireflies": {"best":"high","max":900,"why":"all six fireflies in every swing of the jar"},
-      "main": {"best":"high","max":451,"why":"every star of the dream is a big one and is caught"},
-      "pillows": {"best":"high","max":300,"why":"a pillow in the middle every 12 ticks"},
-      "sheep": {"best":"high","max":360,"why":"a golden sheep every 20 ticks, each leapt at the mark"}
+      "main": {"best":"high","max":451,"why":"every star of the dream is a big one and is caught","label":"STARS"},
+      "sheep": {"best":"high","max":360,"why":"a golden sheep every 20 ticks, each leapt at the mark","label":"SHEEP"},
+      "fireflies": {"best":"high","max":900,"why":"all six fireflies in every swing of the jar","label":"FLIES"},
+      "pillows": {"best":"high","max":300,"why":"a pillow in the middle every 12 ticks","label":"PILLOWS"}
     },
     "iron_crater": {
       "main": {"best":"high","max":null,"why":"a battle has no limit of turns"}
@@ -60,10 +64,10 @@
       "main": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"}
     },
     "romis_castle": {
-      "flight": {"best":"high","max":999999,"why":"the most the save keeps"},
-      "keys": {"best":"high","max":999999,"why":"the most the save keeps"},
-      "main": {"best":"high","max":112000,"why":"the castle lit in no time with every starmote and dew heart (pol_score)"},
-      "wall": {"best":"high","max":999999,"why":"the most the save keeps"}
+      "main": {"best":"high","max":112000,"why":"the castle lit in no time with every starmote and dew heart (pol_score)","label":"CASTLE TOTAL"},
+      "keys": {"best":"high","max":999999,"why":"the most the save keeps","label":"GLASSKEY HALL"},
+      "wall": {"best":"high","max":999999,"why":"the most the save keeps","label":"LANTERN WALL"},
+      "flight": {"best":"high","max":999999,"why":"the most the save keeps","label":"SPIRE FLIGHT"}
     },
     "spire_flight": {
       "main": {"best":"high","max":2999997,"why":"the most the save keeps for a stage, in every stage"}
@@ -86,10 +90,18 @@
     "warmlings": {
       "main": {"best":"high","max":6553500,"why":"ten times what the save can hold of a house"}
     },
+    "wildfire_karts": {
+      "main": {"best":"low","min":15091,"max":99998,"why":"a time in ticks: the four races of the WARM cup, each at least the way at the highest speed there is","show":{"as":"time","per_second":60},"label":"WARM CUP"},
+      "wild": {"best":"low","min":15091,"max":99998,"why":"a time in ticks: the four races of the WILD cup, each at least the way at the highest speed there is","show":{"as":"time","per_second":60},"label":"WILD CUP"},
+      "track1": {"best":"low","min":3303,"max":99998,"why":"a time in ticks: at least the way at the highest speed there is, at most what the save keeps","show":{"as":"time","per_second":60},"label":"HEARTH LANE"},
+      "track2": {"best":"low","min":3885,"max":99998,"why":"a time in ticks: at least the way at the highest speed there is, at most what the save keeps","show":{"as":"time","per_second":60},"label":"LOTUS PIER"},
+      "track3": {"best":"low","min":3877,"max":99998,"why":"a time in ticks: at least the way at the highest speed there is, at most what the save keeps","show":{"as":"time","per_second":60},"label":"FROSTBELL PASS"},
+      "track4": {"best":"low","min":4026,"max":99998,"why":"a time in ticks: at least the way at the highest speed there is, at most what the save keeps","show":{"as":"time","per_second":60},"label":"WILDFIRE RIM"}
+    },
     "wyrm_grid": {
-      "duel": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"},
-      "main": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"},
-      "portals": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"}
+      "main": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts","label":"CLASSIC"},
+      "portals": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts","label":"PORTALS"},
+      "duel": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts","label":"DUEL"}
     }
   },
   "names": ["blaze_maze","cairnlight","cinder_run","drift_rock","ember_brawl","ember_pinball","ember_pong","ember_spark","glacier_slide","glasskey_hall","hello","homefire","iron_crater","kiln_stack","lantern_cross","lantern_wall","last_ember","launcher","mosskeep","prism_break","ridge_run","romis_castle","room_404","spire_flight","star_hopper","steamworks","sunward","tidewatch","updraft","warmlings","wildfire_karts","wyrm_grid"]

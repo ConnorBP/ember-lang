@@ -1,4 +1,4 @@
-// FIREFOX=/usr/bin/firefox EW_DIST=... node window/tests/browser/firefox.mjs - the engine and the host in Firefox (headless, WebDriver BiDi, a new profile). By hand, not in the CI job: it asks
+// FIREFOX=/usr/bin/firefox EW_DIST=... node window/tests/browser/firefox.mjs - the engine and the host in Firefox (headless, WebDriver BiDi, a new profile). The CI job `window` runs it, too. It asks
 // what only another JavaScript engine can answer (T1, the greatest depth) and what only another browser's page can (the size of the canvas, keys, mouse, focus). A headless Firefox has WebGL only
 // where the machine has a driver for it; without one a stand-in takes the drawing calls, nothing is looked at, and the last line says so. Needs Node 22.
 import { spawn } from 'node:child_process';

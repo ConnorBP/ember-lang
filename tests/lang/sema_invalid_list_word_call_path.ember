@@ -1,0 +1,7 @@
+// expect-error: 'push' takes a list or a map by its name, and the index in 'rows[...].xs' calls a function: compute the index into a local first
+// expect-error: 'resize' takes a list or a map by its name
+// expect-error-count: 2
+struct Row { xs: i64[..]; }
+global rows: Row[3];
+fn f() -> i64 { return 1; }
+fn main() -> i64 { push(rows[f()].xs, 5); resize(rows[f() + 1].xs, 4); return 0; }

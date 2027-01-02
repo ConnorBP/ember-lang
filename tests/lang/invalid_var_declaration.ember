@@ -1,0 +1,2 @@
+// expect-error: a variable that changes is declared with `let mut`: write `let mut n = ...;`
+fn main() -> i64 { var n = 5; return n; }

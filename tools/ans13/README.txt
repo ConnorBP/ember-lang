@@ -59,9 +59,15 @@ The safety timer (why the game may close by itself in the first 90 seconds, but 
     - The pad does not work: wait for the timer, then run "Ember Pocket Probe.sh" and send probe.txt.
   Change the time, or switch it off, with  EMBER_POCKET_TRIAL_SECS=120  (0 = off)  in emberpocket/ember.conf.
 
+The glow of the screen (optional)
+  The ANS13 draws it in the fastest way already (settings screen: GLOW DRAWN IN 1 STEP). On another handheld choose GLOW there and press
+  Right (TRY ANEW), or write the line EMBER_HALO=try into emberpocket/ember.conf: the program finds out at its next start whether it can,
+  too. That start takes some seconds longer. If the screen stays dark or stands still, wait half a minute or switch off and on. Back:
+  GLOW, OLD WAY (or take the line out again).
+
 If something does not work
   Black or wrong screen: create/edit emberpocket/ember.conf (plain text; Windows line endings and a BOM are fine) with the line
-         EMBER_POCKET_DISPLAY=off
+         EMBER_POCKET_DISPLAY=off        (or EMBER_HALO=flat, which keeps your look for later)
      (the flat picture without the shader looks; "soft" is the default). If the program cannot start at all, the launcher retries
      once without audio and once more with the flat picture on its own (see log.txt).
   Buttons do nothing / the D-pad is wrong: the pad is probably not recognised as an SDL game controller. The probe shows its
@@ -83,6 +89,8 @@ Settings         While you play: pause (Select+Start), then press Select: loudne
                  A line in ember.conf wins over the choice made there. emberpocket/ember.conf may set EMBER_POCKET_DISPLAY (off|crisp|soft|glow), EMBER_POCKET_BORDER (handheld|full),
                  EMBER_POCKET_STATUS (on|off: the status bar above the picture with the time, Wi-Fi and battery; default on),
                  EMBER_POCKET_CLOCK (12|24: the bar's clock; default 24, or 12 when EmulationStation's 12-hour setting is on),
+                 EMBER_JIT_LEVEL (0|1|2: how the machine code of the games is written; 0 is the careful way, slower, for a game that closes
+                 by itself or shows faults it has nowhere else; a game that crashed once is started that way by itself),
                  EMBER_MARKET_URL (cart market), EMBER_POCKET_TRIAL_SECS (safety timer, 0 = off),
                  EMBER_POCKET_STOP_ES (auto|0|1: stop EmulationStation while the game runs; default auto = on EmuELEC only).
                  EMBER_POCKET_EARLY_START (1|0: on EmuELEC the program starts first, loads and compiles the game while the menu lets go of

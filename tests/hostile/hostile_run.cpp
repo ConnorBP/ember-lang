@@ -16,6 +16,7 @@
 // 2 on bad usage. --stats prints one line per program (ticks run, trap record). --digests prints "DIGEST NAME HASH" for every program (the hash of the interpreter's transcript) so two builds (x64 and
 // arm64) can be compared by diff.
 #include "ember_console.hpp"
+#include "thin_interp.hpp"
 #include "thin_lower.hpp"
 
 #include <cstdint>
@@ -289,6 +290,8 @@ int main(int argc, char** argv) {
         else if (a == "--past-trap") g_past_trap = true;
         else if (a == "--strict") strict = true;
         else if (a == "--exact") g_exact = true;
+        else if (a == "--interp-audit") ember::interp_set_audit_for_test(true);                                    // check what the interpreter's decoder makes of every function
+        else if (a == "--interp-fault" && i + 1 < argc) ember::interp_set_fault_for_test(std::atoi(argv[++i]));   // a deliberate fault in the decoder: a difference must be found
         else if (a == "--min-jit" && i + 1 < argc) min_jit = std::atoi(argv[++i]);
         else if (a == "--transcripts") transcripts = true;
         else if (a == "--quiet") quiet = true;
@@ -296,7 +299,7 @@ int main(int argc, char** argv) {
         else files.push_back(a);
     }
     if (files.empty() || modes.size() < 1) {
-        std::fprintf(stderr, "usage: hostile_run [--modes i,0,2 | i/0/forward,index] [--ticks N] [--exact] [--digests] [--stats] [--transcripts] [--verbose] [--quiet] [--need-shared] [--past-trap] FILE...\n");
+        std::fprintf(stderr, "usage: hostile_run [--modes i,0,2 | i/0/forward,index] [--ticks N] [--exact] [--digests] [--stats] [--transcripts] [--verbose] [--quiet] [--need-shared] [--past-trap] [--interp-audit] [--interp-fault N] FILE...\n");
         return 2;
     }
     std::vector<Program> progs;

@@ -1030,3 +1030,7 @@ native, then the store, so the block is looked up after the native ran), `has`, 
 - The key in the trap text is printed as the `i64` the native got (a `u64` key above 2^63 prints negative).
 - Fault 1 (an old block freed) cannot be seen by a script that only uses maps, because a script never holds a map's pair across a native;
   `list_store_test` reads old map blocks after growth instead. Faults 7 to 9 are the map faults.
+
+## The store as 32-bit code (2027-01-02)
+
+`tests/run_wasm_lists.sh` (ctest `wasm_lists`, CI job `wasm`) runs what the web console runs on, with pointers and sizes of four bytes: `list_store_test` as a whole, the same with each of the store's built-in faults, and every list and map program of `tests/lang` through `ember_wasm`. Nothing in the store had to be changed. `ember_wasm` registers the lists' natives and makes a `ListStore` now, as `ember_cli` does; `--mem-limit N` sets what a script may hold. Where there are no guard pages the test's allocator puts sixteen bytes of its own behind every block and looks at them in the end; without that, "insert moves one element too many" went unseen.

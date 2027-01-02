@@ -105,7 +105,7 @@ echo "  [ok] a context lost twice in one cart: its shaders are drawn by the proc
 unset NT
 # From one cart with a grid into another through the launcher (A starts the first cart, Select + Start and MENU go back, Right and A start the second): both
 # carts have two shaders, and the second cart's grid must be filled by its own shader from its first tick on.
-mkdir -p "$T/switch/scripts" "$T/switch/saves"
+mkdir -p "$T/switch/scripts"
 cat > "$T/switch/scripts/aa.ember" <<'CART'
 @grid(40, 36) @shader fn g(x: i64, y: i64) -> i64 { return g[x, y] + 1; }
 @shader fn v(x: f32, y: f32) -> i64 { return g[(x as i64) / 4, (y as i64) / 4] & 15; }
@@ -114,8 +114,8 @@ CART
 sed 's/+ 1; }/+ 3; }/' "$T/switch/scripts/aa.ember" > "$T/switch/scripts/bb.ember"
 FILES+=("$T/switch/scripts/aa.ember" "$T/switch/scripts/bb.ember")
 sw() {  # sw <out.ppm> [env...]
-    local out="$1"; shift
-    env "$@" timeout -k 5 400 "$BIN" --scripts-dir "$T/switch/scripts" --saves-dir "$T/switch/saves" --seed 42 --ticks 150 --no-audio --width 640 --height 480 \
+    local out="$1" s; shift; s="$(mktemp -d "$T/switch/saves.XXXX")"   # each run its own saves: the start menu begins on the game it started last
+    env "$@" timeout -k 5 400 "$BIN" --scripts-dir "$T/switch/scripts" --saves-dir "$s" --seed 42 --ticks 150 --no-audio --width 640 --height 480 \
         --border handheld --status off --display soft --jit-retry --messages on --input "10:16,12:0,40:192,45:0,60:8,62:0,65:8,67:0,70:16,72:0,90:2,92:0,100:16,102:0" \
         --dump-window-ppm "$out" 2>&1
 }
@@ -123,6 +123,7 @@ g="$(sw "$T/switch.gpu.ppm" X=1 EMBER_DUMP_WINDOW_GPU=1)" || fail "cart switch: 
 grep -q '^SHADER gpu on' <<< "$g" || fail "cart switch: the GPU path was not used: $g"
 grep -q '^DONE cart=bb ticks=150 launches=2' <<< "$g" || fail "cart switch: the run did not end in the second cart: $(grep -E 'LAUNCH|DONE' <<< "$g")"
 p="$(sw "$T/switch.cpu.ppm" EMBER_GL_ES2=1)" || fail "cart switch: the CPU run failed: $p"
+grep -q '^DONE cart=bb ticks=150 launches=2' <<< "$p" || fail "cart switch: the CPU run did not end in the second cart: $(grep -E 'LAUNCH|DONE' <<< "$p")"
 cmp -s "$T/switch.gpu.ppm" "$T/switch.cpu.ppm" || fail "cart switch: the second cart's window on the GPU differs from the CPU's (its grid was filled by another shader)"
 echo "  [ok] cart switch: the second cart's grid is filled by its own shader (GPU window == CPU window)"
 echo "test_shader_native: PASS ($n carts)"

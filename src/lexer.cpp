@@ -137,7 +137,9 @@ const char* tok_spelling(Tk k) {
     case Tk::Kw_new: return "new";
     case Tk::Kw_delete: return "delete";
     case Tk::Kw_null: return "null";
-    default: return "kw";
+    default:   // the other keywords as they are written
+        for (const auto& kv : keywords()) if (kv.second == k) return kv.first.c_str();
+        return "kw";
     }
 }
 

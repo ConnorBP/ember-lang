@@ -47,7 +47,8 @@ function clampLimit(raw) {
   return !Number.isInteger(n) || n < 1 ? DEFAULT_LIMIT : Math.min(n, MAX_ENTRIES);
 }
 
-// A game that ships with the site, and the row of one of its boards: { best: 'high' | 'low', max: number | null, why }.
+// A game that ships with the site, and the row of one of its boards: { best: 'high' | 'low', max: number | null, why }, and where the lowest value is the
+// best one (a time) also min: nobody can be faster.
 // max null: nobody can say what the highest score is (why says it in words), only the range above limits it.
 function isShippedName(slug) { return BOARD_TABLE.names.includes(slug); }
 function boardRule(slug, board) {
@@ -68,6 +69,19 @@ function textNamesBoard(source, board) {
 }
 
 // What a sender posts, checked as far as it can be without the store.
+// The boards of a game of the site as a player can choose from them, in the order of the game: [{ board, label }], the label being the game's own name for it
+// (a game with one board has none and needs none). null for a cart that is not one of the site's.
+function boardList(slug) {
+  if (!isShippedName(slug)) return null;
+  const g = has(BOARD_TABLE.games, slug) ? BOARD_TABLE.games[slug] : {};
+  return Object.keys(g).filter((b) => !g[b].earlier).map((b) => (g[b].label ? { board: b, label: g[b].label } : { board: b }));
+}
+// What a page has to know of a board of the site's games to show it: which end is the good one, how the game writes its values (the table's `show`), and
+// the boards of the game. Empty for a cart that is not in the table: bare numbers, the way round its first score gave it, and nobody knows its boards.
+function boardFacts(slug, board) {
+  const r = boardRule(slug, board), boards = boardList(slug);
+  return Object.assign({}, r ? { best: r.best } : {}, r && r.show ? { show: r.show } : {}, boards ? { boards } : {});
+}
 function checkSubmission(slug, payload) {
   const no = (error) => ({ ok: false, status: 400, error });
   if (!payload || typeof payload !== 'object') return no('invalid JSON body');
@@ -78,8 +92,9 @@ function checkSubmission(slug, payload) {
   const score = validateScore(payload.score);
   if (score === null) return no('invalid score (must be integer in [-2000000000, 2000000000])');
   const rule = boardRule(slug, board);
-  if (rule && (score < 0 || (rule.max !== null && score > rule.max))) {
-    return no('score is not possible on this board (must be in [0, ' + (rule.max === null ? MAX_SCORE : rule.max) + '])');
+  const least = (rule && rule.min) || 0;
+  if (rule && (score < least || (rule.max !== null && score > rule.max))) {
+    return no('score is not possible on this board (must be in [' + least + ', ' + (rule.max === null ? MAX_SCORE : rule.max) + '])');
   }
   if (payload.higher_is_better !== undefined && typeof payload.higher_is_better !== 'boolean') return no('higher_is_better must be boolean');
   if (payload.cart_sha256 !== undefined && payload.cart_sha256 !== '' && !(typeof payload.cart_sha256 === 'string' && /^[0-9a-f]{64}$/.test(payload.cart_sha256))) return no('invalid cart_sha256');
@@ -329,7 +344,7 @@ function checkShaders(source) {
 module.exports = {
   MIN_TAG_LEN, MAX_TAG_LEN, MAX_BOARD_LEN, MAX_ENTRIES, DEFAULT_LIMIT, MIN_SCORE, MAX_SCORE, MAX_LB_BODY_BYTES, BOARDS_OF_A_SENDER, MAX_BOARDS_MADE,
   isValidLeaderboardSlug, normalizePlayerTag, normalizeBoard, validateScore, clampLimit,
-  BOARD_TABLE, isShippedName, boardRule, boardMaxScore, textNamesBoard, checkSubmission,
+  BOARD_TABLE, isShippedName, boardRule, boardFacts, boardList, boardMaxScore, textNamesBoard, checkSubmission,
   isBetter, bestOfEach, rankAll, sortAndRankEntries, upsertLeaderboardEntry,
   MAX_SHADERS, countShaders, checkShaders,
   headOf, shellOf, resolveShell, MAX_DECISIONS, MAX_EVENTS, isDecision, trimLog, recentLog, isKeptName, storeWins, authorOf,

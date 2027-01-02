@@ -876,7 +876,9 @@ export class Game {
     this.padCaps([0, 0, 0, 0]);
     if (keep && keep.saves) this.writeSlots(keep.saves);
     else if (this.savesDir && savesMode(this.savesDir) === 'dir') this.writeSlots(this.readSavesDir().slots);
-    const rc = M._ec_load(bytes.length, 1);
+    if (typeof M._ec_hold_start === 'function') M._ec_hold_start(1);   // the game's @entry waits until its big saves are in, as on the page and the handheld
+    let rc = M._ec_load(bytes.length, 1);
+    if (rc === 0) { this.provideBlobs(keep); if (typeof M._ec_begin === 'function') rc = M._ec_begin(); }
     this.compile.ms = Number(process.hrtime.bigint() - t0) / 1e6;
     const diag = parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()));
     const editor = await this.env.page.editor();
@@ -892,8 +894,7 @@ export class Game {
     this.compile.ok = true;
     if (typeof M._ec_reg_attach === 'function' && typeof M._ec_reg_pull === 'function') { this.regions = new RegionHost(M, keep && keep.regions); M._ec_reg_attach(1); }   // the page does it after every cold load
     if (rc === -2 || rc > 0) { this.faultFrom(diag, 'start'); }   // @entry itself failed
-    this.provideBlobs(keep);
-    this.pollRegions();
+    this.pollRegions();   // (the big saves went in before @entry, above; the regions @entry asked for are answered now)
     this.collect();
   }
 
