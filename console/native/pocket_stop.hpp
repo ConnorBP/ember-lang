@@ -12,10 +12,11 @@ struct TrapInfo {
     std::string phase;     // "@on_tick", "@entry", "@on_reload" ("" when the report has none)
     std::string reason;    // what the language says, after the phase: "bounds check: index 12 of 10"
     int line = 0;          // the game's line (0: not known)
+    std::string file{};    // the file it is in, for a game made of several ("" otherwise)
 };
 
 // The last "trap" record of the core's diagnostics (`diag`, len bytes: "kind<TAB>line<TAB>col<TAB>message" per line); a missing
-// record gives an empty reason. `stat_line` is the core's own trap line (ec_stat 11), used when the record has none.
+// record gives an empty reason. A line may have its file before it ("world.ember:12", lines::in_files of cart_lines.hpp). `stat_line` is the core's own trap line (ec_stat 11), used when the record has none.
 TrapInfo parse_trap(const char* diag, int len, int stat_line);
 
 // What a player without programming knowledge can read: the first line of the stop screen, from the language's reason.

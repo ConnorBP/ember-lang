@@ -15,7 +15,7 @@ const REPO = path.resolve(process.argv[2] || '.');
 const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
 const lib = require(path.join(REPO, 'console', 'tests', 'romis_castle_bots', 'lib.cjs'));
 const { U, A } = lib;
-const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8');
+const bundle = require('./cart_text.cjs').readCart('romis_castle', REPO);
 let fails = 0;
 const check = (ok, msg) => { if (!ok) fails++; console.log((ok ? 'ok   ' : 'FAIL ') + msg); };
 const once = (s, a, b) => { if (s.split(a).length !== 2) throw new Error('anchor not found once: ' + a); return s.replace(a, () => b); };

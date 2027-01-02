@@ -18,7 +18,7 @@ const { L, R, U, D, A, B } = lib;
 const SE = 128;
 const WANT = process.env.ROMI_POL || 'all';
 const want = (k) => WANT === 'all' || WANT === k;
-const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8');
+const bundle = require('./cart_text.cjs').readCart('romis_castle', REPO);
 const INSTR = lib.instrument(bundle).replace('    } else {\n        rc_inner();', '    } else if (op == 40) {\n        tracen(pol_goal_room()); tracen(pol_next_id(hub_goal_code())); tracen(g_hd_st);\n    } else if (op == 41) {\n        hub_ending(); rc_inner();\n    } else if (op == 43) {\n        g_hub_hp = 1; g_hub_inv = 0; hub_hurt(1);\n    } else if (op == 42) {\n        tracen(pol_score()); tracen(g_lb_score); tracen(g_sv[SAV_TIME]); tracen(g_sv[SAV_FIN_BEST]);\n    } else {\n        rc_inner();');
 if (INSTR.indexOf('op == 40') < 0) throw new Error('the harness op did not insert');
 let fails = 0;

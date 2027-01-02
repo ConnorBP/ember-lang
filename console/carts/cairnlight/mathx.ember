@@ -6,28 +6,28 @@ const SIN_Q: i64[65] = [0, 402, 804, 1205, 1606, 2006, 2404, 2801, 3196, 3590, 3
 // A place. Three kinds: a cell of a bounded world (x | y << 8 | z << 16, never negative; a pick adds its face in bits 24 and up), a wide place of the Long Land (always negative: x and z
 // 28 bits each, y 7 bits, see at()), and NONE. A test "c < 0" or "c >= 0" is wrong in the Long Land, where every place is below zero: use is_none().
 const NONE: i64 = 1 << 40;
-fn is_none(c: i64) -> bool { return c == NONE || c == 0 - 1; }       // (-1 is no place in any world; the console's own answer for "nothing" is turned into NONE where it is read)
+fn is_none(c: i64) -> bool { return c == NONE || c == -1; }       // (-1 is no place in any world; the console's own answer for "nothing" is turned into NONE where it is read)
 fn px_of(c: i64) -> i64 { if (c < 0) { return (c << 36) >> 36; } return c & 255; }
 fn py_of(c: i64) -> i64 { if (c < 0) { return (c >> 28) & 127; } return (c >> 8) & 255; }
 fn pz_of(c: i64) -> i64 { if (c < 0) { return (c << 1) >> 36; } return (c >> 16) & 255; }
 // at(x, y, z) of the console, as the packed cell in a bounded world (cheaper than a native call: the islands are laid with thousands of them)
 fn cell(x: i64, y: i64, z: i64) -> i64 { if (g_world == 3) { return at(x, y, z); } return x | (y << 8) | (z << 16); }
 // this tick's pick, in the cart's words: NONE for nothing; the face is read at once (vox_face is the face of the LAST pick)
-fn pick_at(reach: i64) -> i64 { let p: i64 = vox_pick(reach); g_face = vox_face(); return p == 0 - 1 ? NONE : p; }
+fn pick_at(reach: i64) -> i64 { let p = vox_pick(reach); g_face = vox_face(); return p == 0 - 1 ? NONE : p; }
 fn hit_cell() -> i64 { if (is_none(g_hit)) { return NONE; } return g_hit < 0 ? g_hit : (g_hit & 0xffffff); }
 
 // sine of the first quarter turn, f = 0..1024, in Q14 (linear between the 65 table points)
 fn sin_quarter(f: i64) -> i64 {
-    let i: i64 = f >> 4;
-    let r: i64 = f & 15;
+    let i = f >> 4;
+    let r = f & 15;
     if (i >= 64) { return 16384; }
     return SIN_Q[i] + (((SIN_Q[i + 1] - SIN_Q[i]) * r) >> 4);
 }
 // yaw 0..4095 (4096 to a turn), Q14
 fn isin(a: i64) -> i64 {
-    let m: i64 = a & 4095;
-    let q: i64 = m >> 10;
-    let f: i64 = m & 1023;
+    let m = a & 4095;
+    let q = m >> 10;
+    let f = m & 1023;
     if (q == 0) { return sin_quarter(f); }
     if (q == 1) { return sin_quarter(1024 - f); }
     if (q == 2) { return 0 - sin_quarter(f); }
@@ -38,15 +38,15 @@ fn icos(a: i64) -> i64 { return isin(a + 1024); }
 // floor of the square root
 fn isqrt(n: i64) -> i64 {
     if (n <= 0) { return 0; }
-    let mut x: i64 = n;
+    let mut x = n;
     if (x > 4194304) { x = 4194304; }
-    let mut g: i64 = 1;
+    let mut g = 1;
     while (g * g <= n && g < 4194304) { g = g << 1; }
     // g is a power of two above the root: Newton from there, which only decreases
-    let mut r: i64 = g;
-    let mut k: i64 = 0;
+    let mut r = g;
+    let mut k = 0;
     while (k < 24) {
-        let nr: i64 = (r + n / r) >> 1;
+        let nr = (r + n / r) >> 1;
         if (nr >= r) { return r; }
         r = nr;
         k += 1;

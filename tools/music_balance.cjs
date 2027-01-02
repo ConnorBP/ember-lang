@@ -836,7 +836,7 @@ function extractTunes(M, opts) {
   for (const file of files) {
     const cart = file.replace(/\.ember$/, '');
     if (opts.carts.length && !opts.carts.includes(cart)) continue;
-    const src = fs.readFileSync(path.join(opts.cartsDir, file), 'utf8');
+    const src = require('../console/tests/cart_text.cjs').readCartFile(path.join(opts.cartsDir, file));
     const seen = new Set();
     let m;
     re.lastIndex = 0;

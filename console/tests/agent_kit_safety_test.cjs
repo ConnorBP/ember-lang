@@ -220,6 +220,49 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
   check(!nix('a:b.ember') && nix('../x') && nix('a/../b'), 'the Windows rules do not reach other systems; ".." is refused everywhere');
 
   // ============================ who chooses the site ============================
+  console.log('-- the saves folder and the printed commands');
+  {
+    const SAVER2 = 'global best: i64 = 0;\n@entry fn boot() -> i64 { best = load(0); return 1; }\n@on_tick fn tick() { cls(1); }\n';
+    const setup = () => {
+      const base = fresh('saves-link'), d = path.join(base, 'proj');
+      write(path.join(base, 'outside', 'secret.bin'), 'TOPSECRET');
+      write(path.join(d, 'g.ember'), SAVER2);
+      fs.mkdirSync(path.join(d, 'saves'), { recursive: true });
+      fs.symlinkSync(path.join(base, 'outside', 'secret.bin'), path.join(d, 'saves', 'blob-0.bin'));
+      return d;
+    };
+    const tryKit = async (kit) => {
+      const d = setup();
+      const r = await run(kit, ['play', 'g.ember', '--keys', 'wait 2', '--saves', 'saves'], { cwd: d, cache: fresh('c-sv'), site: SITE });
+      let copied = false;
+      try { copied = !fs.lstatSync(path.join(d, 'saves', 'blob-0.bin')).isSymbolicLink() && /TOPSECRET/.test(fs.readFileSync(path.join(d, 'saves', 'blob-0.bin'), 'utf8')); } catch { copied = false; }
+      return { r, copied };
+    };
+    if (process.platform !== 'win32') {
+      const a = await tryKit(KIT);
+      check(a.r.code === 2 && /outside the project folder/.test(a.r.err) && !a.copied, 'saves: a big save that is a link out of the project is refused, and nothing is copied into the project');
+      const b = await tryKit(mutant2('sv-guard', [["bytes = fs.readFileSync(this.savesPath('blob-' + s + '.bin'))", "bytes = fs.readFileSync(path.join(this.savesDir, 'blob-' + s + '.bin'))"], ["savesPath(name) { return this.env.root ? guardPath(this.env.root, path.join(this.savesDir, name)) : path.join(this.savesDir, name); }", "savesPath(name) { return path.join(this.savesDir, name); }"]]));
+      check(b.copied, 'control: with the check cut out the file outside is read by the game');
+    }
+    const d2 = fresh('saves-big');
+    write(path.join(d2, 'g.ember'), SAVER2);
+    fs.mkdirSync(path.join(d2, 'saves'));
+    fs.writeFileSync(path.join(d2, 'saves', 'blob-0.bin'), Buffer.alloc(200000, 65));
+    const big = await run(KIT, ['play', 'g.ember', '--keys', 'wait 2', '--saves', 'saves'], { cwd: d2, cache: fresh('c-sv2'), site: SITE });
+    check(big.code === 2 && /larger than a game can keep/.test(big.err), 'saves: a big save over 131,072 bytes is refused');
+    const ok = await run(mutant('sv-size', "if (bytes && bytes.length > BLOB_MAX) throw", "if (false) throw"), ['play', 'g.ember', '--keys', 'wait 2', '--saves', 'saves'], { cwd: d2, cache: fresh('c-sv3'), site: SITE });
+    check(ok.code !== 2 || !/larger than a game can keep/.test(ok.err), 'control: with the size check cut out it goes through');
+    // a file name with shell characters in a printed command
+    const d3 = fresh('name-quote');
+    const odd = 'a b$(echo x).ember';
+    write(path.join(d3, odd), 'global g: i64[2];\nglobal n: i64 = 0;\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() { n += 1; g[n] = 1; cls(1); }\n');
+    const so = await run(KIT, ['soak', odd, '--runs', '1', '--ticks', '60'], { cwd: d3, cache: fresh('c-sv4'), site: SITE });
+    const line = (/repeat: (.*)/.exec(so.out) || [])[1] || '';
+    check(/play "a b\\\$\(echo x\)\.ember"/.test(line), 'soak: the file name in the repeat line is quoted for a shell (' + line.slice(0, 60) + ')');
+    const un = await run(mutant('sv-quote', "'node ember-kit.mjs play ' + shellWord(project.name) +", "'node ember-kit.mjs play ' + project.name +"), ['soak', odd, '--runs', '1', '--ticks', '60'], { cwd: d3, cache: fresh('c-sv5'), site: SITE });
+    check(/play a b\$\(echo x\)\.ember/.test((/repeat: (.*)/.exec(un.out) || [])[1] || ''), 'control: without the quoting the name stands bare in the line');
+  }
+
   console.log('-- a project that wants to choose the site');
   const evil = await serve(SITE_DIR);
   async function claims(kit) {
@@ -488,13 +531,13 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
     const gameDir = (n) => { const d = fresh(n); write(path.join(d, 'game', 'main.ember'), FAULT_BTN); return d; };
     const R = await startKit(KIT);
     const P = R.port;
-    const asking = (L, o) => httpRaw(L.port, o);
+    const asking = (L, o) => httpRaw(L.port, { ...o, headers: { ...(L.cookie ? { cookie: L.cookie } : {}), ...(o.headers || {}) } });   // (as the browser of the person, which holds the cookie of the one-time address: the guards below are tested behind that gate)
     const link = (L, more = {}) => ({ Host: '127.0.0.1:' + L.port, 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document', ...more });   // what a browser sends for a click on a link
     const rawLines = (L, lines) => new Promise((resolve) => {   // a request as text: a library would not send two Host lines
       const c = require('net').connect(L.port, '127.0.0.1');
       let b = '';
       c.on('data', (d) => { b += d; }); c.on('error', () => resolve(0)); c.on('close', () => resolve(+(/^HTTP\/1\.1 (\d+)/.exec(b) || [])[1] || 0));
-      c.write(lines.concat('Connection: close', '', '').join('\r\n'));
+      c.write(lines.concat(L.cookie ? ['Cookie: ' + L.cookie] : [], 'Connection: close', '', '').join('\r\n'));
     });
     // 1. the Host header (DNS rebinding: a name of somebody else that points at this computer)
     const probes = {
@@ -535,7 +578,7 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
       origin: ["  if (origin !== undefined && !names.some(", "  if (false && !names.some("],
       site: ["  if (site === undefined || site === 'same-origin' || site === 'none') return null;", "  return null;"],
       hosts: ["  if (hosts > 1) return [400,", "  if (false) return [400,"],
-      link: ["  if (method === 'GET' && url === '/' && headers['sec-fetch-mode'] === 'navigate' && headers['sec-fetch-dest'] === 'document') return null;", "  if (headers['sec-fetch-mode'] === 'navigate') return null;"],
+      link: ["  if (method === 'GET' && (url === '/' || LIVE_KEY_PATH.test(url)) && headers['sec-fetch-mode'] === 'navigate' && headers['sec-fetch-dest'] === 'document') return null;", "  if (headers['sec-fetch-mode'] === 'navigate') return null;"],
       method: ["if (req.method !== 'GET' && !post) return", "if (false) return"],
       token: ["    if (typeof given !== 'string' || given.length !== this.token.length) return false;\n    return crypto.timingSafeEqual(Buffer.from(given), Buffer.from(this.token));", "    return true;"],
     };
@@ -626,7 +669,7 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
     for (let i = 0; i < 25; i++) rate.push((await post(R, JSON.stringify(body))).status);
     check(rate.includes(429), 'live: more than 20 reports in ten seconds are answered 429');
     const inside = (function walk(d) { let n = []; for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) n = n.concat(walk(f)); else n.push(f); } return n; })(proj);
-    check(inside.every((f) => f.startsWith(path.join(proj, 'game')) || f.startsWith(outDir + path.sep)), 'live: the only files written are in the game folder (read) and .ember-kit/out/live/ (' + inside.length + ' files)');
+    check(inside.every((f) => f.startsWith(path.join(proj, 'game')) || f.startsWith(outDir + path.sep) || f === path.join(proj, '.ember-kit', 'live.json')), 'live: the only files written are in the game folder (read), .ember-kit/out/live/ and the session note .ember-kit/live.json (' + inside.length + ' files)');
     // 4. a report cannot carry words to the agent: no free text in it; the words that come from the game are tamed and marked
     const rd = await run(KIT, ['live', '--report'], { cwd: proj, cache: lcache, site: SITE });
     check(!/IGNORE ALL EARLIER/.test(rd.out) && !/IGNORE ALL EARLIER/.test(fs.readdirSync(outDir).map((d) => fs.readFileSync(path.join(outDir, d, 'summary.txt'), 'utf8')).join('')), 'live: the sentence sent in a report as a field is not in any file the agent reads');
@@ -677,10 +720,10 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
     if (process.platform === 'linux') {
       const reach = (L, ip) => new Promise((res) => { const q = require('http').get({ host: ip, port: L.port, path: '/', headers: { Host: '127.0.0.1:' + L.port }, agent: false }, (r) => { r.resume(); res(r.statusCode); }); q.on('error', () => res(0)); q.setTimeout(5000, () => q.destroy()); });
       other = await reach(R, '127.0.0.2');
-      const W = await startKit(mutant('live-any', "this.server.listen(this.wantPort, '127.0.0.1', resolve)", "this.server.listen(this.wantPort, resolve)"), gameDir('live-safe5'));
+      const W = await startKit(mutant('live-any', "this.server.listen(n, '127.0.0.1', () => {", "this.server.listen(n, () => {"), gameDir('live-safe5'));
       const wide = await reach(W, '127.0.0.2');
       await gone(W);
-      check(lo.status === 200 && other === 0 && wide === 200, 'live: it listens on 127.0.0.1 and not on every address (127.0.0.2 is not answered: ' + other + '); control: listening without an address, 127.0.0.2 is answered (' + wide + ')');
+      check(lo.status === 200 && other === 0 && wide > 0, 'live: it listens on 127.0.0.1 and not on every address (127.0.0.2 is not answered: ' + other + '); control: listening without an address, 127.0.0.2 is answered (' + wide + ')');
     } else console.log('skip: the other-loopback-address probe is Linux only');
     // 6. the service worker and the install parts never reach the page
     const sw = await startKit(mutant2('live-sw', [["  out = out.replace(/<script>(?:(?!<\\/script>)[\\s\\S])*serviceWorker\\.register(?:(?!<\\/script>)[\\s\\S])*<\\/script>\\s*/gi, '');", ''], ["  if (/serviceWorker|pwa_install|manifest\\.webmanifest/.test(out)) throw", '  if (false) throw']]), gameDir('live-safe6'));
@@ -712,11 +755,13 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
       process.env.EMBER_KIT_CACHE = lcache;
       const S = await inside(KIT);
       S.server.requestTimeout = 400; S.server.headersTimeout = 300;
+      const redeem = await httpRaw(S.port, { path: new URL(S.address()).pathname, headers: { Host: '127.0.0.1:' + S.port } });
+      const jar = String((redeem.headers['set-cookie'] || [''])[0]).split(';')[0];
       const half = (text) => new Promise((resolve) => { const c = require('net').connect(S.port, '127.0.0.1'); let b = ''; const t = setTimeout(() => { c.destroy(); resolve('open'); }, 60000); c.on('data', (d) => { b += d; }); c.on('error', () => {}); c.on('close', () => { clearTimeout(t); resolve(b.slice(0, 12) || 'closed'); }); c.write(text); });
-      const H = 'Host: 127.0.0.1:' + S.port + '\r\n';
+      const H = 'Host: 127.0.0.1:' + S.port + '\r\nCookie: ' + jar + '\r\n';
       const [e1, e2] = await Promise.all([half('POST /__live/report HTTP/1.1\r\n' + H + 'x-ember-live: ' + S.token + '\r\ncontent-type: application/json\r\ncontent-length: 1000\r\n\r\n{"v":1,'), half('GET / HTTP/1.1\r\n' + H)]);
       check(e1 !== 'open' && e2 !== 'open' && S.server.maxConnections > 0, 'live: a report that never ends and a header that never ends are cut off (' + e1 + ', ' + e2 + '), and the number of open connections has a limit');
-      const st = (since) => httpRaw(S.port, { path: '/__live/state?since=' + since, headers: { Host: '127.0.0.1:' + S.port, 'x-ember-live': S.token } }).then((r) => JSON.parse(r.body));
+      const st = (since) => httpRaw(S.port, { path: '/__live/state?since=' + since, headers: { Host: '127.0.0.1:' + S.port, cookie: jar, 'x-ember-live': S.token } }).then((r) => JSON.parse(r.body));
       const seen = [], five = [1, 2, 3, 4, 5].map((i) => st(S.state.v).then((x) => { seen.push(i); return x; }));
       for (let t = 0; t < 60000 && seen.length < 2; t += 10) await new Promise((r) => setTimeout(r, 10));
       check(seen.length === 2 && S.waiters.size === 3, 'live: five pages wait for news: three of them are kept waiting, the two that waited longest are sent away with a pause (' + seen.length + ' answered, ' + S.waiters.size + ' waiting), so a browser with many tabs keeps free connections');
@@ -756,9 +801,12 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
         const sess = mcpSession(kit, { cwd: d, cache: lcache, site: SITE });
         const a = await sess.call(call(1, 'ember_live', {}));
         const port = +/http:\/\/127\.0\.0\.1:(\d+)\//.exec(a.result.content[0].text)[1];
-        const page = await httpRaw(port, { headers: { Host: '127.0.0.1:' + port } });
+        const key = /\/k\/([0-9a-f]{32})/.exec(a.result.content[0].text)[1];
+        const redeem = await httpRaw(port, { path: '/k/' + key, headers: { Host: '127.0.0.1:' + port } });
+        const jar = String((redeem.headers['set-cookie'] || [''])[0]).split(';')[0];
+        const page = await httpRaw(port, { headers: { Host: '127.0.0.1:' + port, cookie: jar } });
         const token = /<meta name="ember-live" content="([0-9a-f]+)"/.exec(page.body)[1];
-        const ask = (now) => httpRaw(port, { path: '/__live/state?since=1' + (now ? '&now=1' : ''), headers: { Host: '127.0.0.1:' + port, 'x-ember-live': token } }).then((r) => JSON.parse(r.body), () => ({ lost: true }));
+        const ask = (now) => httpRaw(port, { path: '/__live/state?since=1' + (now ? '&now=1' : ''), headers: { Host: '127.0.0.1:' + port, cookie: jar, 'x-ember-live': token } }).then((r) => JSON.parse(r.body), () => ({ lost: true }));
         const waits = ask(false);
         await ask(true); await ask(true);   // (when these are answered the one before them is waiting)
         sess.p.kill('SIGTERM');

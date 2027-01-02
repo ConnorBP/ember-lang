@@ -4218,6 +4218,23 @@ Open points: `TODO.md`, "Room in the shader texts".
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
 
+## Agent kit round 3 (2027-01-01)
+
+- **What is new:** the kit (1.3.0) plays sticks and the Plus buttons, reads fields of structs, keeps endless worlds between plays (`--saves FILE`, the page's own file), finds its old live page again after a restart, opens the live page only with a one-time key, and plays a report through all the versions of a hot swap.
+- **Safety:** the live address holds a key that is spent at first use and a cookie after; saves files go through the same folder check as every other file; printed commands quote file names.
+- **Open points:** `TODO.md`, "Agent kit round 3".
+
+## Slim Bundles (2027-01-01)
+
+- **What is new:** a game of several files is delivered without the spaces its lines begin with, a tenth of its text. Cairnlight has 190,000 of 1,048,576 bytes free again (125,000 before). Whoever opens, copies, downloads, shares or imports a game sees the files as their authors wrote them, to the byte.
+- **How the spaces come back:** a rule that goes by the open brackets is right for all but 167 of our 134,000 lines. Those stand in the last line of the text: 398 bytes for 29 games. A rule alone would have asked every author to write as the rule does; a list alone would have cost as much as it saves.
+- **What it does not give:** much speed. Cairnlight's text is read into words in 10.6 ms instead of 12.4, of some 250 ms for the whole start (the least of 16 runs on a PC); and packed for the way the text is only 3 per cent smaller. It is about the limit.
+- **Lesson about measuring what "must" be faster:** at first the shorter text was read slower, 14.9 ms. The list of words had room for one in three bytes, and without the spaces two games have more than that, so it was copied whole into a larger one. One number in `src/lexer.cpp`.
+- **Lesson about a rule that is published:** texts that are signed today are read with it in five years. So the mark carries a number, the test holds a text from the first day, and the rule has a bound (51 spaces), since a text can also be written by somebody who means harm.
+- **Lesson about readers:** finding who reads a bundle was as much work as the code: seventy tests and tools read one, many of them for lines with their indentation, two places on the page showed a game of several files as one long text, and the import refused the three largest games for having more than 32 files.
+
+Open points: `TODO.md`, "Slim bundles".
+
 ## The First Minute of Every Game (2027-01-01)
 
 - **What is new:** somebody who starts a game for the first time is told which button begins, what the game wants, and after a loss what it was. 21 games were repaired, each in its own manner and without a change of rules, scores or saves; the new lines go away once the thing was managed.
@@ -4276,3 +4293,33 @@ Belts and spouts in the Long Land (`feat/ll-belts`, wave 5, the owner's wish): a
 - **Next:** cords, plates, pulls, the lift and the bells, for which 53 to 60 are free.
 
 Open points: `TODO.md`, "Cairnlight: belts and spouts".
+
+## Cairnlight: The Voices of the Lands (2027-01-01)
+Each of the eight lands has its own tune, its own sounds and a small creature (`feat/ll-voices`, wave 5): whoever shuts his eyes knows where he stands.
+- **The idea that carries the music:** eight modes of one scale. Every land begins on another note of the same seven, so each has its own colour and every border fits. The tune of the next land waits in the console's queue for a bar line while the lanes sink; nothing is ever cut or begun anew.
+- **The idea that carries the sounds:** one door. Every sound of a place asks the same function, and that function knows how loud everything is that sounds just then. So no list of what may meet has to be right.
+- **Lesson about an edge:** every note of the console began within three thousandths of a second. That is right for a jump and wrong for wind, and no number of short notes hides it. The console has notes now that swell and go.
+- **Lesson about costs:** a loop and a function are paid for as a whole, with the branches nobody takes. The four loops over the creatures carried the drawing and the thinking of all nine kinds in their bodies, for sixteen places, also where nobody was. Taken out into functions, a land with four new creatures costs less than it did without them.
+- **Lesson about dice:** the sounds use a hash of their own clock. With the game's dice the same player would have met other creatures whenever the wind blew.
+- **Next:** the owner's ears.
+
+Open points: `TODO.md`, "Cairnlight: what one hears, and who lives there".
+
+## Cairnlight: Water That Lives (2027-01-01)
+The owner loved the new water and wished for more life in it (`feat/ll-water`). Rivers drift along their bed, rings spread where something happens, a rowed boat draws its wake.
+- **A river needs a rule, not a slope.** All water of the Long Land stands at one height, so nothing in the land says which way a river runs. Any order of the marches will do, as long as it is one order for all: then no meeting of rivers swallows or makes water. The fire farther east on the left gives one that can be said in a sentence and even helps: rivers run south.
+- **Lesson about flowing patterns:** pushing a pattern along a bending way tears it. Looking upstream for a few seconds and beginning anew does not, if the ripples lie down round that moment, and where the run is 0 it is the still water to the pixel. The seam at a river's mouth was not repaired, it cannot arise.
+- **Lesson about the size of the text:** the first version did the same with 12,600 bytes; 6,000 were allowed. Asking the rule of the land for its own border instead of working it out again made it a third as long and ten times as exact (from 86 to 99.6 of 100 steps on water).
+- **Lesson about rings:** a list with a bit for every square they reach was quicker to draw and twice as long to write. Six rings and one box round them all are enough.
+- **Lesson about the chip:** two looks that fade into each other cost 1.7 ms a picture, one look with a calm band is as good and cost half of one. What paid for the rest was asking the sun's shadow in one place for land and water, and the ground under the water only near by.
+- **Lesson about measuring:** how long the chip builds a program is measured with one program a start. In a cart with four to six of them one took 20 to 29 s, another one each time; alone they all take 6.
+- **Next:** drops in the air and mist over the water, with the weather.
+
+Open points: `TODO.md`, "Cairnlight: water that lives".
+
+## The picture on the chip: few stages, and depth for later stages (2027-01-01)
+The user asked for the whole way to the glass in shader stages. It is there already: palette, pixel cells with their gaps, glow, vignette and the scale to the window are drawn by the chip; the processor draws the 160 x 144 picture of games without a shader, and the border once.
+- **Lesson about stages:** on the Mali of the handhelds a small stage costs the processor about 0.5 ms in the driver, whatever it draws. Seven stages for the glow cost 5 ms a picture more than one compute dispatch, more even than working the glow out on the processor. So: everything on the chip, in as few stages as possible.
+- **Next:** the dispatch on the ArkOS handhelds behind a trial that remembers its result; then a distance that later shaders can read (`depth(x, y)`), which the block world's picture has already but keeps to itself.
+
+Open points: `TODO.md`, same title.

@@ -20,12 +20,13 @@ fn fl_start() {                // once a world, before its first piece is made
 fn is_water(id: i64) -> bool { return id == B_WATER || id == B_RUN; }
 fn is_slag(id: i64) -> bool { return id == B_SLAG || id == B_SRUN; }
 // the current at a cell, in the units of a body's speed (1/4096 block a tick): 1.2 blocks a second the way the water runs there, also in a long ditch where the next cell stands no eighth lower;
-// 0 in still water. (A boat rows six times as fast, so one goes against it, and is carried down a canal with the oars in the boat)
+// 0 in still water. Asked in the Long Land only. (A boat rows six times as fast, so one goes against it, and is carried down a canal with the oars in the boat)
 global fl_cx: i64 = 0; global fl_cz: i64 = 0;
 const FL_DRIFT: i64 = 80;
 fn fl_current(x: i64, y: i64, z: i64) {
-    fl_cx = 0; fl_cz = 0;
-    if (FLOW_ON == 0 || g_world != 3 || vox_get(x, y, z) != B_RUN) { return; }
+    fl_cx = 0; fl_cz = 0; let id = vox_get(x, y, z);
+    if (id == B_WATER && bt_sp == 0) { let b = wr_run(x, z); fl_cx = ((b & 15) - 8) * 4; fl_cz = ((b >> 4) - 8) * 4; }      // (a river takes a boat that nobody rows along with it, 0.4 blocks a second: long_drift.ember)
+    if (id != B_RUN) { return; }
     let w: i64 = vox_level(x, y, z) >> 8;       // 1 to 8: +z, +z+x, +x, +x-z, -z, -z-x, -x, -x+z
     if (w == 0) { return; }
     let v: i64 = (w & 1) == 1 ? FL_DRIFT : (FL_DRIFT * 181) >> 8;
@@ -90,7 +91,7 @@ fn fl_hear() {
     }
     if (fl_wd != 0) {      // a brook babbles, a fall (it runs over and under the cell) is deeper and louder
         let fall: i64 = vox_get(fl_wx, fl_wy + 1, fl_wz) == B_RUN || (vox_level(fl_wx, fl_wy, fl_wz) & 16) != 0 ? 1 : 0;
-        voice(4, 2 + (145 - fl_wd) / 48 + fall); tone(560 - fall * 180 + (g_time % 5) * 14, 380 - fall * 60, 90);
+        if ((k & 1) == 0) { vo_say(12, 2 + (145 - fl_wd) / 73 + fall, 560 - fall * 180 + (g_time % 5) * 34, 440 - fall * 60 + (g_time % 7) * 20, 1700); }          // (soft: one wave goes over into the next)
     }
     if (fl_gd != 0) { voice(3, 3 + (200 - fl_gd) / 50); tone(110 + (200 - fl_gd) / 4, 60, 80); }
 }

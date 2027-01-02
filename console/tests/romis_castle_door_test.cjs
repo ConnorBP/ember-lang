@@ -23,7 +23,7 @@ const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console',
 const BOTS = path.join(REPO, 'console', 'tests', 'romis_castle_bots');
 const lib = require(path.join(BOTS, 'lib.cjs'));
 const { R, U } = lib;
-const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8');
+const bundle = require('./cart_text.cjs').readCart('romis_castle', REPO);
 const withOp13 = (src) => lib.instrument(src).replace('    } else if (op == 12) {', '    } else if (op == 13) {\n        g_hub_hp = load(55);\n        tracen(g_hub_hp);\n    } else if (op == 12) {');
 const POT1 = '    6, EK_POT, 5, 14, 9703424,', POT2 = '    6, EK_POT, 18, 14, 4198464,';      // pot 1: 148 * 65536 + 4096 (asleep west of x 16 and from x 148); pot 2: 64 * 65536 + 4096 + 64 (rests 78 ticks, asleep west of x 16 and from x 64 on)
 if (!bundle.includes(POT1) || !bundle.includes(POT2)) throw new Error('the Rattlepot lines are not in the bundle');

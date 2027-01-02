@@ -19,7 +19,7 @@ const RT = require(path.join(BOTS, 'hub_route.cjs'));
 const { L, R, U, D, A, B } = lib;
 const WANT = process.env.ROMI_ROOF || 'all';
 const want = (k) => WANT === 'all' || WANT === k;
-const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8');
+const bundle = require('./cart_text.cjs').readCart('romis_castle', REPO);
 // the harness gets two ops of its own (30: Bellmaw's state, 31: the wind vent's) beside the common ones
 const INSTR = lib.instrument(bundle).replace('    } else {\n        rc_inner();', '    } else if (op == 31) {\n        g_hub_hp = 1; g_hub_inv = 0; hub_hurt(1);\n    } else if (op == 30) {\n        tracen(g_hd_st); tracen(g_hd_cracks); tracen(g_hd_hits); tracen(g_hd_sp[0]); tracen(g_hd_sp[1]); tracen(g_hd_sp[2]); tracen(g_hd_stun); tracen(hd_bell_x());\n    } else {\n        rc_inner();');
 if (INSTR.indexOf('op == 30') < 0) throw new Error('the harness op did not insert');

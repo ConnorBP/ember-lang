@@ -47,8 +47,8 @@
    "id": "voxel",
    "title": "Block world (Cairnlight island)",
    "group": "games",
-   "len": 59354,
-   "sha256": "f5bd8316defae672196489bb68b5e0de75d15d796f6d3f2bbfe59463256eb4bd"
+   "len": 56004,
+   "sha256": "246c8a13d4622be95405398530b9a2396b2ee78bc25cb3dc7925df359456b3c2"
   },
   {
    "id": "shader_bitfield",

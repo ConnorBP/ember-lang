@@ -64,11 +64,11 @@ case "$PART" in ''|1/8|2/8|3/8|4/8|5/8|6/8|7/8|8/8) ;; *) echo "::error::CONSOLE
 wave_part() {
   case "$1" in
     wave1_*) echo 1/8 ;;
-    wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_wildfire_karts|wave2_wildfire_karts_view|wave2_ember_brawl|wave2_showcase_carts|wave2_scoreboards) echo 2/8 ;;
+    wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_wildfire_karts|wave2_wildfire_karts_view|wave2_ember_brawl|wave2_showcase_carts|wave2_scoreboards|wave2_cairnlight_fires) echo 2/8 ;;
     wave2_cart_*|wave3_glasskey_hall|wave3_first_minute) echo 3/8 ;;
     wave2_cairnlight_play|wave2_cairnlight_survive|wave2_cairnlight_wide) echo 4/8 ;;
-    wave2_cairnlight_hashes|wave2_cairnlight_long|wave2_cairnlight_fires|wave3_vox_wall) echo 5/8 ;;
-    wave2_cairnlight_first|wave2_cairnlight_flame|wave2_cairnlight_night) echo 6/8 ;;
+    wave2_cairnlight_hashes|wave2_cairnlight_long|wave3_vox_wall) echo 5/8 ;;
+    wave2_cairnlight_first|wave2_cairnlight_flame|wave2_cairnlight_night|wave2_cairnlight_voices) echo 6/8 ;;
     wave2_cairnlight_boat|wave2_cairnlight_caves|wave2_cairnlight_awake|wave2_cairnlight_belts) echo 7/8 ;;
     wave3_romis_castle|wave4_romis_sweeps|wave2_cairnlight_stores) echo 8/8 ;;
     *) echo none ;;
@@ -554,6 +554,9 @@ wave2_cairnlight_survive() {
   # cairnlight_water_seam_test: no stitching in the water from above (the waves have no jump at 200 places, heights and hours nor from picture to picture, they run through the shallows, whose edge they bend), each with a control that must fail
   node "$ROOT/console/tests/cairnlight_water_seam_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_water_seam.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_water_seam.log"; echo "::error::cairnlight_water_seam_test failed"; sub_rc=1; }
   grep -q '^cairnlight_water_seam_test: PASS' "$LOGDIR/cairnlight_water_seam.log" || { show_log 20 "$LOGDIR/cairnlight_water_seam.log"; echo "::error::cairnlight_water_seam_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_water_life_test: rivers that drift along their bed, rings, sleet, the wake, a boat that goes with the river, each with a control that must fail
+  node "$ROOT/console/tests/cairnlight_water_life_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_water_life.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_water_life.log"; echo "::error::cairnlight_water_life_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_water_life_test: PASS' "$LOGDIR/cairnlight_water_life.log" || { show_log 20 "$LOGDIR/cairnlight_water_life.log"; echo "::error::cairnlight_water_life_test printed no PASS line"; sub_rc=1; }
   # cairnlight_sun_hill_test: sun path on water fades behind hills without changing open sea or night moon
   node "$ROOT/console/tests/cairnlight_sun_hill_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_sun_hill.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_sun_hill.log"; echo "::error::cairnlight_sun_hill_test failed"; sub_rc=1; }
   grep -q '^cairnlight_sun_hill_test: PASS' "$LOGDIR/cairnlight_sun_hill.log" || { show_log 20 "$LOGDIR/cairnlight_sun_hill.log"; echo "::error::cairnlight_sun_hill_test printed no PASS line"; sub_rc=1; }
@@ -677,6 +680,11 @@ wave2_cart_bundle_and_files() {
   node "$ROOT/console/tests/cart_files_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/cart_files.log" 2>&1 || { show_log 40 "$LOGDIR/cart_files.log"; echo "::error::cart_files_test failed"; sub_rc=1; }
   grep -q '^cart_files_test: PASS$' "$LOGDIR/cart_files.log" || { show_log 20 "$LOGDIR/cart_files.log"; echo "::error::cart_files_test printed no PASS line"; sub_rc=1; }
   echo "== cart_files_test: $((SECONDS - t_cf)) s (time is information only)"
+  # slim_bundle_test: the bundles without the spaces their lines begin with: every game comes back as its author wrote it, the same program, the same places in messages
+  t_cf=$SECONDS
+  node "$ROOT/console/tests/slim_bundle_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/slim_bundle.log" 2>&1 || { show_log 40 "$LOGDIR/slim_bundle.log"; echo "::error::slim_bundle_test failed"; sub_rc=1; }
+  grep -q '^slim_bundle_test: .*PASS$' "$LOGDIR/slim_bundle.log" || { show_log 20 "$LOGDIR/slim_bundle.log"; echo "::error::slim_bundle_test printed no PASS line"; sub_rc=1; }
+  echo "== slim_bundle_test: $((SECONDS - t_cf)) s (time is information only)"
   return "$sub_rc"
 }
 
@@ -866,6 +874,19 @@ wave2_cairnlight_stores() {
   return "$sub_rc"
 }
 
+wave2_cairnlight_voices() {
+  local sub_rc=0 n t_cl=$SECONDS pids=()
+  # the lands' tunes, sounds and creatures: nothing adds up to something loud, each land has its own, no cut at a border, a quiet night, the sounds change nothing in the game (1); what each creature does, none in a save,
+  # what it all costs (2). Two processes side by side
+  VOICES_ONLY=limit,lands,border,night,same node "$ROOT/console/tests/cairnlight_voices_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_voices_1.log" 2>&1 & pids+=($!)
+  VOICES_ONLY=creatures,flick,piper,sleek,digger,simmer,gleed,saved,units node "$ROOT/console/tests/cairnlight_voices_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_voices_2.log" 2>&1 & pids+=($!)
+  for n in 1 2; do
+    wait "${pids[$((n - 1))]}" || { show_log 40 "$LOGDIR/cairnlight_voices_$n.log"; echo "::error::cairnlight_voices_test ($n of 2) failed"; sub_rc=1; }
+    grep -q '^cairnlight_voices_test: PASS' "$LOGDIR/cairnlight_voices_$n.log" || { show_log 20 "$LOGDIR/cairnlight_voices_$n.log"; echo "::error::cairnlight_voices_test ($n of 2) printed no PASS line"; sub_rc=1; }
+  done
+  echo "== cairnlight_voices_test: $((SECONDS - t_cl)) s (time is information only)"
+  return $sub_rc
+}
 wave2_cairnlight_belts() {
   local sub_rc=0 t_cl=$SECONDS n pids=() safe="limits,asleep,border,programs" kilns="kilns,bundles"
   # belts and spouts: words, laying, riding, lines, sand, wreck, what finds no room, no save because a belt runs, units (1); what is refused, land that sleeps, the border of two region files with a battery that dies
@@ -904,7 +925,7 @@ run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pi
 run_wave wave3_glasskey_hall wave3_first_minute
 # CAIRNLIGHT's long scenarios, side by side
 run_wave wave2_cairnlight_play wave2_cairnlight_survive wave2_cairnlight_wide wave2_cairnlight_hashes wave2_cairnlight_long
-run_wave wave2_cairnlight_first wave2_cairnlight_fires wave2_cairnlight_boat wave2_cairnlight_caves wave2_cairnlight_awake wave2_cairnlight_flame wave2_cairnlight_night wave2_cairnlight_stores wave2_cairnlight_belts
+run_wave wave2_cairnlight_first wave2_cairnlight_fires wave2_cairnlight_boat wave2_cairnlight_caves wave2_cairnlight_awake wave2_cairnlight_flame wave2_cairnlight_night wave2_cairnlight_stores wave2_cairnlight_belts wave2_cairnlight_voices
 run_wave wave3_vox_wall   # measures time, so it runs alone
 run_wave wave3_romis_castle
 # a fourth wave: the Castle's room sweeps run many processes at once, so nothing else shares the machine with them

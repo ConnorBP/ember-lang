@@ -49,6 +49,16 @@ change are stored. HELLO is still one file. After editing a part: run the tool, 
 CAIRNLIGHT is joined without its `//` comments (`// @cart.bundle: bare` in its `main.ember`): the text is a quarter smaller and every line stays where it is, so an error on the page names the line of the
 file in `console/carts/cairnlight/`. Whoever opens the game in the editor reads the files without their comments; the files with them are in the repository.
 
+**Slim bundles.** The bundles of the shipped games are *slim*: the spaces their lines of code begin with are left out (a tenth of the text; what starts inside a string or a comment is not touched), and
+the last line says so: `// --- indentation left out (1:CHECK:LIST) ---`. `CartBundle.split` and `unslim` put them back byte for byte: a rule says how far a line goes in by the brackets that are open, and
+LIST says where a file goes its own way (the last lines of all 29 games together are 1,732 bytes). So the editor, Copy whole cart, the downloads, a link, a remix and an import show the files as their authors wrote them.
+- *Whose text is slim.* What `tools/bundle_carts.cjs` writes, and any joined text that would be over the console's limit otherwise (`CartBundle.bundle` decides that by itself; `slim: false` forbids it).
+  A visitor's cart under the limit is joined, stored, copied, shared and published as he wrote it.
+- *Messages.* The line map knows the spaces each line lost (`map.lost`, `lookup().shift`), so a message names the file, the line and the column of the file. On the handheld `console/native/cart_lines.hpp` does the same.
+- *Signatures.* A Market release is signed over the bytes that are delivered. A slim one is stored and exported as those bytes and shown as its files; releases that are not slim are not touched.
+- *The rule is fixed.* Texts with this line are out in the world: rule 1 never changes (`console/tests/slim_bundle_test.cjs` holds a sample). Another rule would be a number 2 beside it, here and in `cart_lines.hpp`.
+- A test or a tool that looks for several lines of a game, or changes them, reads the text through `console/tests/cart_text.cjs` (`readCart`), which gives it with its indentation.
+
 **Where the games live.** The web module holds the whole text of the launcher only. Every other game is a file the page fetches when the game is opened
 (`carts/<id>.ember`, a copy of `console/carts/<id>.ember`), and quietly after the first picture, so that an open page plays without a network. `carts/index.json`
 lists them with the length and the SHA-256 of each; the page uses a text only when both match (`cart_fetch.js`, `console/tests/cart_fetch_test.cjs`), so a half-updated

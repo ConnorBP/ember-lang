@@ -13,7 +13,7 @@ const REPO = path.resolve(process.argv[2] || '.');
 const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
 let failures = 0;
 const check = (c, msg) => { if (!c) { failures++; console.log('FAIL ' + msg); } else console.log('ok   ' + msg); return !!c; };
-const REAL = process.env.CART_FILE ? fs.readFileSync(process.env.CART_FILE, 'utf8') : L.cartSource(REPO);
+const REAL = process.env.CART_FILE ? require('./cart_text.cjs').readCartFile(process.env.CART_FILE) : L.cartSource(REPO);
 const C_FROST = 7, C_SAND = 13;
 
 function edit(from, to) {
@@ -63,7 +63,7 @@ const diff = (a, b, box) => {
 
 (async () => {
   const NO_GATE = edit(
-    'let svis: f32 = gl_sun.y > 0.0 ? (h.land == 1 ? far_seen(h.farx) : vox_sunlit(h)) : 1.0;',
+    'let svis: f32 = gl_sun.y > 0.0 ? seen : 1.0;',
     'let svis: f32 = 1.0;'
   );
 

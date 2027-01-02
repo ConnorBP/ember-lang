@@ -440,12 +440,12 @@ fn kp_sound() {          // what one hears at a mouth, louder as one comes near:
     if ((kp_t & 15) != 5) { return; }
     for (let mut i: i64 = 0; i < 9; i += 1) {
         if (kp_k[i] != LQ_DRIP && kp_k[i] != LQ_MIST && kp_k[i] != LQ_GNAW) { continue; }
-        let q: i64 = hash(kp_t >> 4, i * 7); let k: i64 = kp_k[i]; if ((k == LQ_DRIP && (q & 1) != 0) || (k == LQ_MIST && kp_t % 288 != 5) || (k == LQ_GNAW && kp_t % 176 > 48)) { continue; }
+        let q: i64 = hash(kp_t >> 4, i * 7); let k: i64 = kp_k[i]; if ((k == LQ_DRIP && (q & 7) > 1) || (k == LQ_MIST && kp_t % 288 != 5) || (k == LQ_GNAW && kp_t % 176 > 48)) { continue; }
         let bd: i64 = min(kp_mouth_d(i), abs(kp_pu(i) - LQ_HU * 256) >> 8); if (bd > 24 || !kp_real(i)) { continue; }
-        let vol: i64 = 1 + (24 - bd) / 6;
-        if (k == LQ_DRIP) { voice(2, vol); tone(1500 + (q >> 3) % 700, 900 + (q >> 5) % 300, 26); }
-        else if (k == LQ_MIST) { voice(4, vol); tone(420, 160, 1500); }
-        else { voice(4, vol); tone(900 + (q & 255), 500, 50); }
+        let vol: i64 = 1 + (24 - bd) / 8;
+        if (k == LQ_DRIP) { vo_say(2, vol, 1500 + (q >> 3) % 700, 900 + (q >> 5) % 300, 26); }
+        else if (k == LQ_MIST) { vo_say(12, vol, 420, 160, 3000); }
+        else { vo_say(4, vol, 900 + (q & 255), 500, 50); }
     }
 }
 fn kp_pictures() {

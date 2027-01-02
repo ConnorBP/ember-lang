@@ -13,7 +13,8 @@
 
   var SITE = 'https://ember.segfault.site/';
   var FORMAT = 'ember-cart', ENTRY = 'main.ember', TITLE_MAX = 48, DEFAULT_TITLE = 'Shared cart';
-  var MAX_FILES = 32, MAX_SOURCE_BYTES = Bundle.MAX_BYTES, MAX_JSON_BYTES = MAX_SOURCE_BYTES + 131072, MAX_TAB_ENTRIES = 4 * MAX_FILES;
+  // the console's limit is on the joined text, which leaves the indentation out where that is what it takes to fit (cart_bundle.js): files may be larger by that much
+  var MAX_FILES = 128, MAX_SOURCE_BYTES = Bundle.MAX_BYTES, MAX_JSON_BYTES = MAX_SOURCE_BYTES + 524288, MAX_TAB_ENTRIES = 4 * MAX_FILES;
   var READ_FRAGMENT_MAX = 65536, MAX_LINES = 65536, LINK_MAX = 32000, FITS_ANYWHERE = 2000, MAX_IMPORT_BYTES = 2 * MAX_SOURCE_BYTES;
   var ID_RE = /^[a-z][a-z0-9_]{0,31}$/;
   var HASH_RE = /^#share=1\.([zp])\.(\d{1,7})\.([0-9a-f]{8})\.([A-Za-z0-9_-]+)$/;
@@ -187,7 +188,12 @@
     while ((at = text.indexOf('\n', at + 1)) >= 0) n++;
     return n;
   }
-  var TOO_LONG = 'The cart is over ' + MAX_LINES + ' lines.';
+  var TOO_LONG = 'The cart is over ' + MAX_LINES + ' lines.', TOO_BIG = 'The cart is over ' + MAX_SOURCE_BYTES + ' bytes.';
+  // files of `total` bytes that are over the limit without their indentation, too
+  function overLimit(files, total) {
+    if (total <= MAX_SOURCE_BYTES) return false;
+    return Object.keys(files).reduce(function (n, name) { return n + Bundle.utf8Len(Bundle.slim(files[name])); }, 0) > MAX_SOURCE_BYTES;
+  }
 
   // One validator for a link payload, a project file and a pasted JSON. The result is a fresh object: nothing of the input is kept.
   var BAD_NAME = 'A file name in the cart is not valid (a name is lowercase letters, digits, _ and - followed by .ember, at most ' + Bundle.MAX_NAME_CHARS + ' characters).';
@@ -203,12 +209,13 @@
       if (!Bundle.shareableName(names[i])) return bad(BAD_NAME);
       if (typeof raw[names[i]] !== 'string') return bad('A file of the cart is not text.');
       total += utf8(raw[names[i]]).length;
-      if (total > MAX_SOURCE_BYTES) return bad('The cart is over ' + MAX_SOURCE_BYTES + ' bytes.');
+      if (total > MAX_JSON_BYTES) return bad(TOO_BIG);
       lines += lineCount(raw[names[i]]);
       if (lines > MAX_LINES) return bad(TOO_LONG);
       files[names[i]] = raw[names[i]];
     }
     if (!Object.prototype.hasOwnProperty.call(files, ENTRY)) return bad('The cart has no main.ember.');
+    if (overLimit(files, total)) return bad(TOO_BIG);
     var tabs = [], seenTab = Object.create(null);
     if (Array.isArray(obj.tabs)) {
       for (i = 0; i < obj.tabs.length && i < MAX_TAB_ENTRIES && tabs.length < MAX_FILES; i++) {
@@ -374,7 +381,7 @@
     var s = Bundle.split(stripBom(text), ENTRY), names = Object.keys(s.files), total = 0, i;
     var lines = 0;
     for (i = 0; i < names.length; i++) { total += utf8(s.files[names[i]]).length; lines += lineCount(s.files[names[i]]); }
-    if (total > MAX_SOURCE_BYTES || names.length > MAX_FILES) return { kind: 'none', reason: 'This is larger than a cart can be.' };
+    if (names.length > MAX_FILES || overLimit(s.files, total)) return { kind: 'none', reason: 'This is larger than a cart can be.' };
     for (i = 0; i < names.length; i++) if (!Bundle.shareableName(names[i])) return { kind: 'none', reason: BAD_NAME };
     if (lines > MAX_LINES) return { kind: 'none', reason: TOO_LONG };
     return { kind: 'source', unlikely: !/\b(fn|struct|global|static_assert)\b/.test(text), project: { title: '', id: '', entry: ENTRY, files: s.files, tabs: [], active: ENTRY, bytes: total } };

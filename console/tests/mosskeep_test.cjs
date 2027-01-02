@@ -18,7 +18,7 @@ const path = require('path');
 
 const root = path.resolve(process.argv[2] || path.join(__dirname, '..', '..'));
 const modulePath = path.resolve(process.argv[3] || path.join(root, 'web/console/ember_console.js'));
-const cart = fs.readFileSync(path.join(root, 'console/carts/mosskeep.ember'), 'utf8');
+const cart = require('./cart_text.cjs').readCart('mosskeep', root);
 
 const L = 1, R = 2, U = 4, D = 8, A = 16;
 const M_PLAY = 2, M_OVER = 4;

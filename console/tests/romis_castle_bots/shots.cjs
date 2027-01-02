@@ -12,7 +12,7 @@ const lib = require(path.join(BOTS, 'lib.cjs'));
 const HM = require(path.join(BOTS, 'hub_model.cjs'));
 const tidy = require('../../../tools/test_tmp/tidy.cjs');
 const cart = HM.loadCart(repo);
-const INSTR = lib.instrument(fs.readFileSync(process.env.ROMI_BUNDLE || path.join(repo, 'console/carts/romis_castle.ember'), 'utf8'));
+const INSTR = lib.instrument(require('../cart_text.cjs').readCartFile(process.env.ROMI_BUNDLE || path.join(repo, 'console/carts/romis_castle.ember')));
 const TICKS = +(process.env.SHOT_TICKS || 40);
 const solid = (k) => k === 1 || k === 2 || k === 3 || k === 8 || k === 20;
 // the tile column Romi stands nearest to in the picture (10 unless the room's scenery is there)

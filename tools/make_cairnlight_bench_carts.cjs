@@ -20,7 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const REPO = path.resolve(process.argv.length > 3 ? process.argv[2] : '.');
 const OUT = path.resolve(process.argv[process.argv.length - 1]);
-let src = fs.readFileSync(path.join(REPO, 'console', 'carts', 'cairnlight.ember'), 'utf8');
+let src = require('../console/tests/cart_text.cjs').readCart('cairnlight', REPO);
 if (process.env.CAIRN_BENCH_LONG_WORLD) src += '\nconst W_LONG: i64 = ' + Number(process.env.CAIRN_BENCH_LONG_WORLD) + ';\n';          // to try the Long Land tours before the game has its world
 const HEAD = '@on_tick\nfn tick() {';
 if (src.split(HEAD).length !== 2) throw new Error('cannot find the cart tick');
@@ -146,7 +146,7 @@ const make = (name, sp, view, light, body) => {
   rep(HEAD, 'fn cl_inner_bench() {');
   s += head(sp) + body;
   const file = (name.startsWith('vs_') ? name : 'cl_' + name) + '_v' + [40, 80, 112][view] + '_' + (light ? 'plain' : 'full') + '.ember';
-  fs.writeFileSync(path.join(OUT, file), s);
+  fs.writeFileSync(path.join(OUT, file), require('../console/tests/cart_text.cjs').fit(s));
   made.push(file);
 };
 for (const [name, sp] of Object.entries(SCENES)) {

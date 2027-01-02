@@ -30,6 +30,12 @@ global g_list: i64[..];
 global g_cap: i64[..4];
 global g_map: map[i64]i64;
 global g_ticks: i64 = 0;
+struct Vec { x: i64; y: i64; }
+struct Boat { pos: Vec; hp: i32; alive: bool; sp: f32; cells: i64[3]; }
+global g_boat: Boat;
+global g_boats: Boat[4];
+global g_crew: Boat[..4];
+global g_crew2: Boat[..];
 @entry fn boot() -> i64 {
     g_arr[1] = 11; g_arr[3] = -33;
     for (let mut i: i64 = 0; i < 10; i += 1) { g_bytes[i] = (i * 30) as u8; }
@@ -37,6 +43,10 @@ global g_ticks: i64 = 0;
     for (let mut i: i64 = 0; i < 11; i += 1) { g_list.push(i * 10); }
     g_cap.push(4); g_cap.push(5);
     g_map[7] = 70; g_map[9] = 90;
+    g_boat.pos.x = 12; g_boat.pos.y = -3; g_boat.hp = 90; g_boat.alive = true; g_boat.sp = 2.5f; g_boat.cells[1] = 8;
+    g_boats[2].pos.x = 40; g_boats[2].hp = 7; g_boats[3].cells[2] = -9;
+    let mut b: Boat;
+    b.pos.x = 5; b.hp = 3; g_crew.push(b); b.pos.x = 6; g_crew.push(b); g_crew2.push(b);
     return 1;
 }
 @on_tick fn tick() { g_ticks += 1; g_arr[0] = g_ticks; cls(1); }
@@ -76,8 +86,13 @@ async function one(label, file) {
   eq('g_list', '11[0,10,20,30,40,50,60,70..]'); eq('g_list[10]', '100'); eq('g_list[11]', 'none');
   eq('g_cap', '2[4,5]'); eq('g_cap[1]', '5');
   eq('g_map', '2{7:70,9:90}'); eq('g_map[9]', '90'); eq('g_map[8]', 'none');
+  // fields of structs: a global struct, a fixed array of structs, a bounded list and a growable list of structs, nested fields and arrays
+  eq('g_boat.pos.x', '12'); eq('g_boat.pos.y', '-3'); eq('g_boat.hp', '90'); eq('g_boat.alive', '1'); eq('g_boat.sp', '2.5');
+  eq('g_boat.cells[1]', '8'); eq('g_boat.cells', '3[0,8,0]');
+  eq('g_boats[2].pos.x', '40'); eq('g_boats[2].hp', '7'); eq('g_boats[3].cells[2]', '-9'); eq('g_boats[0].hp', '0');
+  eq('g_crew[1].pos.x', '6'); eq('g_crew[0].hp', '3'); eq('g_crew[2].hp', 'none'); eq('g_crew2[0].pos.x', '6');
   // what cannot be read says so (null), and a bad request does not hurt
-  for (const bad of ['no_such', 'g_arr[4]', 'g_arr[-1]', 'g_arr[x]', 'g_i64[0]', 'g_arr[', 'g_', '[1]', '', 'g_i64 ']) {
+  for (const bad of ['no_such', 'g_arr[4]', 'g_arr[-1]', 'g_arr[x]', 'g_i64[0]', 'g_arr[', 'g_', '[1]', '', 'g_i64 ', 'g_boat', 'g_boat.nope', 'g_boat.pos', 'g_boat.hp.x', 'g_boats[4].hp', 'g_boats[-1].hp', 'g_boats[x].hp', 'g_boat.', '.x', 'g_boats.hp', 'g_boat.cells[3]', 'g_crew[1].nope', 'g_arr.x', 'g_map.x', 'g_boats[2]', 'g_boats[2].', 'g_boats[2]x']) {
     const got = w(bad);
     check(got === null, label + ': "' + bad + '" is unreadable (got ' + got + ')');
   }

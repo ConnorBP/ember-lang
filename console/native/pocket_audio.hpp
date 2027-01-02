@@ -114,9 +114,11 @@ public:
     static constexpr int kMinRate = 32000, kMaxRate = 96000;   // 32 kHz is the lowest tested rate: below about 30,100 Hz the burst cap is under two 512-sample callbacks
     static constexpr int kMaxVoices = 8;
     static constexpr int kMaxPadVoices = 6;         // pad pool of two triads: the one that sounds and the one in its release (never steals from the 8 main/SFX voices)
+    static constexpr int kMaxSoftVoices = 4;        // the pool of the soft tones (wind, water): one more than that is not begun; they never take a note's voice, and no note takes theirs
     // Field 0 of a record (plan_MUSIC_SLIDE 5.1, plan_MUSIC_MIX; same constants as ember::console::kAudio*, asserted in pocket_sdl.cpp)
     static constexpr int kWaveMask = 7, kHold = 8, kSlide = 16, kGlideShift = 12;
-    static constexpr int kMixLaneShift = 5, kMixLaneMask = 7, kPad = 1 << 11;
+    static constexpr int kMixLaneShift = 5, kMixLaneMask = 7, kSoft = 1 << 8, kPad = 1 << 11;
+    static constexpr int kSoftMaxMs = 10000;        // ember::console::kSoftMaxMs
     static constexpr int kFields = 5;               // int32 per record: wave, f0, f1, ms, vol (= console kAudioFields)
     static constexpr int kLaneShift = 22, kLaneMask = 3;   // field 0 bits 22-23: lane + 1 (the same as ember::console::kAudioLane*)
     static constexpr int kDryShift = 24, kDryVolShift = 27;   // field 0 bits 24-26 dry wave + 1, 27-30 dry volume (ember::console::kAudioDry*)
@@ -211,6 +213,8 @@ public:
     // test hook (plan_MUSIC_SLIDE T8g): a voice slot as the audio thread left it; not for use while render() runs elsewhere
     const Voice& voice_for_test(int i) const { return voices_[i]; }
     const Voice& pad_voice_for_test(int i) const { return pad_voices_[i]; }
+    const Voice& soft_voice_for_test(int i) const { return soft_voices_[i]; }
+    int64_t cut_notes_for_test() const { return cut_notes_; }   // notes that a later one pushed out while they still sounded (an edge one can hear)
     bool reverb_ringing_for_test() const { return rev_ringing_; }
     bool glue_ringing_for_test() const { return glue_ringing_; }
     // the start frame (scheduler clock) the last queue() call gave its last record, -1 when it starts at the next callback; for the
@@ -223,6 +227,7 @@ public:
         std::lock_guard<std::mutex> lk(mtx_);
         for (int i = 0; i < kMaxVoices; ++i) voices_[i].active = false;
         for (int i = 0; i < kMaxPadVoices; ++i) pad_voices_[i].active = false;
+        for (int i = 0; i < kMaxSoftVoices; ++i) soft_voices_[i].active = false;
         tie_ = -1;
         pend_n_ = 0;
         cut_ = false; over_run_ = 0; fade_left_ = 0; fade_in_left_ = 0; overrun_score_ = 0.0; retried_ = false;
@@ -318,11 +323,12 @@ public:
             p.hold = (e[0] & kHold) != 0;
             p.slide = (e[0] & kSlide) != 0;
             p.pad = (e[0] & kPad) != 0;
+            p.soft = (e[0] & kSoft) != 0;
             p.mix_lane = (e[0] >> kMixLaneShift) & kMixLaneMask;
             p.glide_ms = (e[0] >> kGlideShift) & 1023;
             p.f0 = double(std::clamp(int(e[1]), 20, 20000));
             p.f1 = double(std::clamp(int(e[2]), 20, 20000));
-            p.ms = std::clamp(int(e[3]), 1, 2000);
+            p.ms = std::clamp(int(e[3]), 1, p.soft ? kSoftMaxMs : 2000);
             p.peak = std::max(0.0002, (double(vol) / 15.0) * 0.25);   // audio.js play(): the master gain follows
             p.music = (i >= music_from);
             const int ln = (e[0] >> kLaneShift) & kLaneMask;
@@ -459,6 +465,7 @@ private:
     void drop_sound_locked() {
         for (int i = 0; i < kMaxVoices; ++i) voices_[i].active = false;
         for (int i = 0; i < kMaxPadVoices; ++i) pad_voices_[i].active = false;
+        for (int i = 0; i < kMaxSoftVoices; ++i) soft_voices_[i].active = false;
         tie_ = -1;
         for (int l = 0; l < 3; ++l) { ringing_[l] = false; idle_[l] = 0; }
         rev_ringing_ = false; rev_idle_ = 0;
@@ -475,6 +482,7 @@ private:
         int ms = 100;
         bool music = false;
         bool hold = false, slide = false, pad = false;   // lead / pad flags; honoured on tonal waves only
+        bool soft = false;                  // a soft tone of the cart, any wave
         int mix_lane = 0;                   // 0 untagged, 1..4 lead/bass/arp/pad, 5 kick, 6 snare/hat
         int glide_ms = 0;
         int lane = 0;                       // 0 dry, 1..3: through that lane's filter, with the settings in fset
@@ -587,8 +595,36 @@ private:
         dst.pstep = (f1 == f0) ? 0.0f : float(3.0 * std::log2(dst.fmul));
     }
 
+    // A soft tone takes a free place of its own pool or is not begun. Noise starts somewhere else in the buffer each time, so two gusts are never the same.
+    void start_soft(const Pending& p) {
+        int slot = 0;
+        while (slot < kMaxSoftVoices && soft_voices_[slot].active && soft_voices_[slot].n < soft_voices_[slot].env.stop) ++slot;
+        if (slot == kMaxSoftVoices) return;
+        Voice& dst = soft_voices_[slot];
+        dst = Voice();
+        dst.active = true;
+        dst.wave = p.wave;
+        dst.f0 = p.f0;
+        dst.f1 = p.f1;
+        dst.env.init_soft(p.peak, p.ms, sr_);
+        dst.d = dst.env.d;
+        dst.born = ++seq_;
+        dst.sweep_end = dst.d;
+        if (p.wave == 4) {
+            dst.bq = dsp::lowpass_coeffs(std::min(p.f0 * 6.0, 12000.0), sr_);
+            dst.rate = noise_rate(p.f0);
+            dst.vri = double((seq_ * 10007u) % sh_->noise.size());
+        } else {
+            dst.fmul = (p.f1 == p.f0) ? 1.0 : std::pow(p.f1 / p.f0, 1.0 / dst.d);
+            dst.f = p.f0;
+            dst.pitch = sh_->tables.pitch(float(dst.f));
+            dst.pstep = (p.f1 == p.f0) ? 0.0f : float(3.0 * std::log2(dst.fmul));
+        }
+    }
+
     // Free slot, else the oldest music voice, else the oldest voice (web: musicFirst).
     void start_voice(const Pending& p) {
+        if (p.soft) { start_soft(p); return; }
         if (p.pad && p.wave >= 0 && p.wave <= 3) { start_pad(p); return; }
         if ((p.hold || p.slide) && p.wave >= 0 && p.wave <= 3) { start_lead(p); return; }
         int slot = -1;
@@ -605,6 +641,7 @@ private:
                 }
             }
             slot = (oldest_music >= 0) ? oldest_music : oldest_any;
+            if (voices_[slot].level > 1e-3) ++cut_notes_;
         }
         const int jl = join_lane(p, true);
         // a note that has no filter now (not ready, cut, over the lane limit) plays the tune's fallback sound, from its first sample
@@ -644,7 +681,9 @@ private:
             if (voices_[v].born < voices_[oldest_any].born) oldest_any = v;
             if (voices_[v].is_music && (oldest_music < 0 || voices_[v].born < voices_[oldest_music].born)) oldest_music = v;
         }
-        return oldest_music >= 0 ? oldest_music : oldest_any;
+        const int victim = oldest_music >= 0 ? oldest_music : oldest_any;
+        if (voices_[victim].level > 1e-3) ++cut_notes_;
+        return victim;
     }
 
     // The lead's HOLD and SLIDE records (plan_MUSIC_SLIDE 7). A SLIDE continues the held voice when it is still the same,
@@ -826,15 +865,15 @@ private:
         bool any_rev_send = false, any_music = false;
         // each voice renders its block into vx_, then adds it where its sample goes; the voices go in the old order (main, then pad), so every
         // bus sum adds the same floats in the same order as the one-frame-at-a-time loop did
-        for (int v = 0; v < kMaxVoices + kMaxPadVoices; ++v) {
-            const bool pad = v >= kMaxVoices;
-            Voice& vc = pad ? pad_voices_[v - kMaxVoices] : voices_[v];
+        for (int v = 0; v < kMaxVoices + kMaxPadVoices + kMaxSoftVoices; ++v) {
+            const bool soft = v >= kMaxVoices + kMaxPadVoices, pad = v >= kMaxVoices && !soft;
+            Voice& vc = soft ? soft_voices_[v - kMaxVoices - kMaxPadVoices] : pad ? pad_voices_[v - kMaxVoices] : voices_[v];
             if (!vc.active) continue;
             const int cnt = int(std::min<int64_t>(n, vc.env.stop - vc.n));
             if (cnt <= 0) { vc.active = false; continue; }
             voice_block(vc, vx_, cnt);
             if (cnt < n) vc.active = false;   // the voice ended inside this block (one that ends with the block is dropped by the next, as before)
-            if (!pad && vc.lane > 0 && to_bus) {
+            if (!pad && vc.lane > 0 && to_bus) {   // (a soft tone has no lane and is no music: it goes to sfx_)
                 float* b = bus_[vc.lane - 1];
                 for (int i = 0; i < cnt; ++i) b[i] += vx_[i];
                 lane_voice[vc.lane - 1] = true;
@@ -978,9 +1017,10 @@ private:
     }
 
     void mix(float* out, int from, int to) {
-        bool any = false, lane_voice = false, pad_any = false;
+        bool any = false, lane_voice = false, pad_any = false, soft_any = false;
         for (int v = 0; v < kMaxVoices; ++v) if (voices_[v].active) { any = true; if (voices_[v].lane > 0) lane_voice = true; }
         for (int v = 0; v < kMaxPadVoices; ++v) if (pad_voices_[v].active) { any = true; pad_any = true; }
+        for (int v = 0; v < kMaxSoftVoices; ++v) if (soft_voices_[v].active) soft_any = true;
         const bool mix_on = hook_ && ((rev_on_ && any) || rev_ringing_ || ((glue_on_ || duck_on_) && (any || glue_ringing_)));
         const bool lanes_on = pad_any || mix_on || (hook_ && (lane_voice || ringing_[0] || ringing_[1] || ringing_[2] || fade_left_ > 0));
         if (lanes_on) {
@@ -988,15 +1028,15 @@ private:
             return;
         }
         fade_in_left_ = 0;
-        if (!any && idle_skip_ && (!master_stage_ || comp_.idle())) {
+        if (!any && !soft_any && idle_skip_ && (!master_stage_ || comp_.idle())) {
             if (master_stage_) comp_.skip(to - from);
             return;   // out[from, to) stays +0.0f, which is what the per-sample path produces
         }
         for (int c = from; c < to; c += kChunk) {
             const int n = std::min(kChunk, to - c);
             for (int i = 0; i < n; ++i) sum_[i] = 0.0f;
-            for (int v = 0; v < kMaxVoices; ++v) {
-                Voice& vc = voices_[v];
+            for (int v = 0; v < kMaxVoices + (soft_any ? kMaxSoftVoices : 0); ++v) {
+                Voice& vc = v < kMaxVoices ? voices_[v] : soft_voices_[v - kMaxVoices];
                 if (!vc.active) continue;
                 const int cnt = int(std::min<int64_t>(n, vc.env.stop - vc.n));
                 if (cnt <= 0) { vc.active = false; continue; }
@@ -1055,11 +1095,13 @@ private:
     dsp::Compressor comp_;
     Voice voices_[kMaxVoices];
     Voice pad_voices_[kMaxPadVoices];
+    Voice soft_voices_[kMaxSoftVoices];
     Pending pend_[kMaxPending];
     int64_t last_target_ = -1;
     int pend_n_ = 0;
     int dropped_ = 0;
     uint64_t seq_ = 0;
+    int64_t cut_notes_ = 0;
     int tie_ = -1;                   // the held lead voice a SLIDE continues, and its born stamp
     uint64_t tie_born_ = 0;
     static void cpu_relax() {

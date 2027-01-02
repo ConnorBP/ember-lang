@@ -906,7 +906,7 @@ function textFitCheck(src) {
   ctl('the goal line is empty at step 4', 'MAKE A SLATE PICK||||||||||||', '|'.repeat(29), lineCheck);          // (the lines are the rows of one list: this one empty)
   ctl('the marker points at the cairn for the cave', '    if (step == 7) { return vein_cx(vein_pick()) * 256 + 128; }', '    if (step == 7) { return CX * 256 + 128; }', markerCheck);
   ctl('sand does not fall', 'fn falls(id: i64) -> bool { return id == B_SAND || id == B_ASH; }', 'fn falls(id: i64) -> bool { return false; }', sandCheck);
-  ctl('the player starts at full speed at once', 'let mut acc: i64 = full / 6;', 'let mut acc: i64 = full;', (c) => feelCheck(c).accel);
+  ctl('the player starts at full speed at once', 'let mut acc = full / 6;', 'let mut acc = full;', (c) => feelCheck(c).accel);
   ctl('the jump is too low', 'const JUMP_V: i64 = 848;', 'const JUMP_V: i64 = 700;', (c) => feelCheck(c).jump);
   ctl('there is no jump after leaving an edge', 'if (g_ground != 0) { g_coy = 6; }', 'if (g_ground != 0) { g_coy = 1; }', coyoteCheck);
   ctl('the click does not sprint', 'else if (bp(18)) {', 'else if (bp(17)) {', (c) => sprintCheck(c).starts);

@@ -23,7 +23,7 @@ const WORLD = process.env.WORLD === undefined ? null : +process.env.WORLD;
     if (!list.length) continue;
     const M = await L.openModule(MODULE);
     const s = new L.Sess(M);
-    s.start(L.instrument(process.env.CART_FILE ? fs.readFileSync(process.env.CART_FILE, 'utf8') : L.cartSource(REPO), world));
+    s.start(L.instrument(process.env.CART_FILE ? require('./cart_text.cjs').readCartFile(process.env.CART_FILE) : L.cartSource(REPO), world));
     let st = s.tick(0);
     while (st.mode === 0) st = s.tick(0);
     for (const sc of list) {

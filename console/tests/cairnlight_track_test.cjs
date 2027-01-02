@@ -618,6 +618,7 @@ async function againScene(src) {
 }
 // what one hears of a ride at full speed on the flat and of braking: the notes the game asks for (wave, from, to, ms, volume), those of the tune left out
 async function soundScene(src) {
+  src = mutate(src, ' vo_tick(); }', ' }');          // (without the sounds of the land, long_voices.ember: only the cart is heard here)
   const R = await field(src), s = R.s, Y1 = PY + 1, X0 = R.x0 + 4, Z0 = R.z0 + 6; await E(s, 433, 0);
   for (let i = 0; i < 140; i++) await E(s, 401, X0 + i, Y1, Z0, K.B_TRACK);
   const id = (await E(s, 405, X0 + 2, Y1, Z0, 1))[0]; await tele(s, X0 + 2, Y1, Z0 - 2, 90, -10); await E(s, 436, 16384, -2000); await E(s, 427, id); await run(s, 4, 0); await E(s, 407, id, 5, VMAX);

@@ -16,6 +16,11 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   LAMP, BAD, FAULT, OVER, MULTI_MAIN, MULTI_UTIL, MULTI_UTIL_OK, SHADER, VOXEL, DEAD, FROZEN, SAVER } = require('./agent_kit_lib.cjs');
 
 (async () => {
+  // KIT_TEST_PART=K/N runs the K-th of N slices of the sections that stand alone (the short queue cuts a job off after five minutes); the others are skipped
+  let secCount = 0;
+  const secTotal = (require('fs').readFileSync(__filename, 'utf8').match(/^  if \(sec\(/gm) || []).length;
+  const [partK, partN] = (process.env.KIT_TEST_PART || '').split('/').map(Number);
+  const sec = (name) => { const i = secCount++; const on = !partN || Math.floor(i * partN / secTotal) === partK - 1; if (on) console.log(name); return on; };
   const kitMod = await import(pathToFileURL(KIT).href);
   const live = await serve(SITE_DIR);
   const SITE = live.url;
@@ -286,7 +291,7 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   check(v0.code === 0 && /ember-kit \d+\.\d+\.\d+/.test(v0.out) && /can read game values/.test(v0.out) && /WebAssembly build/.test(v0.out), 'version: kit, site, engine and whether it can read values');
   const h0 = await run(KIT, ['help'], baseOpts(P));
   const u0 = await run(KIT, ['frobnicate'], baseOpts(P));
-  const u1 = await run(KIT, ['play'], baseOpts(P));
+  const u1 = await run(KIT, ['play'], baseOpts(fresh('nogame')));
   const u2 = await run(KIT, ['play', 'game', '--bogus', '1'], baseOpts(P));
   const u3 = await run(KIT, ['play', 'nosuchfile.ember'], baseOpts(P));
   check(h0.code === 0 && /node ember-kit\.mjs check/.test(h0.out) && u0.code === 2 && u1.code === 2 && u2.code === 2 && u3.code === 2, 'wrong use: help is exit 0; an unknown command, a missing game, an unknown option and a missing file are exit 2 with a plain message');
@@ -318,6 +323,15 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   const cm2 = await run(KIT, ['check', 'multi'], baseOpts(G));
   const pm2 = await run(KIT, ['play', 'multi', '--ticks', '3'], baseOpts(G));
   check(cm2.code === 0 && /2 files/.test(cm2.out) && pm2.code === 0, 'several files: the mended game compiles as 2 files and plays');
+  // a game that is over the console's limit with its indentation is joined without it (cart_bundle.js): it compiles, and a mistake is told where it is in the person's file
+  const much = (word) => { let t = ''; for (let i = 1; i <= 27; i++) t += 'fn a' + i + '(x: i64) -> i64 {\n' + '        if (x == 12345678) { return 1; }\n'.repeat(998) + '    return ' + (i === 27 ? word : 'x') + ';\n}\n'; return t; };
+  write(path.join(G, 'large', 'main.ember'), 'import "much.ember";\n@on_tick\nfn tick() {\n    cls(1); a1(2);\n}\n');
+  write(path.join(G, 'large', 'much.ember'), much('x'));
+  const cl = await run(KIT, ['check', 'large'], baseOpts(G)), largeText = much('x');
+  check(cl.code === 0 && largeText.length > 1048576, 'large: a game of ' + largeText.length + ' bytes that fits without its indentation compiles (' + cl.out.split('\n')[0] + ')');
+  write(path.join(G, 'large', 'much.ember'), much('nosuch'));
+  const cl2 = await run(KIT, ['check', 'large'], baseOpts(G));
+  check(cl2.code === 1 && /^large\/much\.ember:27026:12: undefined name 'nosuch'/m.test(cl2.out) && fs.readFileSync(path.join(G, 'large', 'much.ember'), 'utf8') === much('nosuch'), 'large: a mistake has the line and the column of the file, and the file is not touched (' + (cl2.out.split('\n')[1] || '') + ')');
   const ps = await run(KIT, ['play', 'shader.ember', '--ticks', '20', '--sheet', 'shader.png'], baseOpts(G));
   const shaderPng = pngInfo(fs.readFileSync(path.join(G, 'shader.png')));
   check(ps.code === 0 && shaderPng && shaderPng.colours >= 3, 'shader: a game with an @shader plays and draws its picture (' + (shaderPng ? shaderPng.colours : 0) + ' colours seen)');
@@ -354,8 +368,7 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   }
 
   // ============================ what the page does and the kit must do too ============================
-  console.log('-- as on the page');
-  {
+  if (sec('-- as on the page')) {
     const d = fresh('aspage');
     write(path.join(d, 'caps.ember'), `global caps0: i64 = 0;
 global caps: i64 = 0;
@@ -499,6 +512,188 @@ global sx: i64 = 0;
   const skM = await soakScenario(mutant('soakfault', 'if (g.fault) findings.push(', 'if (false) findings.push('));
   check(skM.code === 0, 'control: a soak that does not count faults passes the buggy game (the scenario notices)');
 
+  // ============================ sticks and the Plus buttons ============================
+  if (sec('-- sticks and Plus buttons: soak, play, tests')) {
+    // faults only when the left stick is pushed right AND L2 is held: a player with the classic buttons never finds it
+    const PLUS_BUG = `global a: i64[4];
+global n: i64 = 0;
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    n += 1;
+    if (stick(0, 0) > 100 && btn(12) && n > 50) { a[n % 100 + 4] = 1; }
+    cls(1); color(15); rect(n % 150, 60, 8, 8);
+}
+`;
+    const d = fresh('plus');
+    write(path.join(d, 'plus.ember'), PLUS_BUG);
+    write(path.join(d, 'classic.ember'), LAMP);
+    const auto = await run(KIT, ['soak', 'plus.ember', '--runs', '8', '--ticks', '1500', '--seed', '5'], baseOpts(d));
+    check(auto.code === 1 && /pad: Plus .*chosen from the game/.test(auto.out) && /fault at tick \d+: .*index out of range/.test(auto.out), 'soak: a game that reads a stick and L2 gets the Plus player by itself, and it finds the fault that needs both (exit 1)');
+    const pocket = await run(KIT, ['soak', 'plus.ember', '--runs', '8', '--ticks', '1500', '--seed', '5', '--pad', 'pocket'], baseOpts(d));
+    check(pocket.code === 0 && /pad: Pocket/.test(pocket.out) && /no faults/.test(pocket.out), 'control: with --pad pocket (buttons only) the same soak does not find it');
+    const classic = await run(KIT, ['soak', 'classic.ember', '--runs', '2', '--ticks', '300'], baseOpts(d));
+    check(/pad: Pocket.*chosen from the game/.test(classic.out), 'soak: a game that reads no stick and no Plus button keeps the classic player (so findings of older kits repeat as before)');
+    const m = /repeat: (node ember-kit\.mjs play plus\.ember --seed (\d+) --ticks (\d+) --keys (random:\d+:\d+:plus) --pad plus)/.exec(auto.out);
+    check(!!m, 'the soak finding prints a repeat command that names the Plus player and the Plus pad');
+    if (m) {
+      const again = await run(KIT, ['play', 'plus.ember', '--seed', m[2], '--ticks', m[3], '--keys', m[4], '--pad', 'plus'], baseOpts(d));
+      check(again.code === 1 && new RegExp('FAULT at tick ' + m[3] + ':').test(again.out), 'the printed command repeats the fault at the same tick (' + m[3] + ')');
+      const noPad = await run(KIT, ['play', 'plus.ember', '--seed', m[2], '--ticks', m[3], '--keys', m[4]], baseOpts(d));
+      check(noPad.code === 1, 'random:SEED:TICKS:plus alone also repeats (the sticks switch the pad on by themselves, as on the page)');
+    }
+    const old = await import(pathToFileURL(KIT).href);
+    const a = JSON.stringify(old.randomPlayer(5, 2000)), b = JSON.stringify(old.randomPlayer(5, 2000, { plus: false }));
+    check(a === b && old.randomPlayer(5, 2000, { plus: true }).some((f) => f.axes.some(Boolean)) && old.randomPlayer(5, 2000).every((f) => !f.axes.some(Boolean)), 'the classic random player is unchanged and uses no stick; the Plus player does');
+    const kinds = new Set();
+    for (const f of old.randomPlayer(9, 6000, { plus: true })) for (const n of ['l', 'r', 'l2', 'r2', 'l3', 'r3', 'x', 'y']) if (f.mask & (1 << old.BUTTON_BITS[n])) kinds.add(n);
+    check(kinds.size === 8, 'the Plus player presses L R L2 R2 L3 R3 X Y (' + [...kinds].join(' ') + ')');
+    write(path.join(d, 'tests', 'p.test.mjs'), `export const pad = 'plus';
+export const game = '../plus.ember';
+export const tests = {
+  'stick and L2 in a script': async (game, expect) => {
+    game.hold('ls=127/0 3'); expect(game.tick).toBe(3);
+    game.stick(-100, 20, 2); game.aim(0, -90, 2);
+    expect(game.g.capsOverride).toBe(511);
+    game.pad('pocket'); expect(game.g.capsOverride).toBe(384); game.pad('plus');
+    let said = ''; try { game.pad('huge'); } catch (e) { said = e.message; }
+    expect(said).toContain('pocket');
+    game.hold('ls=127/0+l2', 1);
+    expect(game.fault).toBeFalsy();
+    game.hold('l2', 3); game.hold('ls=127/0+l2', 40);
+    expect(game.fault.message).toContain('index out of range');
+  },
+};`);
+    const tr = await run(KIT, ['test'], baseOpts(d));
+    check(tr.code === 0 && /1 test passed/.test(tr.out), 'test: stick(), aim(), pad(), export const pad, hold("ls=127/0", n) with a number, and L2 reach the game (' + tr.out.split('\n').filter((l) => /FAIL|expected|cannot|not/.test(l)).join(' | ').slice(0, 200) + ')');
+    const bad = await run(KIT, ['play', 'plus.ember', '--pad', 'huge'], baseOpts(d));
+    check(bad.code === 2 && /"pocket".*"plus"/.test(bad.err), 'play --pad with something else says what is meant');
+  }
+
+  // ============================ a saves file in the page's format, and the regions of an endless world ============================
+  if (sec('-- saves file: the worlds file of the page, regions of an endless world')) {
+    const LAND = `// @cart.title: Tiny Land
+global seed: i64 = 777;
+global probe: i64 = 0;
+global placed: i64 = 0;
+@land
+fn make(x0: i64, z0: i64) {
+    for (let mut x: i64 = x0; x < x0 + 16; x += 1) {
+        for (let mut z: i64 = z0; z < z0 + 16; z += 1) {
+            vox_box(at(x, 0, z), at(x, 18, z), 1, -1);
+            vox_set(x, 19, z, 2);
+        }
+    }
+}
+@far
+fn look(x: i64, z: i64) -> i64 { return far(20, 2); }
+@entry
+fn boot() {
+    vox_block(1, 0, 0, 0);
+    vox_block(2, 0, 0, 0);
+    vox_block(7, 0, 0, 0);
+    vox_sky(6, 7, 0, 0);
+    vox_endless(seed);
+}
+@on_tick
+fn tick() {
+    vox_cam(3 * 256 + 128, 40 * 256, 3 * 256 + 128);
+    vox_look(0, 0, 24, 0);
+    if (btnp(4)) { vox_set(3, 20, 3, 7); placed += 1; save(0, placed); }
+    probe = vox_get(3, 20, 3);
+}
+`;
+    const d = fresh('land');
+    write(path.join(d, 'land.ember'), LAND);
+    const first = await run(KIT, ['play', 'land.ember', '--keys', 'wait 5, a 1, wait 100', '--watch', 'probe,placed', '--saves', 'world.txt'], baseOpts(d));
+    check(first.code === 0 && /probe=7 placed=1/.test(first.out), 'play --saves FILE: a block placed in an endless world is there (' + (/probe=\S+ placed=\S+/.exec(first.out) || [''])[0] + ')');
+    const text = fs.readFileSync(path.join(d, 'world.txt'), 'utf8');
+    const WF = require(path.join(REPO, 'web', 'console', 'world_file.js'));
+    const rd = WF.read(text);
+    check(rd.ok && rd.file.title === 'Tiny Land' && rd.file.regions.length >= 1 && rd.file.slots[0] === 1 && rd.file.id === 'my_tiny_land' && rd.file.origin === 'local', 'the file is a worlds file that the PAGE\'s own reader accepts: title, ' + (rd.ok ? rd.file.regions.length : 0) + ' region(s), the small slot, the cart id ' + (rd.ok ? rd.file.id : rd.error));
+    const second = await run(KIT, ['play', 'land.ember', '--keys', 'wait 40', '--watch', 'probe,placed', '--saves', 'world.txt'], baseOpts(d));
+    check(/probe=7 placed=0/.test(second.out), 'a second play with the same file: the grown world is there (the block is back at tick 40, the game\'s own counter restarted)');
+    const without = await run(KIT, ['play', 'land.ember', '--keys', 'wait 40', '--watch', 'probe,placed'], baseOpts(d));
+    check(/probe=0 placed=0/.test(without.out), 'control: the same play without --saves starts the world afresh (the block is not there)');
+    const third = await run(KIT, ['play', 'land.ember', '--keys', 'wait 40', '--watch', 'probe', '--saves', 'world.txt'], baseOpts(d));
+    const rd3 = WF.read(fs.readFileSync(path.join(d, 'world.txt'), 'utf8'));
+    check(/probe=7/.test(third.out) && rd3.ok && rd3.file.regions.length === rd.file.regions.length && rd3.file.slots[0] === 1, 'playing on and writing again keeps what the file held (regions and the small slot)');
+    // the folder form of older kits goes on working beside it
+    const olddir = await run(KIT, ['play', 'land.ember', '--keys', 'a 1, wait 3', '--saves', 'oldsaves'], baseOpts(d));
+    check(olddir.code === 0 && fs.existsSync(path.join(d, 'oldsaves', 'slots.json')), '--saves with a name that has no dot is still a folder (slots.json), as in kit 1.2');
+    // a file of the page's Saves panel (ember-pocket-saves) is read: its slots start the game
+    const SF = require(path.join(REPO, 'web', 'console', 'saves.js'));
+    fs.writeFileSync(path.join(d, 'panel.json'), JSON.stringify({ format: 'ember-pocket-saves', version: 1, saved: '2027-01-01T10:00:00.000Z', carts: [{ id: 'my_tiny_land', origin: 'local', slots: [5, 0, 0] }] }));
+    const panel = await run(KIT, ['play', 'land.ember', '--keys', 'wait 2', '--saves', 'panel.json', '--watch', 'placed'], baseOpts(d));
+    check(panel.code === 0 && !/Could not|neither/.test(panel.out + panel.err), 'a save file of the page\'s Saves panel is read too (' + (panel.err.split('\n').find((l) => /ember-kit:/.test(l)) || 'ok') + ')');
+    fs.writeFileSync(path.join(d, 'junk.txt'), 'this is not a save file');
+    const junk = await run(KIT, ['play', 'land.ember', '--keys', 'wait 2', '--saves', 'junk.txt'], baseOpts(d));
+    check(junk.code === 2 && /neither a worlds file .* nor a save file of the page/.test(junk.err) && /exported from the page/.test(junk.err), 'a file that is none of the two says so, and what to use instead (exit 2, nothing overwritten: ' + fs.readFileSync(path.join(d, 'junk.txt'), 'utf8').slice(0, 12) + ')');
+    const cut = text.slice(0, text.length - 5);
+    fs.writeFileSync(path.join(d, 'cut.txt'), cut);
+    const cutRun = await run(KIT, ['play', 'land.ember', '--keys', 'wait 2', '--saves', 'cut.txt'], baseOpts(d));
+    check(cutRun.code === 2 && /neither/.test(cutRun.err) && /cut off|not whole|END/i.test(cutRun.err), 'a worlds file that is cut off is refused whole (the page\'s reader says why)');
+    const out = await run(KIT, ['play', 'land.ember', '--keys', 'wait 2', '--saves', '../outside.txt'], baseOpts(d));
+    check(out.code === 2 && /outside the project folder|goes up with/.test(out.err), '--saves outside the project folder is refused');
+    // tests: restart keeps the world
+    write(path.join(d, 'tests', 'w.test.mjs'), `export const game = '../land.ember';
+export const tests = {
+  'the world grows and stays': async (game, expect) => {
+    game.wait(3); game.press('a'); game.wait(60);
+    expect(game.get('probe')).toBe(7);
+    await game.restart({ keepSaves: true });
+    game.wait(30);
+    expect(game.get('probe')).toBe(7);
+    expect(game.get('placed')).toBe(0);
+    await game.restart();
+    game.wait(30);
+    expect(game.get('probe')).toBe(0);
+  },
+};`);
+    const tr = await run(KIT, ['test'], baseOpts(d));
+    check(tr.code === 0 && /1 test passed/.test(tr.out), 'test: restart({ keepSaves: true }) keeps the grown world, restart() does not (' + tr.out.split('\n').filter((l) => /FAIL|expected|not/.test(l)).join(' | ').slice(0, 200) + ')');
+    const mut = mutant('regions-off', "if (typeof M._ec_reg_attach === 'function' && typeof M._ec_reg_pull === 'function') { this.regions = new RegionHost", "if (false) { this.regions = new RegionHost");
+    const trM = await run(mut, ['test'], baseOpts(d));
+    check(trM.code === 1, 'control: a kit that does not keep the regions loses the world in that test (the test notices)');
+  }
+
+  // ============================ fields of structs ============================
+  if (sec('-- get("boats[2].x"): fields of structs')) {
+    const BOATS = `struct Vec { x: i64; y: i64; }
+struct Boat { pos: Vec; hp: i32; alive: bool; cells: i64[3]; }
+global boats: Boat[4];
+global hero: Boat;
+global t: i64 = 0;
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() { t += 1; boats[2].pos.x = t * 3; boats[2].hp = 7; boats[3].cells[1] = -4; hero.pos.y = 9; hero.alive = true; cls(1); }
+`;
+    const d = fresh('structs');
+    write(path.join(d, 'boats.ember'), BOATS);
+    write(path.join(d, 'tests', 's.test.mjs'), `export const game = '../boats.ember';
+export const tests = {
+  'fields': async (game, expect) => {
+    game.wait(5);
+    expect(game.get('boats[2].pos.x')).toBe(15);
+    expect(game.get('boats[2].hp')).toBe(7);
+    expect(game.get('boats[3].cells[1]')).toBe(-4);
+    expect(game.get('hero.pos.y')).toBe(9);
+    expect(game.get('hero.alive')).toBe(1);
+    expect(game.get('boats[0].hp')).toBe(0);
+    game.wait(5);
+    expect(game.get('boats[2].pos.x')).toBe(30);
+    let said = '';
+    try { game.get('boats[2].nope'); } catch (e) { said = e.message; }
+    expect(said).toContain('no readable field');
+    let whole = '';
+    try { game.get('hero'); } catch (e) { whole = e.message; }
+    expect(whole).toContain('no readable global');
+  },
+};`);
+    const r = await run(KIT, ['test'], baseOpts(d));
+    check(r.code === 0 && /1 test passed/.test(r.out), 'test: get() reads fields of structs: boats[2].pos.x, boats[3].cells[1], hero.pos.y, hero.alive (' + r.out.split('\n').filter((l) => /FAIL|expected|not|no readable/.test(l)).join(' | ').slice(0, 260) + ')');
+    const pw = await run(KIT, ['play', 'boats.ember', '--keys', 'wait 4', '--watch', 'boats[2].pos.x,hero.pos.y'], baseOpts(d));
+    check(/boats\[2\]\.pos\.x=12 hero\.pos\.y=9/.test(pw.out), 'play --watch reads fields too (' + (/t\d+ .*/.exec(pw.out) || [''])[0] + ')');
+  }
+
   // ============================ the site and the network ============================
   console.log('-- the site misbehaving, damaged downloads, offline');
   async function startPageScenario(kit) {
@@ -630,8 +825,7 @@ global sx: i64 = 0;
   }
 
   // ============================ update ============================
-  console.log('-- update');
-  {
+  if (sec('-- update')) {
     const d = fresh('update');
     fs.copyFileSync(KIT, path.join(d, 'ember-kit.mjs'));
     const c = fresh('cache');
@@ -647,8 +841,7 @@ global sx: i64 = 0;
   }
 
   // ============================ MCP: the whole conversation ============================
-  console.log('-- the MCP conversation');
-  {
+  if (sec('-- the MCP conversation')) {
     const d = fresh('mcp');
     fs.copyFileSync(KIT, path.join(d, 'ember-kit.mjs'));
     await run(path.join(d, 'ember-kit.mjs'), ['init'], { cwd: d, cache, site: SITE });
@@ -735,8 +928,7 @@ global sx: i64 = 0;
 
 
   // ============================ live: the web app on 127.0.0.1 with the project's game ============================
-  console.log('-- live: the list of the web app\'s files');
-  {
+  if (sec('-- live: the list of the web app\'s files')) {
     const lm = JSON.parse(fs.readFileSync(path.join(SITE_DIR, 'agent', 'live_manifest.json'), 'utf8'));
     const names = Object.keys(lm.files);
     check(lm.format === 'ember-agent-live' && lm.build === (/<meta name="ember-build" content="([0-9a-f]+)"/.exec(START_PAGE.toString()) || [])[1], 'live_manifest.json names the build of the page it was made for (' + lm.build + ')');
@@ -757,8 +949,7 @@ global sx: i64 = 0;
     check(/two different versions/.test(wrongBuild) && /no script of the app/.test(noApp), 'a page of another build than its list, or a page this kit does not know, is refused with the reason');
   }
 
-  console.log('-- live: one game of one file, several files, a syntax error, a fault on a button');
-  {
+  if (sec('-- live: one game of one file, several files, a syntax error, a fault on a button')) {
     const lcache = fresh('cache-live');
     const log0 = live.log.length;
     const d = fresh('live-one');
@@ -779,9 +970,9 @@ global sx: i64 = 0;
     for (const [u, want] of other) { const r = await L.get(u); if (r.status !== want) bad.push(u + ' ' + r.status); }
     check(bad.length === 0, 'files that are not in the list (the worker, the lists, shipped games, directories, paths with ..) answer 404: ' + bad.join(', '));
     const meths = [];
-    for (const m of ['POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD', 'PATCH']) { const r = await L.get('/app.js', {}).then(() => httpRaw(L.port, { method: m, path: '/app.js', headers: { Host: '127.0.0.1:' + L.port } })); if (r.status !== 405) meths.push(m + ' ' + r.status); }
+    for (const m of ['POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD', 'PATCH']) { const r = await L.get('/app.js', {}).then(() => httpRaw(L.port, { method: m, path: '/app.js', headers: { Host: '127.0.0.1:' + L.port, cookie: L.cookie } })); if (r.status !== 405) meths.push(m + ' ' + r.status); }
     check(meths.length === 0, 'only GET (and the report): other methods answer 405');
-    const lh = await httpRaw(L.port, { path: '/', headers: { Host: 'localhost:' + L.port } });
+    const lh = await httpRaw(L.port, { path: '/', headers: { Host: 'localhost:' + L.port, cookie: L.cookie } });
     check(lh.status === 200, 'the Host localhost:PORT is as good as 127.0.0.1:PORT');
     const noTok = await L.get('/__live/state');
     check(noTok.status === 403, 'the state of the game is not given without the token');
@@ -884,8 +1075,7 @@ global sx: i64 = 0;
     check(kitMod.entryText({ 'a.ember': 'fn x() {}\n@entry\nfn boot() -> i64 { let s: string = "}"; if (true) { return 1; } return 0; }\nfn y() {}' }) === 'a.ember:@entry fn boot() -> i64 { let s: string = "\u0002"; if (true) { return 1; } return 0; }\n', 'the text of @entry ends at its own brace, whatever stands in a text');
   }
 
-  console.log('-- live: a report from the page, repeated by play');
-  {
+  if (sec('-- live: a report from the page, repeated by play')) {
     const lcache = path.join(scratch, 'cache-live-2');
     const d = fresh('live-report');
     write(path.join(d, 'game', 'main.ember'), FAULT_BTN);
@@ -952,8 +1142,186 @@ global sx: i64 = 0;
     await L.stop();
   }
 
-  console.log('-- live: buttons and sticks go in as they were recorded');
-  {
+  if (sec('-- live: the one-time address, the session kept for a restart')) {
+    const lcache = path.join(scratch, 'cache-live-2');
+    const d = fresh('live-key');
+    write(path.join(d, 'game', 'main.ember'), LIVE_COUNTER(5));
+    const L = await liveStart(KIT, d, { cache: lcache, site: SITE, keepKey: true });
+    check(/^[0-9a-f]{32}$/.test(L.key) && /one-time key/.test(L.out) && /other users of this computer cannot open the page without it/.test(L.out), 'live prints an address with a one-time key, and says what it is for');
+    const first = await L.bare('/'), assets = await L.bare('/app.js'), api = await L.bare('/__live/state');
+    check(first.status === 403 && assets.status === 403 && api.status === 403 && /ask your agent for the address again/i.test(first.body), 'without the key (or a cookie) nothing is served: not the page, not its files, not the state (403 with a way on)');
+    const ok = await L.bare('/k/' + L.key);
+    const cookie = String((ok.headers['set-cookie'] || [''])[0]).split(';')[0];
+    check(ok.status === 302 && ok.headers.location === '/' && new RegExp('^ember_live_' + L.port + '=[0-9a-f]{48}$').test(cookie), 'the key gives the browser a cookie for this port only (the name holds the port) and sends it to the page');
+    L.cookie = cookie;
+    L.token = (/<meta name="ember-live" content="([0-9a-f]+)"/.exec((await L.get('/')).body) || [])[1] || '';
+    const again = await L.bare('/k/' + L.key);
+    check(again.status === 403 && /opened before|older than/.test(again.body), 'the key is good once: the same address a second time is refused');
+    const wrong = await L.bare('/k/' + '0'.repeat(32));
+    check(wrong.status === 403 && !wrong.headers['set-cookie'], 'a key that was never given gets no cookie');
+    L.cookie = cookie;
+    const page = await L.get('/');
+    check(page.status === 200 && /ember-live/.test(page.body) && (await L.get('/app.js')).status === 200, 'with the cookie the page and its files are served (a reload needs no new key)');
+    const forged = await L.get('/', { cookie: cookie.replace(/.$/, (c) => (c === '0' ? '1' : '0')) });
+    check(forged.status === 403, 'a cookie with another value is refused');
+    const otherPort = await L.get('/', { cookie: cookie.replace('ember_live_' + L.port, 'ember_live_' + (L.port + 1)) });
+    check(otherPort.status === 403, 'the cookie of another port does not open this one');
+    const st1 = await L.state(0);
+    const token1 = L.token;
+    // the session is on disk, for the owner only
+    const sj = path.join(d, '.ember-kit', 'live.json');
+    const mode = fs.statSync(sj).mode & 0o777;
+    const saved = JSON.parse(fs.readFileSync(sj, 'utf8'));
+    check(saved.port === L.port && saved.secret === token1 && saved.v === 1 && (process.platform === 'win32' || mode === 0o600), '.ember-kit/live.json holds the port and the session, readable by the owner only (mode ' + mode.toString(8) + ')');
+    await L.stop();
+    // started again in the same folder: the same port, the same session, so the page that is open finds it
+    const L2 = await liveStart(KIT, d, { cache: lcache, site: SITE, noPort: true, keepKey: true });
+    check(L2.port === L.port && /reconnects by itself and says so/.test(L2.out), 'live started again takes the port of the last start (' + L.port + ' and ' + L2.port + ')');
+    L2.cookie = cookie;
+    const back = await L2.get('/');
+    L2.token = token1;
+    const st2 = await L2.state(0);
+    check(back.status === 200 && st2.run && st2.run !== st1.run && st2.v >= 1, 'the old page\'s cookie and token work on the new start, and the answer names a new run (the page sees that it is another start: ' + st1.run + ' then ' + st2.run + ')');
+    const newKey = await L2.bare('/k/' + L.key);
+    check(newKey.status === 403, 'the key of the last start is dead');
+    await L2.stop();
+    // --port 0 always takes a new one; a busy saved port falls back to a free one and says so
+    const net = require('net');
+    const hold = net.createServer();
+    await new Promise((r) => hold.listen(L.port, '127.0.0.1', r)).catch(() => {});
+    if (hold.listening) {
+      const L3 = await liveStart(KIT, d, { cache: lcache, site: SITE, noPort: true, keepKey: true });
+      check(L3.port !== L.port && /is taken by another program, so this is a new address/.test(L3.out), 'when the port of the last start is taken by another program, another is used and the answer says that the open page cannot find it');
+      await L3.stop();
+      hold.close();
+    } else check(true, '(the port of the last start was not free to hold on this computer: the fallback was not tried)');
+    const L4 = await liveStart(KIT, d, { cache: lcache, site: SITE });
+    check(L4.port > 0 && L4.key.length === 32, 'live --port 0 starts on a port of its own choice');
+    await L4.stop();
+    // controls: a kit without the gate serves the page to anybody; a kit that forgets a key once used lets it open twice; a kit that does not keep the session loses the old page
+    const dg = fresh('live-nogate2');
+    write(path.join(dg, 'game', 'main.ember'), LIVE_COUNTER(4));
+    const G = await liveStart(mutant('nogate', "if (!this.sessionOk(req)) { this.refuse(req); return this.reply(res, 403, 'text/plain; charset=utf-8', LIVE_NEEDS_KEY); }", ''), dg, { cache: lcache, site: SITE, keepKey: true });
+    check((await G.bare('/')).status === 200, 'control: a kit with the gate cut out serves the page to a request with no key (the check above would notice)');
+    await G.stop();
+    const dk = fresh('live-reuse');
+    write(path.join(dk, 'game', 'main.ember'), LIVE_COUNTER(3));
+    const K2 = await liveStart(mutant('keyreuse', "this.keys.delete(key);   // (spent at the first try, right or wrong)", ''), dk, { cache: lcache, site: SITE, keepKey: true });
+    await K2.bare('/k/' + K2.key);
+    check((await K2.bare('/k/' + K2.key)).status === 302, 'control: a kit that does not spend the key lets the same address open twice (the check above would notice)');
+    await K2.stop();
+    const dn = fresh('live-nosession');
+    write(path.join(dn, 'game', 'main.ember'), LIVE_COUNTER(2));
+    const nokeep = mutant('nosession', "    const saved = this.readSession();\n    if (saved) this.token = saved.secret;", "    const saved = null;");
+    const N1 = await liveStart(nokeep, dn, { cache: lcache, site: SITE, noPort: true });
+    const c1 = N1.cookie; await N1.stop();
+    const N2 = await liveStart(nokeep, dn, { cache: lcache, site: SITE, noPort: true, keepKey: true });
+    N2.cookie = c1;
+    check((await N2.get('/')).status === 403, 'control: a kit that does not keep the session does not know the old page after a restart (the check above would notice)');
+    await N2.stop();
+  }
+
+  if (sec('-- live: a hot swap in a report is played through all its versions')) {
+    const lcache = path.join(scratch, 'cache-live-2');
+    const d = fresh('live-chain');
+    const V = (step) => `// @cart.title: Steps
+global n: i64 = 0;
+global a: i64[8];
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() { n += ${step}; a[n / 10] = 1; cls(1); color(15); rect(n % 150, 60, 8, 8); }
+`;
+    write(path.join(d, 'game', 'main.ember'), V(1));
+    const L = await liveStart(KIT, d, { cache: lcache, site: SITE });
+    write(path.join(d, 'game', 'main.ember'), V(3));
+    const st = await L.next(1);
+    check(st.ok && st.good === 2, 'the second save is version 2 (' + st.good + ')');
+    const env = kitMod.makeEnv({ siteUrl: SITE });
+    // what the page would send: version 1 for 20 ticks, a hot swap to version 2, then the fault (index 8 of 8) when n reaches 80
+    const loadV = (step) => { const dd = fresh('chain-v'); write(path.join(dd, 'game', 'main.ember'), V(step)); return kitMod.loadProject(path.join(dd, 'game'), null); };
+    const g = await kitMod.Game.boot(env, loadV(1), { seed: 9, caps: 384 });
+    for (let i = 0; i < 20; i++) g.step(0, [0, 0, 0, 0], true);
+    const sw = await g.swap(loadV(3));
+    while (g.step(0, [0, 0, 0, 0], true)) { /* until it stops */ }
+    const faultTick = g.fault.tick;
+    const M = g.M;
+    const body = { v: 1, reason: 'fault', start: 1, version: 2, seed: 9, caps: 384, capsVary: false, ticks: faultTick, cut: false, runs: [[0, faultTick]], swaps: [[20, 2]], saves: new Array(64).fill(0), blobs: false, resumed: false,
+      fault: { tick: faultTick, phase: 'tick', line: M._ec_stat(11) }, fb: Buffer.from(M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 160 * 144)).toString('base64'), pal: Buffer.from(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64)).toString('base64'), plane: '', backlight: 100 };
+    check(sw.ok && faultTick === 40, 'the report to send: version 1 for 20 ticks, a swap to version 2, a fault at tick ' + faultTick);
+    const post = (o) => L.api('/__live/report', { method: 'POST', body: JSON.stringify(o), headers: { 'content-type': 'application/json' } });
+    const j = JSON.parse((await post(body)).body);
+    const rdir = path.join(d, '.ember-kit', 'out', 'live', 'report-1');
+    const sum = fs.readFileSync(path.join(rdir, 'summary.txt'), 'utf8');
+    const data = JSON.parse(fs.readFileSync(path.join(rdir, 'report.json'), 'utf8'));
+    check(j.ok && j.repeats === true && data.exact === true && data.through === true && JSON.stringify(data.versions) === '[[0,1],[20,2]]', 'the kit plays the report through both versions and gets the same fault at the same tick and the same picture (exact: ' + data.exact + ')');
+    check(/kit played all 2 versions \(1, 2\), swapping at the same ticks/.test(sum) && !/plays only the last version/.test(sum) && fs.readdirSync(path.join(rdir, 'versions')).sort().join() === 'v1,v2', 'the summary says so, and report-1/versions/ holds v1 and v2');
+    const cmd = (/repeat it:\n  node ember-kit\.mjs (play .+)/.exec(sum) || [])[1];
+    check(/--swap 20=\S*versions\/v2/.test(cmd), 'the repeat command names the swap: ' + (cmd || '').slice(0, 160));
+    const again = await run(KIT, [...cmd.split(' '), '--json'], { cwd: d, cache: lcache, site: SITE });
+    const pj = JSON.parse(again.out);
+    check(again.code === 1 && pj.fault && pj.fault.tick === faultTick, '`play` with that command faults at tick ' + (pj.fault && pj.fault.tick));
+    const noSwap = await run(KIT, [...cmd.split(' ').filter((x, i, a) => x !== '--swap' && a[i - 1] !== '--swap'), '--json'], { cwd: d, cache: lcache, site: SITE });
+    const pn = JSON.parse(noSwap.out);
+    check(pn.fault === null || pn.fault.tick !== faultTick, 'control: the first version alone (no swap) does not fault at that tick (' + (pn.fault ? pn.fault.tick : 'no fault') + ')');
+    const lastOnly = await run(KIT, ['play', path.join(rdir, 'game'), '--seed', '9', '--keys', 'wait ' + faultTick, '--ticks', String(faultTick), '--json'], { cwd: d, cache: lcache, site: SITE });
+    const pl = JSON.parse(lastOnly.out);
+    check(pl.fault && pl.fault.tick !== faultTick, 'control: the last version played alone from the start faults at another tick (' + (pl.fault && pl.fault.tick) + '), which is what the older kit did');
+    // a report that names a version the kit never issued is refused
+    const bad = await post({ ...body, start: 3 });
+    check(bad.status === 400 && /start is the version the play began with/.test(bad.body), 'a report whose start is newer than its last version is refused');
+    const noStart = { ...body }; delete noStart.start;
+    const miss = await post(noStart);
+    check(miss.status === 400 && /missing field start/.test(miss.body), 'a report without the start version is refused (the page and the kit come from one version of the kit)');
+    await L.stop();
+    const dm = fresh('live-chain-mut2');
+    write(path.join(dm, 'game', 'main.ember'), V(1));
+    const LM = await liveStart(mutant('nochain', "const through = rep.swaps.length > 0 && !gone.length && rep.swaps.length < 64;", "const through = false;"), dm, { cache: lcache, site: SITE });
+    write(path.join(dm, 'game', 'main.ember'), V(3));
+    await LM.next(1);
+    const jm = JSON.parse((await LM.api('/__live/report', { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } })).body);
+    check(jm.ok && jm.repeats === false, 'control: a kit that plays only the last version says the report does not repeat (the check above would notice)');
+    await LM.stop();
+  }
+
+  if (sec('-- live: a press and a fault right after a swap (the first, second and third tick, and a button that is already held)')) {
+    const lcache = path.join(scratch, 'cache-live-2');
+    const G = (colour, faulty) => `// @cart.title: Edge
+global n: i64 = 0;
+global a: i64[4];
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() { n += 1; ${faulty ? 'if (btn(4)) { a[n % 100 + 4] = 1; }' : ''} cls(${colour}); color(15); rect(n % 150, 60, 8, 8); }
+`;
+    const SWAP = 30;
+    const env = kitMod.makeEnv({ siteUrl: SITE });
+    const loadG = (colour, faulty) => { const dd = fresh('edge-v'); write(path.join(dd, 'game', 'main.ember'), G(colour, faulty)); return kitMod.loadProject(path.join(dd, 'game'), null); };
+    const rle = (masks) => { const r = []; for (const m of masks) { if (r.length && r[r.length - 1][0] === m) r[r.length - 1][1]++; else r.push([m, 1]); } return r; };
+    const cases = [['press in the first tick after the swap', SWAP, 5], ['press in the second tick', SWAP + 1, 5], ['press in the third tick', SWAP + 2, 5], ['button held since before the swap', SWAP - 10, 30], ['press in the last tick before the swap', SWAP - 1, 5]];
+    const late = mutant('swap-late', 'ran[at].at <= g.tick && !g.fault', 'ran[at].at < g.tick && !g.fault');
+    for (const [name, from, len, kitFile] of cases.map((c) => [...c, KIT]).concat([['CONTROL swap one tick late, press in the first tick', SWAP, 5, late]])) {
+      const d = fresh('live-edge');
+      write(path.join(d, 'game', 'main.ember'), G(1, false));
+      const L = await liveStart(kitFile, d, { cache: lcache, site: SITE });
+      write(path.join(d, 'game', 'main.ember'), G(2, true));
+      const st = await L.next(1);
+      const g = await kitMod.Game.boot(env, loadG(1, false), { seed: 5, caps: 384 });
+      const masks = [];
+      const press = (t) => (t >= from && t < from + len ? 16 : 0);
+      for (let t = 0; t < SWAP; t++) { masks.push(press(t)); g.step(press(t), [0, 0, 0, 0], true); }
+      const sw = await g.swap(loadG(2, true));
+      for (let t = SWAP; t < 200 && !g.fault; t++) { masks.push(press(t)); g.step(press(t), [0, 0, 0, 0], true); }
+      const M = g.M;
+      const truth = g.fault ? g.fault.tick : -1;
+      const body = { v: 1, reason: 'fault', start: 1, version: 2, seed: 5, caps: 384, capsVary: false, ticks: g.tick, cut: false, runs: rle(masks), swaps: [[SWAP, 2]], saves: new Array(64).fill(0), blobs: false, resumed: false,
+        fault: { tick: truth, phase: 'tick', line: M._ec_stat(11) }, fb: Buffer.from(M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 160 * 144)).toString('base64'), pal: Buffer.from(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64)).toString('base64'), plane: '', backlight: 100 };
+      const j = JSON.parse((await L.api('/__live/report', { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } })).body);
+      const data = JSON.parse(fs.readFileSync(path.join(d, '.ember-kit', 'out', 'live', 'report-1', 'report.json'), 'utf8'));
+      const same = st.ok && sw.ok && truth > 0 && j.ok && j.repeats === true && data.fault && data.fault.tick === truth && data.exact === true;
+      if (/^CONTROL/.test(name)) { check(!same, name + ': the edge check turns red (repeats ' + j.repeats + ')'); await L.stop(); continue; }
+      check(same, 'swap edge, ' + name + ': the fault at tick ' + truth + ' is repeated at the same tick (' + (data.fault && data.fault.tick) + ', repeats ' + j.repeats + ')');
+      await L.stop();
+    }
+  }
+
+  if (sec('-- live: buttons and sticks go in as they were recorded')) {
     // what the game sees of the buttons: every bit, and the left stick (whose directions the page works out itself, with a memory of its own)
     const SEE = `global sum: i64 = 0;
 global n: i64 = 0;
@@ -978,8 +1346,7 @@ global n: i64 = 0;
     check(j.repeats === true && /^exact, /.test(keys) && /bits=131072/.test(keys) && again === mine && folded !== mine, 'sticks, a gamepad\'s cross and Start with Select: `play` puts in what the page noted (the game counts the same: ' + again + '); control: without the word "exact" the buttons are worked out anew and the game counts ' + folded);
   }
 
-  console.log('-- live in MCP');
-  {
+  if (sec('-- live in MCP')) {
     const lcache = path.join(scratch, 'cache-live-2');
     const d = fresh('live-mcp');
     write(path.join(d, 'game', 'main.ember'), LIVE_COUNTER(6));
@@ -992,11 +1359,17 @@ global n: i64 = 0;
     check(none.result.isError === true && /no report has come in yet/.test(none.result.content[0].text), 'mcp: ember_live with report before any: a plain message');
     const a = await s.call(call(4, {}));
     const url = (/(http:\/\/127\.0\.0\.1:\d+\/)/.exec(a.result.content[0].text) || [])[1];
+    const addr = (/(http:\/\/127\.0\.0\.1:\d+\/k\/[0-9a-f]{32})/.exec(a.result.content[0].text) || [])[1];
     check(!a.result.isError && !!url && /does NOT see this answer: write the address to them now/.test(a.result.content[0].text), 'mcp: ember_live returns the address at once (' + url + ') and says that the person has not seen it yet');
     const b = await s.call(call(5, {}));
-    check(/already serving http:\/\/127\.0\.0\.1:\d+\//.test(b.result.content[0].text) && b.result.content[0].text.includes(url), 'mcp: a second call gives the same address');
-    const page = await httpRaw(+new URL(url).port, { headers: { Host: '127.0.0.1:' + new URL(url).port } });
-    check(page.status === 200 && /ember-live/.test(page.body), 'the address answers with the page');
+    const addr2 = (/(http:\/\/127\.0\.0\.1:\d+\/k\/[0-9a-f]{32})/.exec(b.result.content[0].text) || [])[1];
+    check(/already serving http:\/\/127\.0\.0\.1:\d+\//.test(b.result.content[0].text) && b.result.content[0].text.includes(url) && addr2 && addr2 !== addr && /new key each time/.test(b.result.content[0].text), 'mcp: a second call gives the same server with a new key');
+    const Host = '127.0.0.1:' + new URL(url).port;
+    const bare = await httpRaw(+new URL(url).port, { headers: { Host } });
+    const redeem = await httpRaw(+new URL(url).port, { path: new URL(addr).pathname, headers: { Host } });
+    const cookie = String((redeem.headers['set-cookie'] || [''])[0]).split(';')[0];
+    const page = await httpRaw(+new URL(url).port, { headers: { Host, cookie } });
+    check(bare.status === 403 && /one-time address/.test(bare.body) && redeem.status === 302 && redeem.headers.location === '/' && /HttpOnly/.test(redeem.headers['set-cookie'][0]) && /SameSite=Lax/.test(redeem.headers['set-cookie'][0]) && page.status === 200 && /ember-live/.test(page.body), 'the page opens only through the one-time address: without it 403 with the way to a new one, with it a cookie and the page');
     const bad = s.stderr;
     check(!/at .*\.mjs:\d+/.test(bad), 'mcp: nothing but protocol on stdout, no stack trace on stderr');
     await s.end();

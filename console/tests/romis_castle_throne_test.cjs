@@ -174,7 +174,7 @@ const save = (prog, extra) => TL.lib.validBlock(Object.assign({ 1: prog, 2: 4 <<
     check(g.mode === 6 && g.scene === 2, 'fight: the last strike ends in the ending scene (mode ' + g.mode + ')');
     // the budget: the same masks on the plain bundle at the real limits
     S.rawOp = true;
-    S.start(TL.lib.instrument ? fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8') : '', { seed: 1, real: true, saves: sv });
+    S.start(TL.lib.instrument ? require('./cart_text.cjs').readCart('romis_castle', REPO) : '', { seed: 1, real: true, saves: sv });
     let worst = 0, at = -1;
     for (let i = 0; i < Rn.masks.length; i++) {
       S.tick(Rn.masks[i]);

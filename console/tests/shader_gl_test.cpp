@@ -1746,7 +1746,7 @@ void glass_tests(ShaderGl& sg, const std::string& repo, const std::string& outdi
 // Cairnlight at its three view distances (64, 128 and 160 blocks), the chip against the processor, at places that are hard for a walk: the open meadow, a lookout over the
 // whole island, a lake at dusk, a night with 48 lamps, a cave, a field of dense reeds, under water (looking out, up, at a slope, down at the bed, under a raft, at dusk and at night: the program `sea`), the far teeth. The cart is the bundled one with a small driver that starts the
 // world by itself and stands the player at a place (the way tools/make_cairnlight_bench_carts.cjs does), drawn by the shaders on the processor (gl_force) and by the chip.
-struct ClScene { const char* name; int world; double x, z; double y; double dy; double yaw, pitch; int time; bool lamps; bool reeds; bool raft = false; bool mlamps = false; bool flamps = false; bool fshade = false; bool flat_far = false; bool village = false; bool glass = false; };
+struct ClScene { const char* name; int world; double x, z; double y; double dy; double yaw, pitch; int time; bool lamps; bool reeds; bool raft = false; bool mlamps = false; bool flamps = false; bool fshade = false; bool flat_far = false; bool village = false; bool glass = false; int river = 0; };
 void cairnlight_views_test(ShaderGl& sg) {
   std::string src;
   for (int i = 0; i < ec_catalog_count(); ++i)
@@ -1776,6 +1776,9 @@ void cairnlight_views_test(ShaderGl& sg) {
     {"village_night", 3, 60.5, 68.5, -1, 0, 0, -20, 31000, false, false, false, false, false, false, false, true},
     {"glass_day", 1, 60.5, 68.5, -1, 0, 0, 2, 9000, false, false, false, false, false, false, false, false, true},   // a ring of panes and ice three blocks round the eye, lamps behind it
     {"glass_night", 3, 60.5, 68.5, -1, 0, 20, 2, 31000, false, false, false, false, false, false, false, false, true},
+    {"river_day", 3, 60.5, 68.5, -1, 0, 40, -28, 9000, false, false, false, false, false, false, false, false, false, 1},          // the first river south of home, which drifts along its bed, with rings on it
+    {"river_sleet", 3, 60.5, 68.5, -1, 0, 40, -28, 9000, false, false, false, false, false, false, false, false, false, 2},        // ... and sleet, and the wake of a boat
+    {"river_night", 3, 60.5, 68.5, -1, 0, 40, -28, 31000, false, false, false, false, false, false, false, false, false, 2},
   };
   const char* only = std::getenv("CL_VIEW_ONLY");
   const int views[3] = {64, 128, 160};
@@ -1788,7 +1791,10 @@ void cairnlight_views_test(ShaderGl& sg) {
     const size_t at = t.find(gw);
     if (at != std::string::npos) t[at + gw.size()] = char('0' + sc.world);
     if (sc.flat_far) t = repl(t, "seen = h.land == 1 ? far_seen(h.farx) : vox_sunlit(h);", "seen = h.land == 1 ? 1.0 : vox_sunlit(h);", &f1);   // (the control: far land is always in the sun)
-    *good = f1 && f2 && f3 && at != std::string::npos;
+    bool f4 = true;
+    if (sc.river == 2) t = repl(t, "gl_bw = bt_on ? bt_sp as f32 * 0.00014 : 0.0;", "gl_bw = 0.9;", &f4);
+    if (sc.river == 3) t = repl(t, "let t = frame(); let bx = (ex >> 11) - 8;", "if (g_world > 0) { return; } let t = frame(); let bx = (ex >> 11) - 8;", &f4);   // (the control: nothing lives on the water)
+    *good = f1 && f2 && f3 && f4 && at != std::string::npos;
     std::string d = "\nglobal bv_t: i64 = 0;\nglobal bv_play: i64 = 0;\nglobal bv_x: i64 = 0;\nglobal bv_y: i64 = 0;\nglobal bv_z: i64 = 0;\n";
     if (sc.lamps) d += "fn bv_lamps() {\n for (let mut k: i64 = 0; k < 48; k += 1) {\n  let a: i64 = (k * 4096) / 48;\n  let r: i64 = 7 + (k % 3) * 4;\n  let x: i64 = 60 + (isin(a) * r) / 16384;\n  let z: i64 = 66 + (icos(a) * r) / 16384;\n  vox_set(x, top_cell(x, z, 46) + 1, z, B_LAMP);\n }\n}\n";
     if (sc.raft) d += "fn bv_raft() {\n let y: i64 = top_cell(92, 78, 46) + 1;\n for (let mut x: i64 = 84; x < 101; x += 1) { for (let mut z: i64 = 70; z < 87; z += 1) { vox_set(x, y, z, 9); } }\n}\n";
@@ -1804,10 +1810,12 @@ void cairnlight_views_test(ShaderGl& sg) {
     if (sc.raft) d += "  if (bv_play == 2) { bv_raft(); }\n";
     if (sc.glass) d += "  if (bv_play == 60) { bv_glass(); }\n";
     if (sc.village) d += "  if (bv_play == 2) { fi_sync(); let mut m: i64 = 0; while (m < 16 && !village_at(m & 3, m >> 2)) { m += 1; } bv_x = g_vp_x; bv_y = g_vp_y; bv_z = g_vp_z; }\n";   // (the game asks village_at for other marches later)
+    if (sc.river) d += "  if (bv_play == 2) { bv_x = march_x(0, 0) + 14; bv_z = march_z(0, 0) + 30; while (bv_z < 400 && ll_ground(bv_x, bv_z) > LL_SEA - 2) { bv_z += 1; } }\n" + std::string(sc.river == 1 ? "" : "  g_sleet = 1;\n") + "  if (bv_play % 50 == 0) { ring((bv_x + 2) * 256, (bv_z + 4) * 256, 220); ring((bv_x - 1) * 256, (bv_z + 6) * 256, 90); }\n";
     if (sc.reeds) d += "  if (bv_play >= 3 && bv_play < 33) { bv_plants(bv_play - 3); }\n";
     const int px = int(std::floor(sc.x)), pz = int(std::floor(sc.z));
     d += "  g_vy = 0; g_lag = 0; g_ground = 0;\n  g_px = " + std::to_string(int(sc.x * 256)) + "; g_pz = " + std::to_string(int(sc.z * 256)) + ";\n  g_py = " + (sc.y >= 0 ? std::to_string(int(sc.y * 256)) : "(top_cell(" + std::to_string(px) + ", " + std::to_string(pz) + ", 46) + 1 + (" + std::to_string(int(sc.dy)) + ")) * 256") + ";\n";
     if (sc.village) d += "  if (bv_play >= 2) { let t: i64 = top_cell(bv_x, bv_z - 24, 62); g_px = bv_x * 256 + 128; g_py = ((t > bv_y ? t : bv_y) + 10) * 256; g_pz = (bv_z - 24) * 256 + 128; if (bv_play < 5) { player_place(); } }\n";
+    if (sc.river) d += "  if (bv_play >= 2) { g_px = bv_x * 256 + 128; g_py = (LL_SEA + 3) * 256; g_pz = bv_z * 256 + 128; if (bv_play < 5) { player_place(); } }\n";
     d += "  g_yaw16 = " + std::to_string(int(std::lround(sc.yaw * 4096 / 360)) * 16) + "; g_pitch16 = " + std::to_string(int(std::lround(sc.pitch * 1000 / 88)) * 16) + ";\n }\n}\n";
     return t + d;
   };
@@ -1866,6 +1874,22 @@ void cairnlight_views_test(ShaderGl& sg) {
         const int a = cpu0.size() == 23040 ? compare_pics(cpu0, cpu).total : 0, b = chip0.size() == 23040 ? compare_pics(chip0, chip).total : 0;
         std::printf("CAIRNLIGHT_VIEW %-12s the far lamps change %d px on the processor, %d on the chip\n", sc.name, a, b);
         ok(a > 100 && b > 100, std::string("cairnlight view ") + sc.name + ": the lamps of the far map are seen (" + std::to_string(a) + " and " + std::to_string(b) + " px)");
+      }
+      if (sc.river) {   // rings and waves are light more than colour: both are compared. The control: the same view with nothing living on the water is another picture
+        const std::vector<uint8_t> l0 = light[0], l1 = light[1];
+        auto other = [](const std::vector<uint8_t>& c0, const std::vector<uint8_t>& m0, const std::vector<uint8_t>& c1, const std::vector<uint8_t>& m1) {
+          if (c0.size() != 23040 || c1.size() != 23040 || m0.size() != 23040 || m1.size() != 23040) return 23040;
+          int n = 0; for (size_t i = 0; i < 23040; ++i) n += c0[i] != c1[i] || m0[i] != m1[i]; return n; };
+        const int same = other(cpu, l0, chip, l1);
+        std::printf("CAIRNLIGHT_VIEW %-12s view %3d: %d px differ in colour or light\n", sc.name, views[vi], same);
+        ok(same * 1000 <= 23040 * 5, std::string("cairnlight view ") + sc.name + " " + std::to_string(views[vi]) + ": the water's light is the processor's, too (" + std::to_string(same) + " px)");
+        if (vi == 2) {
+          ClScene off = sc; off.river = 3;
+          const std::vector<uint8_t> cpu0 = one(off, vi, 0, err), m0 = light[0], chip0 = one(off, vi, 1, err);
+          const int a = cpu0.size() == 23040 ? other(cpu0, m0, cpu, l0) : 0, b = chip0.size() == 23040 ? other(chip0, light[1], chip, l1) : 0;
+          std::printf("CAIRNLIGHT_VIEW %-12s drift, rings, sleet and wake change %d px on the processor, %d on the chip\n", sc.name, a, b);
+          ok(a > 1000 && b > 1000, std::string("cairnlight view ") + sc.name + ": the life on the water is seen (a control: the comparison above can fail; " + std::to_string(a) + " and " + std::to_string(b) + " px)");
+        }
       }
       if (sc.fshade && vi == 2) {   // the control: the same view with the far land always in the sun is another picture
         ClScene off = sc; off.flat_far = true;

@@ -35,7 +35,7 @@ function eq(a, b, what) {
 }
 function section(name) { console.log('-- ' + name); }
 const readWeb = (f) => fs.readFileSync(path.join(WEB, f), 'utf8');
-const readCart = (f) => fs.readFileSync(path.join(CARTS, f), 'utf8');
+const readCart = (f) => require('./cart_text.cjs').readCartFile(path.join(CARTS, f));
 
 // ---- 1. Static-gate & compatibility invariants ------------------------------------------------------------------
 section('static gates');

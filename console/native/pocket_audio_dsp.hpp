@@ -419,6 +419,18 @@ struct Envelope {
         stop = int64_t(std::ceil((hold ? hold_end + rel_n : d) - 1e-9));
         if (stop < 1) stop = 1;
     }
+    // A soft tone (voice(wave + 8, vol)): up in a straight line over the first 40%, down to nothing over the rest. No edge anywhere.
+    bool soft = false;
+    void init_soft(double peak_, int ms, int sample_rate) {
+        peak = peak_;
+        ext = true;
+        soft = true;
+        d = std::max(0.001, ms / 1000.0) * sample_rate;
+        h = d;
+        lin_n = 0.4 * d;
+        stop = int64_t(std::ceil(d - 1e-9));
+        if (stop < 1) stop = 1;
+    }
     void init_pad(double peak_, int ms, int sample_rate) {
         peak = peak_;
         ext = true;
@@ -435,6 +447,7 @@ struct Envelope {
     }
     double next_ext(int64_t t) const {
         const double x = double(t);
+        if (soft) return x < lin_n ? peak * x / lin_n : (x < d ? peak * (d - x) / (d - lin_n) : 0.0);
         if (x < lin_n) return from + (peak - from) * x / lin_n;
         if (hold) {
             if (x < hold_end) return peak;

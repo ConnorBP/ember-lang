@@ -4,6 +4,7 @@
 (function () {
   'use strict';
   var EP = typeof window !== 'undefined' ? (window.EP = window.EP || {}) : {};
+  var Bundle = typeof module === 'object' && module && module.exports ? require('./cart_bundle.js') : EP.CartBundle;
 
   var OFFICIAL_PUBKEY_HEX = '2ed6aa1a25f9c56eac83ff62da85bc542d291921929f669b0768525bedd31a56';
   var MAX_SOURCE_BYTES = 1048576;
@@ -250,6 +251,7 @@
     if (typeof src !== 'string') return null;
     var body = src.charCodeAt(0) === 0xfeff ? src.slice(1) : src;
     if (!body.length || body.length > MAX_SOURCE_BYTES) return null;
+    body = Bundle.unslim(body);                          // the lines go in again as their author wrote them (the header line would change what the slim text says of itself)
     var nl = body.indexOf('\r\n') >= 0 ? '\r\n' : '\n';
     return remixHeader(meta) + nl + body;
   }

@@ -55,14 +55,15 @@ const cache = path.join(run, 'cache');
 
 // ---- the kit's `live`, as a person's agent would run it ----
 function kitEnv(base = BASE) { return { ...process.env, EMBER_KIT_CACHE: cache, EMBER_SITE: base }; }
+const addr = new Map();   // the address of each kit with its one-time key, until a browser has used it (later the cookie is enough, as for a person)
 /** Starts `live` in a project folder; resolves when it has said its address. Its own stderr is kept (one line for each compile, each report, each refusal). */
 async function live(dir, args = [], base = BASE) {
   const p = spawn(process.execPath, [KIT, 'live', 'game', ...(args.includes('--port') ? [] : ['--port', '0']), ...args], { cwd: dir, env: kitEnv(base), stdio: ['ignore', 'pipe', 'pipe'] });
-  const L = { p, out: '', err: '', url: '', closed: false };
+  const L = { p, out: '', err: '', url: '', address: '', closed: false };
   p.stdout.on('data', (d) => { L.out += d; });
   p.stderr.on('data', (d) => { L.err += d; });
   p.on('close', () => { L.closed = true; });
-  for (let i = 0; i < 1200 && !L.closed; i++) { const m = /live: (http:\/\/127\.0\.0\.1:\d+\/)/.exec(L.out); if (m) { L.url = m[1]; break; } await sleep(50); }
+  for (let i = 0; i < 1200 && !L.closed; i++) { const m = /live: (http:\/\/127\.0\.0\.1:\d+\/)(k\/[0-9a-f]{32})?/.exec(L.out); if (m) { L.url = m[1]; L.address = m[1] + (m[2] || ''); addr.set(L.url, L.address); break; } await sleep(50); }
   L.compiled = () => [...L.err.matchAll(/live: version (\d+) compiled/g)].map((m) => +m[1]);
   L.stop = async () => { if (!L.closed) { p.kill('SIGINT'); for (let i = 0; i < 200 && !L.closed; i++) await sleep(50); } return L.closed; };
   return L;
@@ -142,7 +143,9 @@ async function open(url, w = 1280, h = 900, mobile = false) {
   await B.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: mobile ? 2 : 1, mobile });
   await B.send('Page.resetNavigationHistory');
   const from = B.events.length;
-  await B.nav(url);
+  const go = addr.get(url) || url;
+  addr.delete(url);
+  await B.nav(go);
   const ok = await wait('window.EP && EP.App && EP.App.state.loaded && document.getElementById("liveBar") && EP.App.M._ec_stat(0) > 5', 90000);
   return { ok, from };
 }
@@ -182,10 +185,12 @@ if (only('basic')) {
   const own = 'http://127.0.0.1:' + new URL(LB.url).port + '/';
   const outside = urls.filter((u) => !u.startsWith(own) && !/^(data|blob):/.test(u));
   const names = urls.filter((u) => u.startsWith(own)).map((u) => decodeURIComponent(new URL(u).pathname.slice(1)));
-  const unlisted = names.filter((n) => n !== '' && !listed.has(n) && !/^__live\/(state|report)$/.test(n));
+  const unlisted = names.filter((n) => n !== '' && !listed.has(n) && !/^__live\/(state|report)$/.test(n) && !/^k\/[0-9a-f]{32}$/.test(n));
   check(urls.length > 20 && outside.length === 0, 'every request of the page (' + urls.length + ') goes to the live address; none to another one (' + outside.slice(0, 3).join(' ') + ')');
   check(unlisted.length === 0 && !names.some((n) => /^api\//.test(n)), 'and each is a file of the list or the kit\'s own two paths: no Market, no score server, no sign-in (' + unlisted.slice(0, 3).join(' ') + ')');
   check(!/live: (refused|a request failed)/.test(LB.err), 'the kit refused no request of the page');
+  const bare = await fetch(LB.url);
+  check(bare.status === 403 && /one-time address/.test(await bare.text()), 'a request with no cookie (another program on this computer) gets 403 and the way to a new address, though the page itself was let in with the key');
   const bad = wrongSince(o.from);
   check(bad.length === 0, 'the browser has nothing to say against the page\'s Content-Security-Policy, and no error (' + bad.slice(0, 2).join(' ') + ')');
   const hdr = JSON.parse(await ev('(async function () { var r = await fetch("/", { cache: "no-store" }); return JSON.stringify({ csp: r.headers.get("content-security-policy"), nosniff: r.headers.get("x-content-type-options"), corp: r.headers.get("cross-origin-resource-policy"), xfo: r.headers.get("x-frame-options"), cors: r.headers.get("access-control-allow-origin") }); })()'));
@@ -205,7 +210,7 @@ if (only('basic')) {
 
 // ================================================================ link ================================================================
 if (only('link')) {
-  const other = 'http://other-site.example:' + PORT + '/other-site.html', here = LB.url;
+  const other = 'http://other-site.example:' + PORT + '/other-site.html', here = LB.url, keyed = addr.get(here) || here;   // (the person's agent gives a link with the key: a click on it in another web site is what this tests)
   const there = async () => { await B.nav(other); return wait('document.title === "other"'); };
   check(await there(), 'a page of another web site is open (' + other + ')');
   const tried = JSON.parse(await ev(`(async function () { var o = {}, U = ${JSON.stringify(here)};
@@ -217,7 +222,8 @@ if (only('link')) {
     return JSON.stringify(o); })()`));
   check(Object.values(tried).every((x) => x === 'refused'), 'it reads nothing of the live page: fetch, script, image, frame, a report of its own (' + JSON.stringify(tried) + ')');
   const known = new Set((await tabs()).map((t) => t.id));
-  await ev('window.opened = window.open(' + JSON.stringify(here) + '); 1');
+  addr.delete(here);
+  await ev('window.opened = window.open(' + JSON.stringify(keyed) + '); 1');
   const t = await waitFor(async () => (await tabs()).find((x) => !known.has(x.id) && x.type === 'page' && x.url.startsWith(here)));
   const T2 = t ? await attach(t) : null;
   const runs = T2 && await waitFor(() => T2.ev('!!(window.EP && EP.App && document.getElementById("liveBar"))'));
@@ -225,7 +231,7 @@ if (only('link')) {
   check(!!runs && !!cutOff && (await T2.ev('window.opener === null')), 'window.open brings the page to the person; the opener holds a closed window, and the page has no opener');
   if (t) await fetch('http://127.0.0.1:' + DBG + '/json/close/' + t.id);
   await ev('document.getElementById("l").href = ' + JSON.stringify(here) + '; document.getElementById("l").click(); 1');
-  check(await wait('window.EP && EP.App && EP.App.state.loaded && EP.App.M._ec_stat(0) > 5 && location.href === ' + JSON.stringify(here)), 'a click on a link there opens the game');
+  check(await wait('window.EP && EP.App && EP.App.state.loaded && EP.App.M._ec_stat(0) > 5 && location.href === ' + JSON.stringify(here)), 'a click on a link there opens the game (the key of the first link gave the cookie, the later links need none)');
   await there();
   await ev('location.href = ' + JSON.stringify(here + '?embed=1') + '; 1');
   check(await wait('/another web site are refused/.test(document.body.innerText)'), 'a link with a query of its own making is refused');
@@ -239,13 +245,21 @@ if (only('swap')) {
   await B.key('a', 80);
   const b0 = await waitFor(async () => { const b = +(await watch('best')); return b >= 10 ? b : 0; });
   check(n0 > 60 && b0 === 10, 'the game ran and saved (n ' + n0 + ', best ' + b0 + ')');
+  // a reload of the live page: the small saves of the game are kept by the browser at this address
+  check(await waitFor(() => ev('Object.keys(localStorage).some(function (k) { return /saves:#link$/.test(k); })')), 'the small saves of the live game are in the browser\'s storage (not in memory only)');
+  await open(LB.url);
+  const bAfterReload = await waitFor(async () => { const b = +(await watch('best')); return b >= 10 ? b : 0; });
+  check(bAfterReload === 10, 'after a reload of the page the game finds its save (best ' + bAfterReload + ')');
+  const bootsReload = +(await watch('boots'));   // (every open of the page has started the game again, and the save of that count stayed: it is more than 1 now)
+  const n0b = await waitFor(async () => { const n = +(await watch('n')); return n > 60 ? n : 0; });
   const before = LB.compiled().length;
   put(dirBasic, 'main.ember', COUNTER(2, true));
   const swapped = await wait('/New: version \\d+/.test(document.getElementById("liveBar").textContent)');
   await waitFor(async () => (+(await watch('more')) === 5 ? 1 : 0));   // (the new version has played a tick)
   const n1 = +(await watch('n')), b1 = +(await watch('best')), more = +(await watch('more'));
   check(swapped && LB.compiled().length === before + 1, 'a save makes the page swap to the new version (the kit compiled exactly one: ' + LB.compiled().join(',') + ')');
-  check(n1 >= n0 && b1 === 10 && more === 5 && +(await watch('boots')) === 1, 'the state was kept by the engine\'s hot swap: n went on (' + n0 + ' to ' + n1 + '), best stayed ' + b1 + ', the new global is there (' + more + ')');
+  const bootsNow = +(await watch('boots'));
+  check(n1 >= n0b && b1 === 10 && more === 5 && bootsNow === bootsReload && bootsReload > 1, 'the state was kept by the engine\'s hot swap: n went on, the game was not started again by the swap (boots ' + bootsReload + ', kept from earlier opens of the page) (' + n0b + ' to ' + n1 + '), best stayed ' + b1 + ', the new global is there (' + more + '), boots ' + bootsNow);
   check(/go on where you were/.test(await bar()), 'and the page says so');
   // the other mode: the game starts again at the swap, the saves stay
   const L2 = await live(dirBasic, ['--restart']);
@@ -302,12 +316,20 @@ if (only('outage')) {
   check(await waitFor(async () => (await bar()) === said), 'the connection is back (a computer that slept): the line says again what it said before, by itself');
   await L.stop();
   check(await wait('/has stopped/.test(document.getElementById("liveBar").textContent)'), 'the kit ends: the page says so (' + (await bar()).slice(0, 60) + ')');
-  const L2 = await live(dir, ['--port', new URL(L.url).port]);
-  await open(L2.url);
+  // started again in the same folder on the same port (the session is kept in .ember-kit/live.json): the page that is open finds it by itself
+  const port = new URL(L.url).port;
+  const L2 = await live(dir, ['--port', port]);
+  check(await wait('/started again and this page found it/.test(document.getElementById("liveBar").textContent)'), 'the kit is started again in the same folder on the same port: the open page finds it by itself and says so (' + (await bar()).slice(0, 90) + ')');
+  const g0 = await frame(), g1 = await waitFor(async () => { const f = await frame(); return f > 0 && f !== g0 ? f : 0; });
+  check(!!g1 && !/refused|does not know/.test(await bar()), 'and the game runs (it started again from its first tick; the saves stay)');
   L2.p.kill('SIGKILL');
   await waitFor(() => L2.closed);
-  const L3 = await live(dir, ['--port', new URL(L.url).port]);
-  check(await wait('/was started anew/.test(document.getElementById("liveBar").textContent)'), 'started again on the same port: the old page says to reload (' + (await bar()).slice(0, 60) + ')');
+  // another folder on the same port: another session. The page cannot be taken over by it
+  const dir2 = proj('outage2'); put(dir2, 'main.ember', COUNTER(3));
+  const L3 = await live(dir2, ['--port', port]);
+  check(await wait('/does not know this page any more/.test(document.getElementById("liveBar").textContent)'), 'another kit (another folder, another session) on that port: the page says that it does not know it, and what to do (' + (await bar()).slice(0, 80) + ')');
+  const raw = await fetch(L3.url);
+  check(raw.status === 403 && /one-time address/.test(await raw.text()), 'and a request without cookie to that kit gets 403 with the way to a new address');
   await L3.stop();
 }
 if (LB && !only('button') && !only('multi')) await LB.stop();
@@ -396,7 +418,7 @@ if (only('swapfault')) {
   };
   const now = await go('swapfault', BASE), before = await go('swapfault-control', 'http://127.0.0.1:' + srv2.address().port + '/');
   check(now.after && now.after.pageFault && now.after.pageFault.tick === now.after.ticks && now.after.ticks > now.at && now.after.version === 2 && now.after.swaps === 1, 'a fault after a save has swapped the game: the report has its tick (' + (now.after && now.after.pageFault && now.after.pageFault.tick) + ', swapped at about ' + now.at + ') and the version that ran (' + (now.after && now.after.version) + ')');
-  check(now.after && now.after.repeats && /changed 1 time while it ran/.test(now.after.notes.join()), 'it repeats here (the swap changed one colour) and the report still says that the game was changed');
+  check(now.after && now.after.repeats && now.after.through === true && now.after.versions.length === 2 && now.after.versions[0][1] === 1 && now.after.versions[1][1] === 2 && now.after.exact === true, 'it repeats here (the swap changed one colour): the kit plays the report through both versions and the replay is exact');
   check(before.after && !(before.after.pageFault && before.after.pageFault.tick === before.after.ticks), 'control: with the repair cut out the tick is wrong (' + JSON.stringify(before.after && before.after.pageFault) + ' of ' + (before.after && before.after.ticks) + ')');
   check(now.plain && now.plain.repeats === true && now.plain.pictureSame === true, 'a picture drawn by a graphics chip (' + (now.chip ? 'it is here' : 'NOT here: this browser has none') + '): the report has the whole picture and repeats');
   if (before.chip) check(before.plain && before.plain.pictureSame === false, 'control: with the repair cut out the picture has holes and the report does not repeat');

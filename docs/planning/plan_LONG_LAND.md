@@ -315,7 +315,10 @@ Like block numbers, the kind of a thing lies in region files for ever. Nobody pi
 | kinds of things (1 to 255) | 10 boat, 11 cart, 12 sled, 13 wagon; 20 load; 30 crate (16 slots of 16 bits in its four words: the number of the thing in bits 0 to 7, how many in bits 8 to 14; bit 15 of the first slot is the mark M of 6.5b; changed with `thing_set`), 31 lit thing (`a` 1 hearth, 2 rushlight, 3 lamp, 4 kiln, bit 15 M; `b` the hour it goes out, 0 for a lamp and a cold kiln; `c` a kiln's work: what, how many << 8, ready at << 16; `d` 0), 32 crop (`a` 1 ashroot, 2 cellarcap, 3 rimekale; `b` the hour it is ripe), 33 bundle (up to four things; `d` the part 0 to 3, or 4 to 7 in every second turn: a bundle that was changed is set anew beside the old one before that goes; 12 stacks in the other three words, bit 15 of `a` M), 34 pot set down, 35 sign; 40 a place's mark "done" (a cache that was opened; in the stop of an old line: its cart was put there), 41 light door (not used: a door's nine blocks are its state), 42 the part of a keeper's room was taken (in its desk); 50 goods on belts: a tray, its block the corner of a piece of 16 x 16 and its y the number of the tray; eight goods, two in a word, 30 bits each (what 8, how many 6, bit 14 a loose block of sand, x 4, z 4, y 7); 51 pull or plate state, 52 lift, 53 a spout (marks its block), 54 what a belt gave a kiln and it has not used yet (the words of a crate); 60 star crater, 61 lost Wick |
 | models of `vox_model` (8) | 0 boat, 1 cart and wagon (the tub; built), 2 load, 3 sled, 4 lift platform, 5 kite, 6 the dark spot under a boat on land, 7 a Wick (made anew for each one in each picture, so the poses need no more numbers; whoever draws many kinds of small boxes does the same with 7; the track's falling piece, the cart's lamp and the rider's hands do, and the stone and the sun of a light door, the page and the part on a desk) |
 | bodies (48) | 0 you; 1 to 4 boats; 5 sled; 6, 7 free; 8 to 15 falling blocks; 16 to 23 heaps; 24 to 39 creatures; 40 to 47 Wicks. Carts and loads have no body |
-| sprites (64) | 0 to 48 are the game's today; 52 sparks; 53, 54 the smokes (the fallback without a chip); 55 the pot in the hands; 58 to 60 DIGGER and birds; 49 to 51 the fog of a mouth, thin to thick; 56, 57 a drop and its splash; 61 to 63 free (the Wicks are bodies of boxes) |
+| kinds of creatures (`c_k`, in no save) | 1 to 9 the islands' (the head of `creatures.ember`); 10 FLICK, 11 PIPER, 12 SLEEK, 13 DIGGER, 14 SIMMER, 15 GLEED (`long_wild.ember`). They take the same 16 places and bodies and count among the eight peaceful ones; drawn as boxes with model 7, so sprite 58 (DIGGER) is free again |
+| hints (bits of `g_hint_seen`) | 0 to 43 (`hints.ember`), 56 to 61 the six creatures (`long_wild.ember`; a save is read with 62 bits for them, `0x3FFFFFFF` in `save.ember`); 44 to 55 for whoever comes next |
+| names of the lands' tunes | meads, wood, marsh, crags, white, dunes, steam, cinder, each with the section night |
+| sprites (64) | 0 to 48 are the game's today; 52 sparks; 53, 54 the smokes (the fallback without a chip); 55 the pot in the hands; 59, 60 birds (58 is free again: the DIGGER is a body of boxes); 49 to 51 the fog of a mouth, thin to thick; 56, 57 a drop and its splash; 61 to 63 free (the Wicks are bodies of boxes) |
 | pictures of blocks (160) | 62 are free in all: 122 to 159, then 69 to 92. Wave 1 takes 12. By wave at most: 2: 6, 3: 12, 4: 12, 5: 14, 6: 6. A package says how many it took. **Belts took 7:** 80 to 86. Read off the running game (2027-01-01), free are now 87 to 89, 99, 100, 102, 103, 106 to 120, 137 and 159: 24. **Wave 2 took 10**, not 6: keg 134, 135, blaze 136, bell 138, hood 139, robe 140, grey cloth 141, boat 90 to 92; so 40 are left for the 44 that waves 3 to 6 may take (track and cart took 12 of them: 142 to 153; the caves 5: 154, 155 and 158 the three colours a door's sun warms through, 156 shine moss, 157 the door's stone): reuse (a box of a body shows only the corner of a picture) or raise the table |
 | tags of the save's sections (four letters) | FRAC (the 1/256 parts of the places in the header, ll-game), FIRE (its bits: 0 to 2 the village's stage, 3 burning, 4 the gift is taken, 5 to 11 where the crate stands: whoever writes one leaves the others), POTS, BOAT, KEGS (lit kegs, blazes, columns of sand that still pour), FOLK, SLAG, ORDR, TRAK, BELT (what the belts have in work: twelve words an entry, 5.5), CORD, GLID, GREA, STRG, WILD, STOR (the entries of the lists the header has no room for, and where bundles lie) |
 | shape numbers of `vox_block` | 32, 33, 36 to 43 (section 5.8); 21 to 31, 34, 35, 44 to 63 free |
@@ -486,6 +489,90 @@ As built (2026-12-28, `ll-glass`; the first plan was the trial's form f, commit 
 - **The far map's third and fourth byte:** how much of the sun reaches a far cell (0 to 255), and a lamp standing there. A village at night 300 blocks away is a handful of sparks, and a reason to walk there.
 - **Weather:** mist thickens the haze first and turns its hue only from the third of seven steps (else brown earth goes olive); the shadows of drifting clouds; light in the air (2.5), its strength by "how little sky does the eye's cell see" and by the first and last hour.
 
+### 5.9 Water that lives (as built, `ll-water`, 2027-01-01)
+
+**What the player gets.** A river drifts along its bed, a block a second, with bits of foam on it, round every bend; a lake, a pond and the sea keep their waves, and where a river opens into a lake nobody sees where the one begins. Rings spread where somebody comes into the water or wades in it, where a heap or a block of sand falls in, where the blades of the oars dip, and all over the water while sleet falls. The boat one rows draws two arms of short waves from its bow and stirred water behind its stern; they bend when it turns. A boat in which nobody rows goes with the river, 0.4 blocks a second. The game's half is `long_drift.ember`, the shader's `gpu_water.ember`; their heads first.
+
+- **Which way a river runs.** A river lies on the border of two marches, and all water has one level: the land gives no downhill. The rule is now: **the march whose fire stands farther east is on the river's left.** So rivers run from the cold north to the hot south on the whole, and because that puts all marches in one order there is no meeting of rivers at which all of them end or all of them begin. The way is that of the border, bent as the rule of the land bends it (`ll_two_cell`): followed from the middle of a river, 99.6 of 100 steps over 300 blocks lie on water. It hangs on the seed and the place alone, so it is the same for everybody. Nothing of the land was changed: no pin moved.
+- **How a pixel knows it.** The run is worked out at places 8 blocks apart, 16 x 16 of them round the player, a byte each (`gl_wat`); the shader goes between four of them. Every place has its cell for ever, so nothing moves in the picture when the player does, and the run fades from 32 to 48 blocks before the eye, where no ripple is seen any more.
+- **How water drifts along a bend without being torn.** A pattern that is pushed along a changing direction is stretched without end. So each pixel looks upstream, farther and farther, for five seconds, and then begins anew somewhere else across the river. Round that moment the ripples lie down there: a calm band that runs over the water, as rivers have them. Where the run is 0 it is the still water's picture, to the pixel: that is why there is no seam at a lake. (The first version let two such looks fade into each other. It cost the handheld 1.7 ms a picture along a river and looked no better.)
+- **Rings** are six numbers of the shader (`gl_r0` to `gl_r5`: where, how wide by now, how high) inside one box round all of them (`gl_box`), which is asked first. The game looks at six of the console's 48 bodies a tick (you, creatures, Wicks, heaps, falling sand) and asks only: is it in the water, was it before, has it moved. Sleet's rings are not entries: two nets of cells, askew to each other and to the land, a drop somewhere in each, somewhere else each time. They come with the word SLEET and not for somebody under a roof. Rings, sleet and wake all stand behind one question (`gl_live`, and nearer than 17 blocks): a lake on which nothing happens pays for that question only.
+- **The wake** is four numbers: how strong, the heading (two) and how the boat's way bends.
+- **Brooks** (`B_RUN`) keep their streaks. The foam bits of a river have the same colour, so a ditch that leaves a river goes on from it.
+- **Without a graphics chip** the picture of the processor shows water as it always did. The boat drifts all the same: the game never asks the picture. PLAIN light has no drift in the picture, rings and wake only.
+- **The sun's shadow is asked in one place** for the land and for the water (`seen` in `land`), and for the water only where the sun's path can lie on it (the look mirrored in flat water, within 45 degrees of the sun). The picture is the same to the pixel in 160 pictures (shore, plank bridge, a tower in the water, boat; mornings and evenings), and the same water with no shadow asked differs in all four places.
+- **Costs.** The longest text of `land` went from 38,513 to 43,019 bytes, from 4,585 to 5,428 steps of 20,000; **the dearest pixel by count from 5,687 to 6,597 steps of 8,000**. Units a tick, counted with the first version: in the base with belts 124,810 to 128,600 in the middle, 174,079 to 177,168 at most; rowing down a river 102,435 to 106,318 and 129,633 to 146,985. On the handheld (2027-01-01, milliseconds of the chip a picture, old and new water in turn on the same way, in one visit):
+
+| | the water before | the living water |
+|---|---|---|
+| a lake from its bank | 16.79 | 15.40 |
+| a lake from a tower | 22.11 | 21.09 |
+| along a river | 17.37 | 16.01 |
+| rowing | 14.63 | 14.60 |
+
+  So it costs nothing; what it needs was saved at the ground under the water (asked from below and only near by) and at the sun's shadow. The tower stays over the 16.6 ms of a 60th of a second, as it was. Sleet close over the water was not measured with this version.
+- **Measure how long the chip builds a program with ONE program a start, twice, never from a saved one.** A cart that held four to six versions of `land` side by side built them one after another, and one or two of them took 20 to 29 s: the very same text 6.2 s in one visit and 20.7 s in the next. Built alone, every version takes 5.6 to 6.5 s. The time said nothing about the text.
+- **Tests:** `cairnlight_water_life_test.cjs` (eight sections, each with a control), a river with random runs in `cairnlight_water_seam_test.cjs`, three river views in `shader_gl_test` (chip against processor, and the same water with nothing living on it as the control).
+- **Left out:** heaps do not drift (they sink, as before); a boat nobody sits in stays where it is; drops in the air belong to the weather package; the near bank is still not mirrored.
+
+### 5.10 What one hears, and who lives there (wave 5, `ll-voices`, as built 2027-01-01)
+
+`long_voices.ember` (sound) and `long_wild.ember` (creatures), each file's head first. Files for an ear: `node tools/cairnlight_voices.cjs --render BIN --out DIR`.
+
+**The tunes.** One for each land, all of the same seven notes (Rime and Cinderlands one note apart), each begun on another of them, so that every border fits without a modulation:
+
+| Land | Tune | Tonic and mode | Beats a minute | How it goes |
+|---|---|---|---|---|
+| Meadows | meads | D mixolydian | 112 | an open road: pulse lead, a filtered bass that walks |
+| Emberwood | wood | A dorian | 128 | quick feet: saw lead, bass in eighths |
+| Low Fens | marsh | E minor | 90 | wide, sliding notes, an arpeggio that drips |
+| The Teeth | crags | C lydian | 128 | a march in fourths and fifths |
+| The Rime | white | A minor | 90 | high and glassy, much room |
+| Pale Sands | dunes | B phrygian | 112 | round one note, a drum played with the hands |
+| The Kettles | steam | G major | 128 | short notes that hop |
+| Cinderlands | cinder | E phrygian | 150 | low saw, bass in eighths, the fullest drums |
+
+- **Over a border:** after three seconds in another land the lanes sink step by step to two fifths (1.4 s), the next tune begins where a bar ends, and the lanes rise (1.7 s). A step over the border and back changes nothing. Nothing ever starts over.
+- **By night and under the ground** the same tune sleeps from the very step it is at: no drums, no arpeggio, long bass notes, a pad, slower, and its melody one round in three. By day the melody rests one round in four. The drums go down with the sun.
+- The title and the islands keep their tunes, note for note.
+
+**The places.** Wind by land and height (and in a gale), muffled under a roof, none in a cave; water that laps when some is near; and seldom one of three sounds of the land: a bird, a beak on a trunk, something that croaks, a stone that falls, ice that
+cracks and sings, a dune that hums, a pool that boils, ground that crackles. Caves drip and hum, a village that is awake hammers and talks. The brook and the mouths of the caves, which ticked before, go the same way now.
+- **The rule:** every sound of a place goes through `vo_say`, and what sounds at one time is never louder together than 9 of the 15 a single note may have. Steps, tools, blows and the other packages' sounds do not go through it.
+- **Soft tones** are new in the console for this: `voice(8 + wave, vol)` swells and fades over its whole length, up to ten seconds, in a pool of four of its own. Every note before began within 3 ms, and wind made of such notes ticks.
+- No sound asks the game's dice, so nothing one hears changes what happens.
+
+**The creatures.** Meadows have the TUFT, the Low Fens the STILT. New, a whole group at a time, harmless, in no save:
+
+| | Land | What it does | What it is good for |
+|---|---|---|---|
+| FLICK | Emberwood | a tail like a flame; runs up the next trunk when one comes, looks down | drops the resin it carries, once |
+| PIPER | the Teeth | stands on a rock and calls in the tune's notes, the next one answers a tone higher | three short calls: a cold one within 24 blocks, and all are in their holes |
+| SLEEK | the Rime | four in a row; the first finds the way down and slides, the others follow | shows the way down |
+| DIGGER | Pale Sands | dives, a wave runs through the sand, it comes up elsewhere | throws up KINDLING where no wood grows, at most once in 30 s |
+| SIMMER | the Kettles | lies on a pool, fills with steam, rises four blocks with a low whistle, sinks back | where it lies the water is warm |
+| GLEED | Cinderlands | a stone by day; at dusk four get up and walk in a file | its glow lights the ground |
+
+**Costs.**
+
+| | before | after |
+|---|---|---|
+| Units of a tick, the middle of 40 s, by day [PC]: Meadows, Emberwood, Fens, Teeth | 151,500, 134,100, 127,500, 144,100 | 143,700, 132,400, 118,900, 144,000 |
+| Rime, Pale Sands, Kettles, Cinderlands | 126,700, 127,600, 148,100, 125,700 | 129,100, 124,700, 146,100, 125,300 |
+| the same by night | 127,100 to 157,500 | 8,900 less to 4,100 more; in the Rime 12,700 more, where a RIMER came in one of the two runs and not in the other (without it 3,900 less) |
+| the sounds and the tune alone | | 900 |
+| a block of sound, nanoseconds a sample [PC, the handheld's filter quality] | Ridge Run's four tunes 334 to 415, in the mean 366 | the six lands with a filtered bass 337 to 367, Rime 83, Kettles 56, in the mean 282; of it the sounds of the land about 10 |
+| the game's text, bytes | 948,571 | 960,152 |
+
+- A tick is cheaper although there is more to see: the loops over the creatures held the drawing, the aiming and the thinking of all kinds in their bodies, and a loop is paid for whole in each of its sixteen rounds. They call functions now, and how far a creature is from you is worked out once a tick.
+- The text is paid for by the islands' files: one space a level and no type where it says itself (the same program).
+- **Loudness** (the files of the tool, volume 7): by day -22 to -25 LUFS, by night -28 to -29.5; the sounds of a land alone 10 to 17 dB under its music. No note is ever pushed out by another.
+- **On the handheld:** not measured yet; the bench folder is ready (sound thread of each land beside Ridge Run's tune, tick old and new).
+
+**Tests:** `cairnlight_voices_test.cjs` (in the web gate, two processes): everything asked for at once, each land's own sounds and no neighbour's, the border at a bar line and a step over it and back, night and cave, the pause menu, the same game with and without sounds, each creature's work, the save, the units; a control for nearly every one. `pocket_audio_test` and `audio_test.cjs` hold the soft tones, native and web.
+
+**Left out:** the jets of the Kettles and the towers' own voices; a tune of its own for a village; creatures that are afraid of each other; names of the creatures on the screen beyond the one hint each.
+
 ---
 
 ## 6. Budgets
@@ -545,14 +632,14 @@ No tick over 8 ms in a tour, none over 16.7 with a chain of twelve kegs.
 
 **Measured with waves one and two and the textures at a distance joined (2026-12-28): 55,355 bytes and 2,659 steps.** The text has no `#line` lines any more (about 5,500 bytes, the table still counts them). With glass and running water joined, too (the same day): **58,236 bytes and 3,950 steps**; the driver no longer gets the notes that explain the text (4,900 bytes), so mist and mirror (+ 3,200) come to about 61,500. If a package would pass 63,000, the writer first learns to leave out functions nobody calls: 14,000 to 20,000 bytes a program [D]. `sea` has 27,000 bytes of room.
 
-**Since 2027-01-01 (`feat/ll-shader-room`) the writer does that, and leaves out spaces, brackets and digits that change nothing:** the longest text of `land` has 38,500 of 65,536 bytes (65,036 before) and is the same program to the driver (`plan_GPU_SHADERS.md` 10.15). Text is no longer what stops a package; the steps (4,585 of 20,000) and the milliseconds of a picture are.
+**Since 2027-01-01 (`feat/ll-shader-room`) the writer does that, and leaves out spaces, brackets and digits that change nothing:** the longest text of `land` has 38,500 of 65,536 bytes (65,036 before) and is the same program to the driver (`plan_GPU_SHADERS.md` 10.15). Text is no longer what stops a package; the steps (4,585 of 20,000) and the milliseconds of a picture are. With the living water (5.9): 43,019 bytes, 5,428 steps, and 6,597 of the 8,000 steps one pixel may take.
 
 ### 6.5 The save
 
 | | |
 |---|---|
 | the game's own block, slot 3 of the four of 128 KB (0 to 2 are the islands and the Builder) | 8 KB header, 32 KB fires (4,096), 8 KB for the systems' sections: 48 KB |
-| the cart's text (limit 1,048,576 bytes, comments included) | 405 KB today. The first two new files are 28 KB; 26 more of up to 600 lines follow: **+ 400 to 600 KB, about 800 to 1,000 KB at the end [W]**. An earlier "+ 150" had no ground. Every package gives the bundle's size before and after; a wave may add 120 KB; at 900 KB the main session decides before the next wave (the bundler leaves comments out, or the limit is raised: a change of the console and the Market). Reached by wave 4 and decided on 2027-01-01: the mark goes to 980,000 bytes; after the belts the bundler leaves the indentation out (about 65,000 bytes) and the editor indents again when it shows the files; the console's limit stays |
+| the cart's text (limit 1,048,576 bytes, comments included) | 405 KB today. The first two new files are 28 KB; 26 more of up to 600 lines follow: **+ 400 to 600 KB, about 800 to 1,000 KB at the end [W]**. An earlier "+ 150" had no ground. Every package gives the bundle's size before and after; a wave may add 120 KB; at 900 KB the main session decides before the next wave (the bundler leaves comments out, or the limit is raised: a change of the console and the Market). Reached by wave 4 and decided on 2027-01-01: the mark goes to 980,000 bytes; after the belts the bundler leaves the indentation out (about 65,000 bytes) and the editor indents again when it shows the files; the console's limit stays. **Built on 2027-01-01 (`feat/bundle-slim`): 923,616 bytes are 858,821** (`web/console/README.md`, "Slim bundles"). What counts, for the mark and for the console, is the slim text; the page sends the game with its indentation until that is over the limit and slim from then on, by itself |
 | compiling the cart at its start | grows with the text, so about 2.5 times today's at the end [W]; not measured. Each wave measures title-to-picture on the handheld; the limit is 0.4 s over wave 0 for wave 1 and 1.5 s at the end |
 | a place in the header | `put32` holds a place in 1/256 block only to 8.4 million blocks. In version 4 every place of the Long Land is two words (the block and the part of it); tested at 100 million blocks |
 | regions: ordinary play / building without a pause | about 10 / 180 KB an hour [W / D] |
@@ -581,7 +668,7 @@ A section of the save is: tag, length in words, words. An unknown tag is skipped
 **Older programs.** A world is marked (the hundred in its number, 4.9) in the list of worlds before the first of its stores is a thing of the land. The game with the list of worlds then shows it in red, `THIS LAND NEEDS A NEWER GAME`, does not play it and never writes its block. (The pieces round the title it may store again, with the same things in them: their clock has gone on.) The game from before the list knows no such number and plays HOME on from slot 3: it reads the satchel right, takes one's crates for caches (they give a few goods once), and leaves the things it does not know asleep. Where the block still held an entry when the old game took over, what that game takes out of it is there twice afterwards (the land holds it, too); this is accepted as it is. When the new game comes back, what was put into a crate meanwhile lies in it with what was there before, and what was in a crate it broke lies there as a bundle.
 
 **Costs (units a tick, without the picture; a base with 100 crates, 60 lamps, 60 seedlings in the window against the same base with the lists full):** day 123,538 before, 123,405 now (the middle), 148,037 and 153,241 (1 in 100); night 129,151 and 128,918. An empty floor: 123,314 and 123,016. Nothing a tick asks grows with the crates: hearths have a short list of their own, lights and crops are looked at when the next one is due (four a tick at most), and `thing_near` passes other kinds without a look (console). The dearest tick of all random play: 590,000 of 2,000,000. On the handheld (2027-01-01, old and new in turn, the middle of a tick, `romi_work/stores/bench`, before the repairs of the same day): a walk through the base 3.85 to 4.32 ms, with a save every 4 seconds 4.2 to 4.35, with the base asleep and awake every 9 seconds 4.6 to 4.75; a later start shows the first picture after 2.28 s (2.2 before); the last pictures are the same.
-**The text:** 897,950 bytes before, 923,616 after. The stores took about 32,000; the lists' doubled code, the tables of uses, sources, hardness and tools in a shorter form and one function for the sections of a save gave back 7,000. `cairnlight_folk_test` holds it under 980,000 (decided on 2027-01-01, 6.5). After the belts the bundler leaves the indentation out and the editor indents again when it shows the files.
+**The text:** 897,950 bytes before, 923,616 after. The stores took about 32,000; the lists' doubled code, the tables of uses, sources, hardness and tools in a shorter form and one function for the sections of a save gave back 7,000. `cairnlight_folk_test` holds it under 980,000 (decided on 2027-01-01, 6.5). Since `feat/bundle-slim` the bundler leaves the indentation out (858,821 bytes for the same game) and the editor shows the files with it.
 
 **Tests:** `cairnlight_stores_test.cjs` (in the web gate), with the game of the day before as a file beside it. It plays at NORMAL and HARSH, where the world goes on behind an open crate (at QUIET, as at first, it could not see what happens there). Crates stay open for up to 150 seconds; one falls with a crate open; writes of the land fail once and for minutes, the block is refused, both; the battery dies at every moment at which something has reached the store (124 moments in eight plans); a region is damaged; a bundle crosses the border of two regions. Random play in three places far apart: forty runs of 16 rounds on the final text, 12,396 actions, 480 kills (many aimed at the moment in which a region is stored and the block is not), 356 deaths and 238 more with a crate open, 837 crates left open for up to 70 seconds, 92 blasts, 258 times to the title and back, 80 closings, 403 rounds in which writes fail; every item was counted after each round: none lost, none doubled. Every section has controls: a game that is wrong in one line must fail (23 of them, among them the three faults the review found could be put in unseen: a kiln's work and heaps saved under the wrong numbers, the last stacks of a bundle forgotten).
 
@@ -669,9 +756,10 @@ fn ll_load_save(a: u8[], at: i64, end: i64)
 | 4 | `ll-stores` (built 2027-01-01) | crates, lamps, crops, bundles as things; the satchel's numbers move; `vox_icon` by number; regions written only with the block | `long_stores`, `use`, `things`, `survive`, `year`, `save` | 7 |
 | 4 | `ll-fast` | send only what changed (the far map's part is in wave 2) | the planner and the hosts' upload | 6 |
 | 5 | `ll-belts` (built 2027-01-01) | belts, spouts, the speed of a sliding picture | `long_belts`, `long_stores` | 7 |
+| 5 | `ll-water` (built 2027-01-01) | rivers that drift, rings, the wake (5.9) | `long_drift`, `gpu_water` | 6 |
 | 5 | `ll-cords` | cords, plates, pulls, bells, lift, dusk eye | `long_cords` | 7 |
 | 5 | `ll-air` | mist, cloud shadows, light in the air | the picture | 8 |
-| 5 | `ll-voices` | sounds, tunes and creatures of each land | `audio`, `creatures`, `long_voices` | 7 |
+| 5 | `ll-voices` (built 2027-01-01, 5.10) | sounds, tunes and creatures of each land | `audio`, `creatures`, `long_voices`, `long_wild` | 7 |
 | 6 | `ll-great` | the long nights, stage 4, the feast, the gifts | `long_fires`, `long_folk`, `cairns` | 7 |
 | 6 | `ll-glide` | sled, kite | `long_glide` | 6 |
 | 6 | `ll-string` | the page of fires, falling stars, birds, jets, eight small places (rule 3) | `long_map`, `long_land`, `menu` | 7 |

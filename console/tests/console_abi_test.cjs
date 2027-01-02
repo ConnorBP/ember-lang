@@ -193,7 +193,7 @@ async function main() {
   function audio() { const p = M._ec_audio_ptr() >> 2, n = M._ec_audio_count(); return M.HEAP32.slice(p, p + n * 5); }
   // plan_MUSIC_SLIDE 5.1 / T12: bits 0-2 are the wave (0..4); the sequencer's lead records may carry slide flags (bits 3-21), a cart's tone/beep never do
   const FLAG_MASK = ~7 & 0x7fffffff;   // bits 22-23 are the filter lane (lane + 1) of a filtered lane, bits 24-30 the fallback sound of a filtered bass
-  function waveOk(w, isMusic) { return (w & 7) <= 4 && w >= 0 && (isMusic ? (w & ~(7 | FLAG_MASK)) === 0 : (w & ~7) === 0); }
+  function waveOk(w, isMusic) { return (w & 7) <= 4 && w >= 0 && (isMusic ? (w & ~(7 | FLAG_MASK)) === 0 : (w & ~(7 | 256)) === 0); }      // (256: a soft tone of the cart)
   function cartSource(i) { return CT.cartSource(M, i, repo); }   // a lazy module holds the launcher's text only: the others are read from console/carts
   function cartName(i) { return M.UTF8ToString(M._ec_cart_name_ptr(i), M._ec_cart_name_len(i)); }
   function saves() { const p = M._ec_saves() >> 2; return M.HEAP32.slice(p, p + M._ec_save_count()); }

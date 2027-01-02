@@ -9,6 +9,7 @@
 import "long_light.ember";
 import "long_glass.ember";
 import "gpu_water.ember";
+import "long_drift.ember";
 import "gpu_track.ember";
 // the walk's hit as this cart reads it: the default Hit and `farx`, for a cell of the far map its sun byte (bits 0..7) and a lamp bit (bit 8); `panes`: how many blocks of glass or ice the look went through (0 to 3),
 // `pane`: the first one's word (its block 0..6, side 7..9, texel 12..17, an outer edge 21, the texel's colour 22..25, near 26, top row 27, diagonal 28..29; the hit's place and a miss's `out` are what lies behind it, bent)
@@ -134,6 +135,7 @@ fn gl_tick_setup(ex: i64, ey: i64, ez: i64) {
     gl_hue_fill();
     gl_tone_fill();
     water_tick(ex >> 8, ez >> 8);
+    drift_tick(ex, ez);          // the rivers' run, the rings, the wake (long_drift.ember)
     lm_frame(ex, ey, ez);   // the lamps that move (long_light.ember): the choice of this frame
     gl_reach = gl_reach_now();
     gl_fog_setup();
@@ -390,6 +392,10 @@ fn land(x: f32, y: f32) -> i64 {
     // far land: a lamp stands in the cell (the far map's fourth byte): at night a spark, amber at full strength, through the haze
     let farlamp: bool = h.land == 1 && (h.farx & 256) != 0 && gl_day < 0.5 && far_spark(h);
     let pool: bool = !farlamp && (h.id == B_WATER || h.id == B_RUN);
+    // the sun or the moon: only where nothing stands in its way (the map of the shadows, vox_sunlit; far land has its own, the far map's third byte). Water asks where the path of the sun can lie on it
+    let facing: f32 = min(dot(n, gl_beam) * 1.7, 1.0);
+    let mut seen: f32 = 0.0;
+    if (pool ? gl_sun.y > 0.0 && dot(vec3(d.x, 0.0 - d.y, d.z), gl_shine) > 0.7 : facing > 0.02 && gl_beams > 0.0) { seen = h.land == 1 ? far_seen(h.farx) : vox_sunlit(h); }
     let mut lamp: f32 = 0.0;
     if (lp > 0.0) {
         let flick: f32 = plain ? 1.0 : 1.0 + 0.035 * sin(t * 7.3 + (((h.x + hx) * 3 + (h.z + hz) * 5) & 1023) as f32 * 1.7) + 0.02 * sin(t * 13.1 + ((h.y * 7 + h.x + hx) & 1023) as f32);
@@ -424,13 +430,16 @@ fn land(x: f32, y: f32) -> i64 {
             if (h.land == 0 && gl_solid(h.x, h.y, h.z + ov) > 0.5) { e = min(e, ev); }
             if (run > 0) { e = e * 2.0; }          // (a brook has narrow foam)
             if (e > 0.5 && h.land == 0 && eu < 0.45 && ev < 0.45 && h.far < 26.0 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
-            // how much water lies below the hit, along the ray bent downward by the water (water_floor). The waves pull the place about, so the edge of the shallows is bent and broken by
+            // how much water lies below the hit, along the ray bent downward by the water (bed_at): the look three blocks deep comes first, and where it finds water it is deep and nothing more is asked. The light of the
+            // shallows fades out with the distance and is not asked for beyond. The waves pull the place about, so the edge of the shallows is bent and broken by
             // them and never the straight border of a block. Nobody asks where the water is all sky. PLAIN reads nothing: the half cell next to land is the shallow step, the rest deep
             let mut fl: i64 = plain && e < 0.5 ? 3456 : 0;
             let kk: f32 = 0.75 / max(0.0 - d.y, 0.08);
             let sx: f32 = clamp(d.x * kk, 0.0 - 1.5, 1.5) + w.sway * 0.8;
             let sz: f32 = clamp(d.z * kk, 0.0 - 1.5, 1.5) + w.sway * 0.6;
-            if (!plain && h.land == 0 && tone < 0.62) { fl = water_floor(h.at, h.y, sx, sz); }
+            if (!plain && h.land == 0 && tone < 0.62 && h.far < 24.0 && bed_at(h.at.x + sx * 2.5, h.y - 2, h.at.z + sz * 2.5) != 0) {
+                let i = bed_at(h.at.x + sx * 0.5, h.y, h.at.z + sz * 0.5); fl = (bed_at(h.at.x + sx * 1.5, h.y - 1, h.at.z + sz * 1.5) != 0 ? 1792 : 896) + (i != 0 ? 1024 + i : 0);
+            }
             let bed: i64 = fl & 127;
             // one noise for two things: it cuts the foam into two flat steps, and close by it lets the ground show through in patches that lie still on it
             let mut ns: f32 = 0.5;
@@ -441,7 +450,7 @@ fn land(x: f32, y: f32) -> i64 {
                 b = min(bw * 1.7, 1.0) * (foam > 0.45 ? 1.0 : 0.85);
             } else {
                 // the depth only tints the water, TIDE, lighter where it is shallow: the waves run through every step of it
-                b = bw * (0.72 + 0.2 * gl_day + (fl >> 7) as f32 * 0.01 * clamp(3.4 - h.far * 0.03, 0.0, 1.0));
+                b = bw * (0.72 + 0.2 * gl_day + (fl >> 7) as f32 * 0.01 * clamp((24.0 - h.far) * 0.1250, 0.0, 1.0));
                 let mut showed: bool = false;
                 if (!plain && h.land == 0 && h.far < 18.0 && fl != 0 && tone < 0.62) {
                     let wd: f32 = h.at.y - h.y as f32;
@@ -497,10 +506,6 @@ fn land(x: f32, y: f32) -> i64 {
             // the lantern you carry (in the Long Land it is the first of the lamps that move)
             let lan: f32 = g_world == 3 ? 0.0 : max(1.0 - h.far / gl_lantern, 0.0);
             let carried: f32 = lan * lan * 0.5 * (0.35 + 0.65 * (1.0 - gl_day)) * (0.55 + 0.45 * face);
-            // the sun or the moon: only where nothing stands in its way (the map of the shadows, vox_sunlit)
-            let mut seen: f32 = 0.0;
-            let facing: f32 = min(dot(n, gl_beam) * 1.7, 1.0);
-            if (facing > 0.02 && gl_beams > 0.0) { seen = h.land == 1 ? far_seen(h.farx) : vox_sunlit(h); }   // far land has its own map (the far map's third byte)
             let sun: f32 = facing * seen * gl_beams * (0.55 + 0.45 * ao);
             // and a little fill in the day's shade (a shaded face is never black)
             let fill: f32 = 0.10 * gl_day * clamp(sk * 2.0, 0.0, 1.0);
@@ -542,12 +547,12 @@ fn land(x: f32, y: f32) -> i64 {
             }
             // running water has streaks of its own (gl_streak); foam on the open sea; the path of the sun or the moon; a lamp's light on the crests near it
             if (run > 15 && s * 3.6 > 2.2) { if (s * 3.6 > 2.55) { col = C_MIST; } b = b * 1.2; }
-            if (crest > 1.5) { col = C_FROST; b = 0.25 + fb * 0.0075; }
+            if (crest > 1.5) { col = crest > 1.8 ? C_FROST : C_MIST; b = 0.25 + fb * 0.0075; }
             let shine: f32 = dot(sd, gl_shine);
             if (shine > 0.995 || (shine > 0.976 && gl_dusk > 0.2)) {
                 // Gate the sun path with the existing sun shadow map (hills, cliffs, overhangs); leave the moon path untouched.
                 // vox_sun clamps low-sun slope to 0.4, so very distant low hills beyond 2.5x height remain unshadowed without a per-pixel raymarch.
-                let svis: f32 = gl_sun.y > 0.0 ? (h.land == 1 ? far_seen(h.farx) : vox_sunlit(h)) : 1.0;
+                let svis: f32 = gl_sun.y > 0.0 ? seen : 1.0;
                 if (svis > 0.0) {
                     if (shine > 0.995) { if (svis > 0.5) { col = C_FROST; } b = mix(b, 1.0, svis); }
                     else { if (svis > 0.5) { col = C_SAND; } b = mix(b, 0.95, svis); }

@@ -19,7 +19,7 @@ const CB = require(path.join(BOTS, 'cobwarden_bot.cjs'));
 const { L, R, U, D, A, B } = lib;
 const WANT = process.env.ROMI_UC || (['rooms', 'pot', 'hatch', 'boss', 'walk'].includes(process.env.ROMI_HUB_PART) ? process.env.ROMI_HUB_PART : 'default');      // CI passes the part of a name 'undercroft:walk' as ROMI_HUB_PART
 const want = (k) => WANT === 'all' || WANT === k || (WANT === 'default' && k !== 'walk');
-const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8');
+const bundle = require('./cart_text.cjs').readCart('romis_castle', REPO);
 const INSTR = lib.instrument(bundle);
 const EXITS = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle', 'hub_rooms.ember'), 'utf8').match(/const HUB_EXITS: i64\[\d+\] = \[([\s\S]*?)\];/)[1].replace(/\/\/.*$/gm, '').split(',').map((x) => x.trim()).filter((x) => x).map(Number);
 const BUDGET = 28000;

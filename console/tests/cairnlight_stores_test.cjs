@@ -37,7 +37,7 @@ const SKIP = (process.env.STORES_SKIP || '').split(',').filter(Boolean), asked =
 const want = (n) => { asked.add(n); return (ONLY.length === 0 || ONLY.includes(n)) && !SKIP.includes(n); };
 let LEVEL = 1;          // NORMAL: the world goes on behind an open satchel (0 QUIET: it stops there, and a test that only plays so sees none of what may happen behind a crate; 2 HARSH)
 const turn = () => new Promise((r) => setImmediate(r));
-const CART = process.env.CART ? fs.readFileSync(process.env.CART, 'utf8') : L.cartSource(REPO);          // (CART: another bundle, for a look at a changed game)
+const CART = process.env.CART ? require('./cart_text.cjs').readCartFile(process.env.CART) : L.cartSource(REPO);          // (CART: another bundle, for a look at a changed game)
 const K = {};
 for (const m of CART.matchAll(/\bconst ([A-Z][A-Z0-9_]*): i64 = (-?\d+);/g)) K[m[1]] = +m[2];
 const mutate = (src, from, to) => { const n = src.split(from).length - 1; if (n !== 1) throw new Error('control: "' + from.slice(0, 70) + '" occurs ' + n + ' times'); return src.replace(from, to); };
@@ -394,7 +394,7 @@ async function openSection() {
     await press(s, BTN.B, 5); await go(s, bx, FLOOR + 1, bz); await settle(s); const c = await countHere(s); host.drv.unbind(); return { ok: open >= 0 && at[0] === -1 && at[2] === 6 && c[K.I_TIN] === 50 && c[K.I_RESIN] === 50 && c[K.I_SILK] === 20, c, at };
   };
   for (const [later, way] of QUICK ? [[4200, 'put']] : [[60, 'put'], [4200, 'put'], [4200, 'take']]) { const q = await fall(CART, later, way); check(q.ok, 'who falls with a crate open wakes with the satchel alone, ' + Math.round(later / 60) + ' seconds later, too (' + show(q.c, ids) + ', ' + JSON.stringify(q.at) + ')'); }
-  { const q = await fall(mutate(mutate(CART, '    g_bag_crate = 0 - 1; g_bag_lift = 0 - 1;\n    g_mode = M_DEAD;', '    g_mode = M_DEAD;'), '    if (g_mode != M_BAG) { g_bag_crate = 0 - 1; }', '    '), 60, 'put'); control(!q.ok, 'a fall that leaves the crate open (' + JSON.stringify(q.at) + ')'); }
+  { const q = await fall(mutate(mutate(CART, '    g_bag_crate = -1; g_bag_lift = -1;\n    g_mode = M_DEAD;', '    g_mode = M_DEAD;'), '    if (g_mode != M_BAG) { g_bag_crate = 0 - 1; }', '    '), 60, 'put'); control(!q.ok, 'a fall that leaves the crate open (' + JSON.stringify(q.at) + ')'); }
   // a keg takes the crate one looks into: the crate closes, what was in it lies there
   { LEVEL = 1; const g = await fresh(); const { s, host, bx, bz } = g; await give(s, 23, K.B_CRATE, 1); await put(s, K.B_CRATE, bx + 5, bz + 5); await give(s, 23, 0, 0); await give(s, 0, K.I_TIN, 50); await give(s, 1, K.I_RESIN, 50); await cmd(s, 6, 0);
     await cmd(s, 612, bx + 5, FLOOR + 1, bz + 5); await run(s, 10, 0); await press(s, BTN.Y, 3); await cmd(s, 610, bx + 6, FLOOR + 1, bz + 5); await run(s, 2, 0); const at = await cmd(s, 627); await press(s, 1, 3); await press(s, BTN.Y, 3); await cmd(s, 617); await settle(s); const c = await countHere(s);

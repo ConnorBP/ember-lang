@@ -22,6 +22,7 @@ Your cart can play sound in two independent ways:
 | Triangle | `2` | warm bass, soft chimes, clockwork melodies |
 | Sawtooth | `3` | gritty synth lead, alarms, engine rumble |
 | Noise | `4` | drums, explosions, footsteps, water splashes |
+| the same, soft | `8`..`12` | wave + 8: swells and fades over its whole length, up to 10 s: wind, water, a far call ([Ember Pocket](00-ember-pocket.md), section 7) |
 
 ```ember
 fn sfx_pickup() {
@@ -307,6 +308,11 @@ chords 0
   only call `tune_*()`, `music_section()`, or `music_tempo()` when state actually changes.
 - **Use `music_section(..., 1)` for gameplay transitions.** Switching sections on bar boundaries keeps the
   beat locked when moving between calm exploration, stormy zones, and boss arenas.
+- **One tune for each region, and nobody hears a cut.** Let the tunes share their notes (a major scale begun on another of
+  its notes is another mode). At a border lower the lanes with `music_lane` a step at a time, `music_queue` the next tune,
+  which begins at a bar line, and raise the lanes again. The volumes of the lanes stay when a queued tune begins; `music()`
+  would put them back and start at once. A section without drums is the same tune at night: `music_section(name, 0)` goes
+  over to it from the step one is at (`console/carts/cairnlight/long_voices.ember` does all of it).
 - **Use the Web IDE Music panel** to audition piano rolls, test `vary` and section switches live, re-roll
   individual unlocked lanes, transpose/re-target mood onto existing rolls, and insert clean `@tune` blocks.
 - **Slide the lead instead of stepping it.** In the Music panel pick the **Slide** tool (key `4`), click the note you

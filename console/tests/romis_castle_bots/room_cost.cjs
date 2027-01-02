@@ -6,7 +6,7 @@ const repo = path.resolve(process.argv[2] || '.');
 const BOTS = path.join(repo, 'console/tests/romis_castle_bots');
 const lib = require(path.join(BOTS, 'lib.cjs')), HM = require(path.join(BOTS, 'hub_model.cjs'));
 const cart = HM.loadCart(repo);
-const INSTR = lib.instrument(fs.readFileSync(process.env.ROMI_BUNDLE || path.join(repo, 'console/carts/romis_castle.ember'), 'utf8'));
+const INSTR = lib.instrument(require('../cart_text.cjs').readCartFile(process.env.ROMI_BUNDLE || path.join(repo, 'console/carts/romis_castle.ember')));
 const solid = (k) => k === 1 || k === 2 || k === 3 || k === 8 || k === 20;
 function spot(name) {
   const kinds = cart.rooms[name].kinds, at = (x, y) => (x < 0 || x > 19 || y < 0 || y > 15 ? 1 : kinds[y * 20 + x]);

@@ -1932,8 +1932,8 @@ Asked for: "improve the water on top some more, it's a little too uniform with a
 - [x] Water in a cave shows no sky.
 - [x] `cairnlight_water_top_test` and `cairnlight_water_seam_test`, each claim with a control that must fail; the page that compares the chip with the processor draws the sea by day and toward the low sun.
 - [ ] A look from a tower over a wide lake stays at 52 to 57 pictures a second on the handheld, as before this change.
-- [ ] The river does not drift along its bed: every water's waves run the same way. (Investigated 2026-12-31: Long Land carved rivers are flat symmetric `B_WATER` with no orientation in worldgen or `vox_run`; dynamic `B_RUN` brooks already scroll downstream via `gl_streak`. Needs a continuous flow-vector field in worldgen/shader.)
-- [ ] Rings where something happens: rain, a thing that falls in, the wake of a boat.
+- [x] The river drifts along its bed (2027-01-01, see "Cairnlight: water that lives").
+- [x] Rings where something happens: sleet, a thing that falls in, wading, the oars; the wake of a boat (2027-01-01, see "Cairnlight: water that lives").
 - [ ] The near bank is not mirrored in the water (tried in a draft; it reads the world four times more where the ground is not seen).
 - [x] The path of the sun lies on the water also where a hill hides the sun. (Gated water sun ribbon with existing `vox_sunlit`/`far_seen` shadow lookup in `console/carts/cairnlight/gpu.ember`: dusk hill `726 -> 0` light px, afternoon hill `442 -> 40`, open sea/moon diff `0`; covered by `cairnlight_sun_hill_test.cjs`.)
 
@@ -2120,8 +2120,36 @@ What the player gets, how it is kept safe, costs and older programs: `docs/plann
 - [x] The test was blind: it played at QUIET only, where the world stops behind an open crate, and it never let a write fail. It plays at NORMAL and HARSH now, leaves crates open for minutes, falls with one open, lets writes of the land and of the block fail, once and for a while, and lets the battery die at every moment at which something has reached the store.
 - [ ] 64 things on 16 x 16 blocks of ground is the console's limit, all kinds together. A store three crates high and as wide as a piece reaches it (the game says so, and a few steps on it goes). If it is met in play: 128 a piece is a new format of the region file (`kThingsPiece`, `console_vox_region.cpp`), and a lamp could do without a thing.
 - [x] Decided (2027-01-01): `cairnlight_folk_test` holds the text of the game under 980,000 bytes (it is 923,616; the console takes 1,048,576).
-- [ ] After the belts of wave 5: the bundler leaves the indentation out (about 65,000 bytes), and the editor indents again when it shows the files.
+- [x] The bundler leaves the indentation out (64,795 bytes), and the editor shows the files with it: "Slim bundles", below.
 - [ ] The marks that lead to bundles know the last 32 places. Nobody has had more.
+
+## Agent kit round 3 (2027-01-01, `feat/agent-kit-3`, kit 1.3.0)
+What the user gets, as built: `docs/planning/plan_AGENT_KIT.md`, round 3.
+- [x] Soak plays and test scripts use the sticks and the Plus buttons (`--pad auto|pocket|plus`, `random:S:T:plus`, `stick`/`aim`/`pad` in tests).
+- [x] `get('boats[2].x')`: fields of structs and elements of lists read by `ec_watch` (`console/core/console_runtime.cpp`, `watch_walk`).
+- [x] Endless worlds in the kit: region saves kept between two plays, `--saves FILE` in the page's worlds format (the old folder form still works).
+- [x] `live` started again in the same folder keeps its port and session; the open page finds it and says so; the small saves of the live page are kept by the browser across reloads.
+- [x] A one-time key in the live address (`/k/KEY`, 15 minutes, spent at first use, then a cookie): other users of the computer cannot open the page.
+- [x] A report with hot swaps holds its versions and is played through them (`play vS --swap TICK=PATH`).
+- [x] First ten minutes: a bare `check`, `play`, `soak`, `link`, `live` finds `game/` or `main.ember`.
+- [x] Audit repairs: saves files go through the project-folder check and a big save is at most 131,072 bytes; the repeat line of `soak` quotes the file name.
+- [ ] Node 18, 20 and 24 were not installed here: only 22.16 and 22.24 were run. The kit avoids newer APIs (grep done); run the test on the other three where they exist.
+- [x] A report is `exact` only without big saves, changing pad caps and a resumed fault.
+- [x] The live page in a browser (`tools/page_check/live_check.mjs`: key, reload keeps saves, restart reconnects, reports played through) passes in Chromium (basic, swap, outage, link: 34 checks; error, swapfault, button, multi: 19; fault, swapfault: 18; basic and swap after the last fix: 22).
+
+## Slim bundles: a game is delivered without the spaces its lines begin with (2027-01-01, `feat/bundle-slim`)
+How it works, and whose text is slim: `web/console/README.md`, "Slim bundles"; the code: `web/console/cart_bundle.js` (`slim`, `unslim`), for the handheld `console/native/cart_lines.hpp`.
+- [x] The bundles of the 29 games of several files lose 10 per cent: 5,180,547 bytes are 4,664,539; Cairnlight 923,616 are 858,821 (the console takes 1,048,576). Packed for the way (gzip) it is 3 per cent: 1,279,810 to 1,240,238 for the games.
+- [x] The editor, Copy whole cart, both downloads, a link, a remix, an example, the import and a game of the Market show the files byte for byte as their authors wrote them. A rule indents by brackets; it is right for all but 167 of 134,000 lines, and the last line of the text holds the others (398 bytes for all games together).
+- [x] The same program: the lowered code with every place moved back, the machine code for both processors, 120 ticks (`slim_program_test`, native); start, pictures, sounds and units in the page's module (`slim_bundle_test`).
+- [x] Messages name the file, the line and the column of the file: on the page, in the agent's kit, and now on the handheld too ("LINE 12 OF WORLD.EMBER"; it had named the line of the joined text).
+- [x] A cart of a visitor's own is stored, sent, copied and published as he wrote it. Only one that would be over the limit is sent without its indentation, and then it runs, where it was refused before.
+- [x] Signatures: nothing that is published was touched; a slim release is signed over the delivered bytes, kept as those bytes and exported to the handheld as those bytes.
+- [x] Time to compile: the words of Cairnlight are read in 10.6 ms (12.4 before, the least of 16 runs each), the rest of its start is the same. Without more room for the list of words (`src/lexer.cpp`) it would have been 14.9.
+- [ ] On the handheld: `old` and `slim` text in turn, one visit (the folder is prepared, nothing has run yet).
+- [x] Found on the way: a game of more than 32 files (Cairnlight, Ember Brawl, Romi's Castle) could be downloaded but not imported again: 128 now. The line scanner of the imports took the quote in `'"'` for the start of a string (`cart_bundle.js` and `src/import.cpp`). An example and a remix of a game of several files opened as one long text: now as its files.
+- [ ] A test or a tool that looks for several lines of a game reads them through `console/tests/cart_text.cjs` (`readCart`); the file in `console/carts` has no indentation.
+- [ ] Left in Cairnlight's text if it gets tight again: 4,500 empty lines (they keep the line numbers) and the marks between the files.
 
 ## The first minute of every game (2027-01-01, `feat/first-minute`)
 What was found in each game and what the test holds them to: `docs/planning/FIRST_MINUTE.md`.
@@ -2191,3 +2219,40 @@ What the player gets, how the goods are kept safe, costs and older programs: `do
 - [ ] The slats run on under goods that stand: a belt has no number for standing still.
 - [ ] `vox_draw` (no graphics chip) shows a sliding picture at rest, as it always did.
 - [ ] The old belt works (wave 6) are to be the place where one meets the first belt; until then it is the recipe and one line of help.
+
+## Cairnlight: what one hears, and who lives there (2027-01-01, `feat/ll-voices`)
+What the player gets, the tunes, the rule of the sounds, the creatures and the costs: `docs/planning/plan_LONG_LAND.md`, 5.10; the code: `console/carts/cairnlight/long_voices.ember` and `long_wild.ember`, their heads first.
+- [x] Each of the eight lands has its own tune, all of the same seven notes; over a border the next one comes in at a bar line with the lanes sunk, and by night and under the ground the same tune sleeps. Nothing starts over.
+- [x] Wind by land and height, water that laps near by, seldom a sound of the land, caves that drip, a village that is awake. Whatever meets, these sounds together never pass 9 of the 15 a single note may have.
+- [x] The console has soft tones (`voice(8 + wave, vol)`): they swell and go, up to ten seconds, four at once in places of their own, native and on the web. Any cart can use them.
+- [x] Six small creatures for the six lands that had none: FLICK, PIPER, SLEEK, DIGGER, SIMMER, GLEED. Harmless, in no save; kinds 10 to 15, hints 56 to 61.
+- [x] `node tools/cairnlight_voices.cjs --render BIN --out DIR` makes files for an ear (each land by day and night, a walk through all eight, a village, a cave) with their loudness over time, and looks for clicks. `console/tests/cairnlight_voices_test.cjs` is in the web gate.
+- [x] A tick pays for a creature only when it is there: most lands cost less than before the package.
+- [ ] **Nobody has heard it but the owner can:** the files lie ready. What he says changes the rows of `VO_ROWS` and the tunes first.
+- [ ] On the handheld: the sound thread of each land beside Ridge Run's, and the tick (the bench folder is ready; not run).
+- [ ] The names FLICK, PIPER, SLEEK, DIGGER, SIMMER, GLEED go through the usual check against other games, books and trade marks with the others (plan, section 9, question 5).
+- [ ] The Meadows' TUFT and the Fens' STILT are still flat pictures; as boxes they would stand beside the new ones better.
+- [ ] Two lands apart in less than six seconds (a fast cart over a narrow corner) leaves the tune of the first: it waits three seconds before it believes a border.
+
+## Cairnlight: water that lives (2027-01-01, `feat/ll-water`)
+How it works, the rule of the rivers, costs: `docs/planning/plan_LONG_LAND.md`, 5.9; the code: `console/carts/cairnlight/long_drift.ember` and `gpu_water.ember`, their heads first.
+- [x] Rivers drift along their bed, a block a second, round every bend, with bits of foam; lakes, ponds and the sea keep their waves, and a river's mouth has no seam. The march whose fire stands farther east is on the river's left, so rivers run south on the whole. No pin of the land moved.
+- [x] Rings: whoever comes into the water, whoever wades, what falls in, the oars, sleet all over. They lie on no lattice.
+- [x] The boat one rows draws a wake that bends with its way; a boat in which nobody rows goes with the river, slowly, also without a graphics chip.
+- [x] `cairnlight_water_life_test`, each claim with a control; river views in `shader_gl_test`; rivers in `cairnlight_water_seam_test`.
+- [x] On the handheld (2027-01-01): no view is dearer than with the water before (milliseconds of the chip a picture: lake 16.79 to 15.40, from a tower 22.11 to 21.09, along a river 17.37 to 16.01, rowing 14.63 to 14.60). The first version cost 1.7 along a river: one look instead of two, one box round the rings, one question before all that lives on the water, the sun's shadow asked in one place.
+- [ ] Sleet close over the water has not been measured with the final version. A lake from a tower is still over the 16.6 ms of a 60th of a second (21.09), as it was before.
+- [ ] `land` may take 6,597 of the 8,000 steps a pixel is allowed (5,687 before): about 1,400 are left for the weather and whatever else comes into the picture.
+- [ ] Heaps do not drift with a river: they sink, and the console carries bodies in running water only.
+- [ ] No drops in the air while it sleets: that belongs to the weather package (`ll-air`).
+- [ ] Nobody has judged yet whether a river should run faster in the middle than at its banks.
+- [ ] `EMBER_GLSL_TEXT=long` (for a person who reads a driver's log) refuses Cairnlight's `land` now: as it is written it is over 65,536 bytes, and the limit is asked of that text, too. `reached` works. The limit should hold for the short text alone (`console/core/shader_glsl.cpp`, with the next change that rebuilds the web modules).
+
+## The picture on the chip: few stages, and depth for later stages (2027-01-01)
+The user: "Does our shader system support depth passes? And also, is the final transform on the pixel screen and glow and such done as a shader, or is it CPU bound? If possible, we should make all of that into shader stages to make everything as efficient as possible."
+Measured on the ANS13 (processor time of all threads a picture, glow in one dispatch / in seven passes / on the processor): Ridge Run 8.1 / 13.5 / 8.8 ms, Mosskeep 4.9 / 10.0 / 5.7, menu 3.8 / 8.6 / 4.4.
+- [ ] The one dispatch on the two ArkOS handhelds, too (they still draw the seven passes): the program tries it once at a start, compares picture and time, and remembers the answer for this driver; a driver that hangs keeps the passes (`perf/halo-cpu`).
+- [ ] Fewer calls to the driver on every way (each small stage costs the processor about 0.5 ms): border in one draw, planes in one texture, fewer passes where there is no dispatch.
+- [ ] A picture that is the same as the one before is not drawn again (menu, pause, a puzzle that waits).
+- [ ] **Depth for a later shader.** There is depth now: `deep(colour, brightness, d)` writes a distance a pixel, sprites and draws with `away(d)` are hidden by it, and the block world has a rough depth stage of its own before its rays. But no shader can READ the distance an earlier one wrote: the picture stage keeps it in two bytes of its target, and a grid (`@grid(160, 144) @shader`), which can hold a distance a pixel, may not ask the block world. Wanted: a word for the distance at a pixel and its neighbours (for instance `depth(x, y)`), on the chip from the target that exists already, the same number on the processor. For fog by distance, soft corners between blocks, outlines, mist over water, rays of the sun, a blur of what is far away.
+- [ ] After that: one effect of each kind measured on the ANS13 before Cairnlight takes any (its `land` has about 800 of 8,000 steps a pixel left, a later stage has its own count).

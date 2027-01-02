@@ -3766,6 +3766,13 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         target_link_libraries(load_threads_test PRIVATE ember_console_core ember_console_carts)
         add_test(NAME load_threads COMMAND load_threads_test)
         set_tests_properties(load_threads PROPERTIES TIMEOUT 600)
+        # A game's text without the spaces its lines begin with (the bundles of console/carts) is the same program as with them.
+        add_executable(slim_program_test
+            console/tests/slim_program_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+        target_include_directories(slim_program_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
+        target_link_libraries(slim_program_test PRIVATE ember_console_core ember_console_carts)
+        add_test(NAME slim_program COMMAND slim_program_test ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(slim_program PROPERTIES TIMEOUT 900)
         # for_each_on when a helper thread cannot be started (its own operator new: no other test's code in it).
         add_executable(load_workers_test console/tests/load_workers_test.cpp)
         target_include_directories(load_workers_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)

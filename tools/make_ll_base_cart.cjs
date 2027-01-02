@@ -19,7 +19,7 @@ for (let i = 0; i < args.length; i += 2) {
 }
 const kind = ['walk', 'save', 'away'].indexOf(opt['--do']);
 if (kind < 0 || !['full', 'empty', 'belts', 'still'].includes(opt['--base'])) { console.error('--base full, empty, belts or still, --do walk, save or away'); process.exit(2); }
-let src = fs.readFileSync(opt['--cart'], 'utf8');
+let src = require('../console/tests/cart_text.cjs').readCartFile(opt['--cart']);
 const HEAD = '@on_tick\nfn tick() {';
 if (src.split(HEAD).length !== 2) { console.error('the cart has not exactly one @on_tick tick()'); process.exit(1); }
 const belts = opt['--base'] === 'belts' || opt['--base'] === 'still'; if (belts && !src.includes('fn wk_crate(')) { console.error('this game has no belts'); process.exit(1); }
@@ -61,5 +61,5 @@ fn tick() {
     bs_inner();
 }
 `;
-fs.writeFileSync(opt['--out'], src);
+fs.writeFileSync(opt['--out'], require('../console/tests/cart_text.cjs').fit(src));
 console.log('wrote ' + opt['--out'] + ' (' + Buffer.byteLength(src) + ' bytes; the stores are ' + (land ? 'things of the land' : 'lists') + ')');

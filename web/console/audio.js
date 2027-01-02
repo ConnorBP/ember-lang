@@ -17,6 +17,9 @@
     const padVoices = [];         // dedicated 3-slot triad pad pool (never steals from MAX_VOICES / SFX)
     let tie = null;               // the held lead voice a SLIDE record continues (plan_MUSIC_SLIDE 6)
     const MAX_VOICES = 8;
+    const softVoices = [];        // the soft tones' own pool (voice(wave + 8, vol)): one more than four is not begun, and none takes a note's voice
+    const MAX_SOFT_VOICES = 4;
+    const SOFT_FLAG = 1 << 8;     // console kAudioSoft
     const MAX_PAD_VOICES = 6;     // two triads: the one that sounds and the one in its 180 ms release
     let padSeq = 0;               // counts pad notes: which note of its triad one is (for the detune)
     const PAD_FLAG = 1 << 11;     // console kAudioPad
@@ -240,6 +243,7 @@
     function drop() {
       while (voices.length) killVoice(voices[0]);
       while (padVoices.length) killPadVoice(padVoices[0]);
+      while (softVoices.length) killSoftVoice(softVoices[0]);
       const c = ctx;
       dropLanes();
       tie = null;
@@ -331,11 +335,57 @@
       return false;
     }
 
-    // Field 0 of a record: bits 0-2 the wave, bits 5-7 optional mix lane, bit 11 pad, then the lead's slide flags (plan_MUSIC_SLIDE 5.1).
+    function killSoftVoice(v) {
+      try { v.src.stop(); } catch (e) { /* already stopped */ }
+      try { v.src.disconnect(); v.gain.disconnect(); if (v.filter) v.filter.disconnect(); } catch (e) { /* ignore */ }
+      const i = softVoices.indexOf(v);
+      if (i >= 0) softVoices.splice(i, 1);
+    }
+    // A soft tone: up in a straight line over the first 40% of its length, down to nothing over the rest (pocket_audio_dsp.hpp init_soft). Never through the music's bus.
+    function playSoft(wave, f0, f1, ms, vol, t) {
+      let n = 0;
+      for (let i = 0; i < softVoices.length; i++) if (softVoices[i].end > t) n++;
+      if (n >= MAX_SOFT_VOICES) return false;
+      const dur = Math.max(0.001, ms / 1000);
+      const gain = ctx.createGain();
+      let src, filter = null;
+      if (wave === 4) {
+        const rate = function (f) { return Math.min(4, Math.max(0.05, f / 440)); };
+        src = ctx.createBufferSource();
+        src.buffer = getNoise();
+        src.loop = true;
+        src.playbackRate.setValueAtTime(rate(f0), t);
+        if (f1 !== f0) src.playbackRate.exponentialRampToValueAtTime(rate(f1), t + dur);
+        filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = Math.min(f0 * 6, 12000);
+        src.connect(filter); filter.connect(gain);
+      } else {
+        src = ctx.createOscillator();
+        if (wave === 1) src.setPeriodicWave(getPulse());
+        else src.type = wave === 2 ? 'triangle' : wave === 3 ? 'sawtooth' : 'square';
+        src.frequency.setValueAtTime(f0, t);
+        if (f1 !== f0) src.frequency.exponentialRampToValueAtTime(f1, t + dur);
+        src.connect(gain);
+      }
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(Math.max(0.0002, (vol / 15) * 0.25), t + 0.4 * dur);
+      gain.gain.linearRampToValueAtTime(0, t + dur);
+      gain.connect(master);
+      const v = { src: src, gain: gain, filter: filter, end: t + dur };
+      softVoices.push(v);
+      src.onended = function () { killSoftVoice(v); };
+      if (wave === 4) src.start(t, Math.random() * 0.99); else src.start(t);       // (two gusts never begin with the same noise)
+      src.stop(t + dur + 0.02);
+      return false;
+    }
+
+    // Field 0 of a record: bits 0-2 the wave, bits 5-7 optional mix lane, bit 8 soft, bit 11 pad, then the lead's slide flags (plan_MUSIC_SLIDE 5.1).
     // Plain records (0..4) take the original path below with no extra node calls.
     function playOne(w, f0, f1, ms, vol, t, isMusic, sendAmt) {
       const wave = w & 7;
       const isPad = (w & PAD_FLAG) !== 0;
+      if ((w & SOFT_FLAG) !== 0) return vol > 0 ? playSoft(Math.min(wave, 4), f0, f1, ms, vol, t) : false;
       const wClean = w & ~MIX_LANE_MASK & ~PAD_FLAG;
       if (isPad && wave <= 3) return playPad(wave, f0, f1, ms, vol, t, sendAmt || 0);
       if (wClean > 7 && wave <= 3) return playLead(wClean, wave, f0, f1, ms, vol, t, isMusic, sendAmt || 0);
@@ -537,7 +587,7 @@
           let cont, vol = Math.max(0, Math.min(15, events[i + 4]));
           // no filter for this note (the modules are not ready, no AudioWorklet, or they failed): the tune's fallback sound, from its first sample
           if (routed < 0 && dryW >= 0) { w = dryW; vol = dryV; }
-          try { cont = playOne(w, f0, f1, Math.max(1, Math.min(2000, events[i + 3])), vol, t, isMusicRec, sendAmt); }
+          try { cont = playOne(w, f0, f1, Math.max(1, Math.min((events[i] & SOFT_FLAG) !== 0 ? 10000 : 2000, events[i + 3])), vol, t, isMusicRec, sendAmt); }
           finally { outNode = master; }
           if (routed >= 0) scheduleLane(routed, filters, f1, t, !cont);
         } catch (e) { /* never let audio break the loop */ }
