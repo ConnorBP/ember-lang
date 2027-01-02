@@ -2134,4 +2134,4 @@ What the user gets, as built: `docs/planning/plan_AGENT_KIT.md`, round 3.
 - [x] Audit repairs: saves files go through the project-folder check and a big save is at most 131,072 bytes; the repeat line of `soak` quotes the file name.
 - [ ] Node 18, 20 and 24 were not installed here: only 22.16 and 22.24 were run. The kit avoids newer APIs (grep done); run the test on the other three where they exist.
 - [x] A report is `exact` only without big saves, changing pad caps and a resumed fault.
-- [ ] The live page in a browser (`tools/page_check/live_check.mjs`: key, reload keeps saves, restart reconnects) is written but not yet run.
+- [x] The live page in a browser (`tools/page_check/live_check.mjs`: key, reload keeps saves, restart reconnects, reports played through) passes in Chromium (basic, swap, outage, link: 34 checks; error, swapfault, button, multi: 19; fault, swapfault: 18; basic and swap after the last fix: 22).
