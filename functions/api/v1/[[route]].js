@@ -2018,6 +2018,8 @@ async function publishCart(request, env, begun) {
   const sourceU8 = enc.encode(payload.source);
   if (sourceU8.length === 0) return jsonResp(400, { ok: false, error: 'empty cart source' }, request, env);
   if (sourceU8.length > MAX_SOURCE_BYTES) return jsonResp(413, { ok: false, error: 'source exceeds max size' }, request, env);
+  const shaderCheck = R.checkShaders(payload.source);
+  if (!shaderCheck.ok) return jsonResp(400, { ok: false, error: shaderCheck.error }, request, env);
   for (let i = 0; i < sourceU8.length; i++) {
     if (sourceU8[i] === 0) return jsonResp(400, { ok: false, error: 'source contains NUL byte' }, request, env);
   }
@@ -2088,11 +2090,6 @@ async function publishCart(request, env, begun) {
   }
   // The second signature that checked out is kept with the entry, so that the catalog delivers it and a client can check the words itself.
   if (entry.official && typeof payload.meta_signature === 'string' && await verifyMetaSignature(entry, payload.meta_signature)) entry.meta_signature = payload.meta_signature;
-  // A shader runs on the player's graphics chip. Until the console can stop a heavy one everywhere (plan_GPU_SHADERS 10.1), only official
-  // carts may bring one. Any mention counts, in a comment too: a wrong yes would be worse than a wrong no.
-  if (!entry.official && payload.source.includes('@shader')) {
-    return jsonResp(400, { ok: false, error: 'carts with @shader are not accepted yet' }, request, env);
-  }
   if (payload.official === true && (!entry.official || (auth.authenticated && auth.user.role !== 'admin'))) {
     return jsonResp(403, { ok: false, error: 'official carts require admin role and valid official Ed25519 signature' }, request, env);
   }

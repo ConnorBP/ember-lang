@@ -185,8 +185,30 @@ constexpr int kMaxGridSide = 1024;                       // plan 10.5: two sides
 constexpr int kMaxGrids = 4;                             // grids in a cart (a texture unit each on a chip)
 constexpr int64_t kMaxGridBytes = int64_t(4) << 20;      // 4 MB of cells together
 
+// The names that begin with `__` are the console's own: what the pre-pass writes into a program (`__shade`, `__turn`) and the natives behind the library's functions. They take numbers
+// that the console made, so the text of a cart may not call one, however the call is written (a method, from a namespace, a name in brackets). Asked before the pre-pass adds anything.
+// The language looks after its own `__ember_*` itself; `__fstring_to_string` is what the parser writes for a text with a value in it.
+bool inner_calls(Program& prog, std::vector<ShaderDiag>& errs) {
+    const size_t before = errs.size();
+    const auto inner = [](const std::string& n) { return n.size() > 2 && n[0] == '_' && n[1] == '_' && n.compare(0, 8, "__ember_") != 0 && n != "__fstring_to_string"; };
+    const auto look = [&](Expr& e) {
+        if (errs.size() != before) return;   // (one is enough)
+        auto* c = ast_as<CallExpr*>(&e);
+        if (!c) return;
+        const Ident* id = c->indirect_target ? ast_as<Ident*>(c->indirect_target.get()) : nullptr;
+        const std::string* n = inner(c->name) ? &c->name : id && inner(id->name) ? &id->name : nullptr;
+        if (n) errs.push_back({c->loc.line, c->loc.col, "`" + *n + "` begins with `__`: such names are the console's own, and a cart cannot call them"});
+    };
+    for (FuncDecl& f : prog.funcs) shaderkit::visit_block(f.body, look);   // (the body of a function literal is a function of the program, too)
+    for (GlobalDecl& g : prog.globals) if (g.init) shaderkit::visit_expr(*g.init, look);
+    for (EnumDecl& d : prog.enums) for (EnumVariant& v : d.variants) if (v.explicit_value) shaderkit::visit_expr(*v.explicit_value, look);
+    for (StaticAssertStmt& a : prog.static_asserts) if (a.cond) shaderkit::visit_expr(*a.cond, look);
+    return errs.size() != before;
+}
+
 bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& errs, const std::string& src) {
     prep = ShadePrep{};
+    if (inner_calls(prog, errs)) return true;
     std::unordered_set<std::string> user;
     for (const FuncDecl& f : prog.funcs) user.insert(f.name);
     for (const FuncDecl& f : prog.funcs) {   // `@grid(w, h)` is for the shader that fills a grid: on a plain function it would do nothing, so it is said
@@ -199,6 +221,10 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
     for (const FuncDecl& f : prog.funcs)
         for (const Annotation& a : f.annotations)
             if (a.name == "shader") {
+                if (prep.names.size() >= size_t(kMaxCartShaders)) {   // before any work on them
+                    errs.push_back({f.loc.line, f.loc.col, "a cart may have " + std::to_string(kMaxCartShaders) + " shaders, and `" + f.name + "` is one more: let one shader draw several things, chosen by a global"});
+                    return true;
+                }
                 prep.names.push_back(f.name);
                 prep.grid_of.push_back(-1);
                 for (const Annotation& ga : f.annotations)
@@ -436,7 +462,14 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
 bool shader_build(const Program& prog, const std::unordered_map<std::string, int>& slots, const GlobalsBlock& gb, const StructLayoutTable& layouts,
                   const ShadePrep& prep, ShaderSet& out, std::vector<ShaderDiag>& errs, std::vector<ShaderDiag>& warns) {
     out.list.clear();
-    out.turn_cost.clear();
+    out.turn_cost.assign(size_t(std::max(prep.turn_count, 0)), 0);   // (one place for each counter the pre-pass put in)
+    int64_t text = 0;   // of all programs together
+    const auto too_long = [&](const ShaderEntry& e) {
+        text += int64_t(e.g.glsl.size());
+        if (text <= kCartShaderTextLimit) return false;
+        errs.push_back({e.loc.line, e.loc.col, "with `" + e.name + "` the shaders of this cart are " + shaderkit::commas(text) + " bytes of program together; the limit is " + shaderkit::commas(kCartShaderTextLimit) + ". Use fewer shaders, or shorter helpers"});
+        return true;
+    };
     for (size_t i = 0; i < prep.names.size(); ++i) {
         ShaderEntry e;
         e.name = prep.names[i];
@@ -463,12 +496,14 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
             e.g.grid_w = gd.w; e.g.grid_h = gd.h; e.g.grid_float = gd.is_float;
         }
         e.g.turns_pass = prep.turns;
+        e.g.turn_count = prep.turn_count;
         if (!shader_to_glsl(prog, *fd, gb, layouts, e.g)) {
             if (e.g.needs_turns && !prep.turns) { g_retry_turns = true; errs.push_back({0, 0, "(prepared again with the turn counter)"}); return false; }
             for (const ShaderDiag& d : e.g.errs) errs.push_back(d);
             if (e.g.errs.empty()) errs.push_back({fd->loc.line, fd->loc.col, "this shader is not inside what a shader can do"});
             continue;
         }
+        if (too_long(e)) return false;
         for (const ShaderDiag& d : e.g.warns) warns.push_back(d);
         if (e.grid >= 0 && (e.g.reads_pict || e.g.reads_last || e.g.uses_vox)) {   // (a negative result is a cell like any other)
             errs.push_back({fd->loc.line, fd->loc.col, "a shader that fills a grid works on cells, not on the picture: it cannot use `pget`, `before` or the block world"});
@@ -497,8 +532,7 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
         static const bool keep_all = std::getenv("EMBER_SHADER_KEEP_PICTURE") != nullptr;
         e.needs_pic = e.g.reads_pict || e.g.can_leave || e.g.ret_dyn || keep_all;
         for (const auto& tc : e.g.turn_cost) {
-            if (size_t(tc.first) >= out.turn_cost.size()) out.turn_cost.resize(size_t(tc.first) + 1, 0);
-            out.turn_cost[size_t(tc.first)] = tc.second;
+            if (tc.first >= 0 && size_t(tc.first) < out.turn_cost.size()) out.turn_cost[size_t(tc.first)] = tc.second;
         }
         out.list.push_back(std::move(e));
     }
@@ -521,7 +555,7 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
             if (!fd) continue;
             ShaderEntry t = out.list[i];
             t.g = GlslOut();
-            t.g.pw = t.pw; t.g.ph = t.ph; t.g.turns_pass = prep.turns;
+            t.g.pw = t.pw; t.g.ph = t.ph; t.g.turns_pass = prep.turns; t.g.turn_count = prep.turn_count;
             t.g.endless = true;
             t.g.far = far_cart;
             t.for_endless = true;
@@ -532,6 +566,7 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
                 if (t.g.errs.empty()) errs.push_back({fd->loc.line, fd->loc.col, "this shader is not inside what a shader can do in an endless world"});
                 continue;
             }
+            if (too_long(t)) return false;
             uint64_t h = 1469598103934665603ull;
             for (unsigned char ch : t.g.glsl) { h ^= ch; h *= 1099511628211ull; }
             t.hash = h;

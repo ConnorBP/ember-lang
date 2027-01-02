@@ -477,6 +477,8 @@ function createMarketServer(opts) {
     if (!shellCheck.ok) {
       return sendJson(req, res, shellCheck.status || 400, { ok: false, error: shellCheck.error });
     }
+    const shaderCheck = R.checkShaders(payload.source);
+    if (!shaderCheck.ok) return sendJson(req, res, 400, { ok: false, error: shaderCheck.error });
 
     const entry = check.entry;
     entry.shell = shellCheck.shell;
@@ -493,10 +495,6 @@ function createMarketServer(opts) {
     }
     // The second signature that checked out is kept with the entry, so that the catalog delivers it and a client can check the words itself.
     if (entry.official && typeof payload.meta_signature === 'string' && M.verifyMetaSignature(Object.assign({}, entry, { meta_signature: payload.meta_signature }))) entry.meta_signature = payload.meta_signature;
-    // the same rule as in functions/api/v1/[[route]].js: only official carts may bring a shader for now
-    if (!entry.official && payload.source.includes('@shader')) {
-      return sendJson(req, res, 400, { ok: false, error: 'carts with @shader are not accepted yet' });
-    }
     // Enforce admin role for official flag or bootloader releases when submitted via session
     if (payload.official === true) {
       if (!entry.official || (auth.authenticated && auth.user.role !== 'admin')) {

@@ -173,6 +173,7 @@ class ShaderGl {
   const std::string& pace_key() const { return pace_key_; }   // the key of this cart on this driver (what the guard files name)
   int pace_skipped() const { return pace_skipped_; }
   // Forget every program (a new cart); the textures stay.
+  bool has_program(uint64_t hash) const { return by_hash_.count(hash) != 0; }   // (built already: asked again it costs nothing)
   void clear_programs();
 
   // Draw the calls and merge them into the cart's picture. fb is the core's framebuffer with 16 + n in the pixels shader n draws;

@@ -5,6 +5,8 @@
 //   - globals are those of the `shade` call, not of the end of the tick
 //   - a cart without a shader sees none of the new names; a cart with one keeps its own functions of the same names
 // Prints "shader_core_test: PASS" on success.
+#include <fstream>
+#include <iterator>
 #include <cstdint>
 #include <cstdio>
 #include <unistd.h>
@@ -19,9 +21,11 @@
 #include <limits>
 #include <regex>
 #include <set>
+#include <unordered_map>
 #include "ember_console.hpp"
 #include "console_shader_scan.hpp"
 #include "console_noise.hpp"
+#include "console_shader.hpp"
 
 namespace {
 
@@ -361,8 +365,68 @@ uint32_t run_ticks(const std::string& src, int ticks, int backend, int* max_unit
 
 }  // namespace
 
+// How many shaders a cart may have, how much chip text together, and the names the console keeps for itself (plan_GPU_SHADERS 10.1)
+void limit_tests() {
+  const auto said = [](const std::string& what, const std::string& src, const std::string& msg) {
+    const int rc = load(src);
+    ok(rc < 0 && diag().find(msg) != std::string::npos, what + " is refused: '" + msg + "' (got " + std::to_string(rc) + ": " + diag().substr(0, 200) + ")");
+  };
+  const auto file = [](const std::string& n) { std::ifstream f(std::string(kRepo) + "/console/tests/shaders_hostile/" + n, std::ios::binary); return std::string((std::istreambuf_iterator<char>(f)), {}); };
+  const auto many = [](int n, const std::string& head, const std::string& body) {
+    std::string t = head;
+    for (int i = 0; i < n; ++i) t += "@shader fn s" + std::to_string(i) + "(x: f32, y: f32) -> i64 { return (" + body + " + " + std::to_string(i) + ") & 15; }\n";
+    return t + "@on_tick fn tick() { cls(1); shade(s0); }\n";
+  };
+  // the number of shaders
+  said("a cart with 33 shaders", file("many_shaders.ember"), "a cart may have 32 shaders, and `s32` is one more");
+  said("a cart with 5,000 shaders", many(5000, "", "x as i64"), "a cart may have 32 shaders");
+  ok(load(many(32, "", "x as i64")) >= 0 && ec_shader_count() == 32, "32 shaders load (" + diag().substr(0, 120) + ")");
+  ok(load(file("shaders_in_turn.ember")) >= 0 && ec_shader_count() == 32, "32 shaders in turn load (" + diag().substr(0, 120) + ")");
+  // the chip text of all of them
+  const std::string A(50, 'a'), B(50, 'b');   // (long names: much text, few steps)
+  std::string big = "fn big(a0: i64, b0: i64) -> i64 {\n  let mut " + A + ": i64 = a0; let mut " + B + ": i64 = b0;\n";
+  for (int i = 0; i < 130; ++i) big += "  " + A + " = (" + A + " * 3 + " + B + " + " + std::to_string(i % 97) + ") & 1023; " + B + " = (" + B + " + " + A + ") & 511;\n";
+  big += "  return " + A + " + " + B + ";\n}\n";
+  ok(load(many(8, big, "big(x as i64, y as i64)")) >= 0, "eight long shaders load (" + diag().substr(0, 200) + ")");
+  long total = 0;
+  for (int k = 0; k < ec_shader_count(); ++k) total += ec_shader_glsl_len(k);
+  ok(total > 8 * 30000 && total < 1048576, "eight long shaders are " + std::to_string(total) + " bytes of program");
+  said("32 long shaders", many(32, big, "big(x as i64, y as i64)"), "bytes of program together; the limit is 1,048,576");
+  // the console's own names: no call of one, in any place a call can stand
+  said("the turn counter by hand", file("inner_turn.ember"), "`__turn` begins with `__`: such names are the console's own");
+  const std::string sh = "@shader fn s(x: f32, y: f32) -> i64 { return 3; }\n", tick = "@on_tick fn tick() { cls(1); shade(s); }\n";
+  struct Place { const char* name; std::string src; };
+  const Place places[] = {
+      {"in the tick", sh + "@on_tick fn tick() { __shade(__shade_rect(0, 0, 160, 144), 0); }\n"},
+      {"as an argument", sh + "@on_tick fn tick() { cls(__lit(3, 50)); shade(s); }\n"},
+      {"in a cart without a shader", "@on_tick fn tick() { cls(1); __turn(1); }\n"},
+      {"in a shader", "@shader fn s(x: f32, y: f32) -> i64 { return __lit(3, 50); }\n" + tick},
+      {"in a helper nobody calls", sh + "fn h() -> i64 { return __turn(5); }\n" + tick},
+      {"in a function literal", sh + "fn h() -> i64 { let f = fn(a: i64) -> i64 { return __turn(a); }; return f(3); }\n" + tick},
+      {"in a namespace", sh + "namespace N { fn h() -> i64 { return __turn(5); } }\n" + tick},
+      {"from the outermost scope", sh + "namespace N { fn h() -> i64 { return ::__turn(5); } }\n" + tick},
+      {"in a loop's head", sh + "fn h() { for (let mut i: i64 = __turn(1); i < __turn(2); i += __turn(3)) { } }\n" + tick},
+      {"in a choice", sh + "fn h(a: i64) -> i64 { return a > 0 ? 1 : __turn(a); }\n" + tick},
+      {"in an index", sh + "global g_a: i64[4];\nfn h() -> i64 { return g_a[__turn(1)]; }\n" + tick},
+      {"in a switch", sh + "fn h(a: i64) -> i64 { switch (a) { case 1: { return __turn(1); } default: { return 0; } } return 1; }\n" + tick},
+      {"in try and catch", sh + "fn h() -> i64 { try { throw 1; } catch (e) { return __turn(e); } return 0; }\n" + tick},
+      {"in a text", sh + "fn h() -> string { return f\"{__turn(1)}\"; }\n" + tick},
+      {"in a global's first value", sh + "global g_a: i64 = __turn(1);\n" + tick},
+      {"in a struct literal", sh + "struct P { a: i64; }\nfn h() -> i64 { let p: P = P{a: __turn(1)}; return p.a; }\n" + tick},
+      {"in an array", sh + "fn h() -> i64 { let p: i64[2] = [1, __turn(1)]; return p[0]; }\n" + tick},
+      {"behind a negation", sh + "fn h() -> i64 { return -__turn(1); }\n" + tick}};
+  for (const Place& p : places) said(std::string("an inner name ") + p.name, p.src, "begins with `__`: such names are the console's own");
+  // other ways to reach one without a call of its name: the language knows none of them
+  for (const char* t : {"let f = &__turn; f(5);", "let f = __turn; f(5);", "(__turn)(5);", "(5).__turn();"})
+    ok(load(sh + "@on_tick fn tick() { cls(1); " + t + " shade(s); }\n") < 0, std::string("an inner name cannot be had as `") + t + "`");
+  ok(load(sh + "@on_tick fn tick() { let n: i64 = 3; text(f\"n {n}\"); shade(s); }\n") < 0 && diag().find("f-strings are not available here") != std::string::npos, "a text with a number in it is told of as before (" + diag().substr(0, 160) + ")");
+  // names of the cart's own with one line in front, or two inside, are its own
+  ok(load(sh + "fn _a(b: i64) -> i64 { return b; }\nfn a__b(b: i64) -> i64 { return b; }\n@on_tick fn tick() { cls(_a(1) + a__b(1)); shade(s); }\n") >= 0, "names with one underscore in front, or two inside, are the cart's (" + diag().substr(0, 200) + ")");
+}
+
 int main(int argc, char** argv) {
   for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--repo") kRepo = argv[i + 1];
+  limit_tests();
   // ---- the rules, each broken once ----
   for (const Bad& b : kBad) {
     const int rc = load(b.src);
@@ -1193,28 +1257,35 @@ int main(int argc, char** argv) {
     ok(std::isnan(inf - std::floor(inf)), "control: what stands past the whole number of an endless one is not a number, so it cannot be made a whole one as it is");
   }
   // ---- what the words of the walks remember does not go over into the next game ----
+  // (A cart cannot call these words, `__vox_hi` and its like: the test takes them from the table the core itself gives to a cart with a shader, and calls them between two ticks.)
   {
+    std::unordered_map<std::string, ember::NativeSig> words;
+    ember::console::register_shader_natives(words);
+    const auto at = [&](const char* n) { const auto it = words.find(n); ok(it != words.end() && it->second.fn_ptr, std::string("walk words: the core has ") + n); return it == words.end() ? nullptr : it->second.fn_ptr; };
+    using Whole = int64_t (*)(int64_t); using Part = float (*)(int64_t); using One = float (*)(float); using Two = float (*)(float, float); using Three = float (*)(float, float, float); using Walk = int64_t (*)(float);
+    const Whole hi = reinterpret_cast<Whole>(at("__vox_hi"));
+    const Part h_ = reinterpret_cast<Part>(at("__vox_h")), dirc = reinterpret_cast<Part>(at("__vox_dirc")), l_ = reinterpret_cast<Part>(at("__vox_l"));
+    const One clear = reinterpret_cast<One>(at("__vox_clear"));
+    const Two uv = reinterpret_cast<Two>(at("__vox_uv"));
+    const Three from = reinterpret_cast<Three>(at("__vox_from")), dir = reinterpret_cast<Three>(at("__vox_dir")), cfrom = reinterpret_cast<Three>(at("__vox_cfrom")), cdir = reinterpret_cast<Three>(at("__vox_cdir"));
+    const Walk walk = reinterpret_cast<Walk>(at("__vox_walk"));
+    const bool all = hi && h_ && dirc && l_ && clear && uv && from && dir && cfrom && cdir && walk;
+    const auto seen = [&]() {   // everything they give, in one number
+      int64_t v = 7;
+      const auto add = [&](int64_t x) { v = (v * 1000003 + x) & 1099511627775; };
+      for (int64_t i = 0; i < 9; ++i) add(hi(i));
+      for (int64_t i = 3; i < 13; ++i) add(int64_t(h_(i) * 1000.0f));
+      for (int64_t i = 0; i < 3; ++i) add(int64_t(dirc(i) * 1000.0f) + int64_t(l_(i) * 1000.0f));
+      add(int64_t(clear(9.0f) * 1000.0f));
+      return int32_t(v & 1073741823);
+    };
     const char* const kWalks = R"EMB(
-global mode: i64 = 0;
 @shader fn s(x: f32, y: f32) -> i64 { return 1; }
-fn seen() -> i64 {
-    let mut h: i64 = 7;
-    for (i in 0..9) { h = (h * 1000003 + __vox_hi(i)) & 1099511627775; }
-    for (i in 3..13) { h = (h * 1000003 + ((__vox_h(i) * 1000.0f) as i64)) & 1099511627775; }
-    for (i in 0..3) { h = (h * 1000003 + ((__vox_dirc(i) * 1000.0f) as i64) + ((__vox_l(i) * 1000.0f) as i64)) & 1099511627775; }
-    h = (h * 1000003 + ((__vox_clear(9.0f) * 1000.0f) as i64)) & 1099511627775;
-    return h & 1073741823;
-}
 @on_tick fn tick() {
     cls(1); shade(s);
     if (frame() == 1) {
         vox_new(32, 32, 32); vox_block(1, 0, 0, 0); vox_box(at(0, 0, 0), at(31, 9, 31), 1, -1); vox_relight();
         vox_cam(16 * 256, 14 * 256, 16 * 256); vox_look(300, -400, 24, 0); vox_view();
-    }
-    if (frame() == 2) { save(1, seen()); }
-    if (frame() == 3) {
-        __vox_from(16.0f, 14.0f, 16.0f); __vox_dir(0.1f, -0.9f, 0.3f); __vox_walk(40.0f); __vox_uv(0.3f, 0.6f);
-        __vox_cfrom(3.0f, 20.0f, 3.0f); __vox_cdir(0.0f, -1.0f, 0.0f); save(2, seen());
     }
     if (frame() == 4) { vox_endless(5); save(3, thing_put(3, 1, 20, 1, 0, 0, 0, 0)); }
     if (frame() > 4 && load(3) == 0) { vox_cam(0, 40 * 256, 0); save(3, thing_put(3, 1, 20, 1, 0, 0, 0, 0)); thing_put(3, 2, 20, 1, 0, 0, 0, 0); }
@@ -1222,11 +1293,19 @@ fn seen() -> i64 {
 @land fn make(x0: i64, z0: i64) { vox_box(at(x0, 0, z0), at(x0 + 15, 9, z0 + 15), 1, -1); }
 )EMB";
     int32_t got[2][3] = {};
-    for (int game = 0; game < 2; ++game) {
+    for (int game = 0; game < 2 && all; ++game) {
       ok(load(kWalks) >= 0, "walk words: the cart loads (got: " + diag().substr(0, 200) + ")");
       for (int i = 1; i < 4; ++i) ec_saves()[i] = 0;
-      for (int t = 0; t < 400 && ec_saves()[3] == 0; ++t) ec_tick(0);
-      for (int i = 0; i < 3; ++i) got[game][i] = ec_saves()[i + 1];
+      for (int t = 0; t < 400 && ec_saves()[3] == 0; ++t) {
+        ec_tick(0);
+        if (t == 0) got[game][0] = seen();   // the world stands, and nobody has walked through it yet
+        if (t == 1) {
+          from(16.0f, 14.0f, 16.0f); dir(0.1f, -0.9f, 0.3f); walk(40.0f); uv(0.3f, 0.6f);
+          cfrom(3.0f, 20.0f, 3.0f); cdir(0.0f, -1.0f, 0.0f);
+          got[game][1] = seen();
+        }
+      }
+      got[game][2] = ec_saves()[3];
     }
     ok(got[0][0] == got[1][0] && got[0][0] != 0, "walk words: what a game finds in them at its start is the same after another game (" + std::to_string(got[0][0]) + ", " + std::to_string(got[1][0]) + ")");
     ok(got[0][1] != got[0][0] && got[0][1] == got[1][1], "control: the game itself leaves something else there");

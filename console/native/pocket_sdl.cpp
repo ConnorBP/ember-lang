@@ -1188,6 +1188,21 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     std::string shade_pace_key;
     std::vector<int> shade_prog;           // shader k -> program number in glp.sg, -1 not yet, -2 failed
     std::vector<uint64_t> shade_hash;      // the hash of the shader k the number above belongs to (a new cart reuses 0, 1, ...)
+    // The programs the chip had to build for the cart that runs (not those it has already). A picture in which one is built is not judged by the run time limit, and every build may write a
+    // file, so a cart that had more than 64 built in one run is drawn by the processor for the rest of it (plan_GPU_SHADERS 10.1). A cart may have 32 shaders, each with a second text for an
+    // endless world: none of them comes this far. EMBER_SHADER_BUILDS: another number (tests).
+    int run_builds = 0;
+    const int max_run_builds = [] { const char* e = std::getenv("EMBER_SHADER_BUILDS"); return e && *e ? std::atoi(e) : 64; }();
+    auto cart_program = [&](int k, std::string& err) -> int {   // the program of the cart's shader k, built when the chip does not have it; -1 with the reason
+        const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
+        if (!glp.sg.has_program(h) && ++run_builds > max_run_builds) { err = "the chip was to build more than " + std::to_string(max_run_builds) + " programs in one run"; return -1; }
+        std::vector<std::string> names, anames;   // its globals, and the arrays it reads
+        std::vector<int> kinds;
+        for (int a = 0; a < ec_shader_array_count(k); ++a) anames.push_back(ec_shader_array_name(k, a));
+        const int nu = ec_shader_info(k, 0);
+        for (int u = 0; u < nu; ++u) { names.push_back(ec_shader_uniform_name(k, u)); kinds.push_back(ec_shader_uniform_kind(k, u) == 0 ? 0 : 1); }
+        return glp.sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, err, anames);
+    };
     std::vector<uint8_t> shade_idx(160 * 144), shade_lvl(160 * 144);
     // A lost graphics context (a GPU reset, a driver that dropped it; plan_GPU_SHADERS 10.12, step 3): a new context for the same window, the display, the
     // shader programs (they are made again from their files or text on the next frame), the grids, the picture before and the block world's copies sent again.
@@ -1346,6 +1361,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (pk != shade_pace_key) {
                 glp.sg.pace_stop();
                 shade_pace_key = pk;
+                run_builds = 0;   // (a changed cart is another run)
                 shade_off = (lost_n >= 2 && lost_cart == current.id) || lost_total > kMaxLosses;   // (a cart that lost the context twice, or any cart after the fourth loss of the run, stays on the processor)
                 const std::string cache_root = !opt.cache_dir.empty() ? opt.cache_dir
                     : (!opt.saves_dir.empty() ? std::filesystem::path(opt.saves_dir).parent_path().string() : std::string());
@@ -1386,15 +1402,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     const int fi = (1 << 20) + f, k = ec_shade_info(fi, 0);
                     if (k < 0 || k >= ns0 || ec_shader_info(k, 10) < 0) { gerr = "bad fill"; gok = false; break; }
                     if (shade_prog[size_t(k)] < 0) {
-                        std::vector<std::string> names;
-                        std::vector<int> kinds;
-                        std::vector<std::string> anames;   // the arrays the grid's shader reads
-                        for (int a = 0; a < ec_shader_array_count(k); ++a) anames.push_back(ec_shader_array_name(k, a));
-                        const int nu = ec_shader_info(k, 0);
-                        for (int u = 0; u < nu; ++u) { names.push_back(ec_shader_uniform_name(k, u)); kinds.push_back(ec_shader_uniform_kind(k, u) == 0 ? 0 : 1); }
-                        const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
-                        shade_hash[size_t(k)] = h;
-                        shade_prog[size_t(k)] = glp.sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, gerr, anames);
+                        shade_hash[size_t(k)] = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
+                        shade_prog[size_t(k)] = cart_program(k, gerr);
                         if (shade_prog[size_t(k)] < 0) { shade_prog[size_t(k)] = -2; gok = false; break; }
                     }
                     ember::display::ShaderGl::CallDesc fc;
@@ -1427,19 +1436,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             const int k = ec_shade_info(i, 0);
             if (k < 0 || k >= ns) { err = "bad shader number"; break; }
             if (shade_prog[size_t(k)] == -1) {
-                std::vector<std::string> names;
-                std::vector<int> kinds;
-                std::vector<std::string> anames;
-                for (int a = 0; a < ec_shader_array_count(k); ++a) anames.push_back(ec_shader_array_name(k, a));
-                const int nu = ec_shader_info(k, 0);
-                for (int u = 0; u < nu; ++u) {
-                    names.push_back(ec_shader_uniform_name(k, u));
-                    kinds.push_back(ec_shader_uniform_kind(k, u) == 0 ? 0 : 1);
-                }
-                const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
                 const double t0 = double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency());
                 const int loaded0 = glp.sg.cache_stats().loaded;
-                shade_prog[size_t(k)] = glp.sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, err, anames);
+                shade_prog[size_t(k)] = cart_program(k, err);
                 ember::lt_event("shader_program_added");
                 if (shade_prog[size_t(k)] < 0) { shade_prog[size_t(k)] = -2; break; }
                 if (!opt.quiet) std::printf("SHADER %d %s in %.1f ms (%d bytes of GLSL)\n", k, glp.sg.cache_stats().loaded > loaded0 ? "loaded from its saved program" : "compiled on the GPU", double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()) - t0, ec_shader_glsl_len(k));
@@ -1613,6 +1612,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         shade_prog.clear();
         shade_hash.clear();
+        run_builds = 0;
         shade_pace_key.clear();
         shade_on_logged = false;
         notice_key.clear();

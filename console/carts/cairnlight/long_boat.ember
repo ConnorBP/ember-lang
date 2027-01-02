@@ -52,7 +52,7 @@ fn bm(m: i64, x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, t: i64, glow
 }
 // n boxes of a table, seven numbers each: two corners and the picture. dy: how much higher they stand, t: another picture for all of them (0: their own)
 fn bm_rows(m: i64, a: i64[], n: i64, dy: i64, t: i64) {
-    for (let mut i: i64 = 0; i < n * 7; i += 7) { bm(m, a[i], a[i + 1] + dy, a[i + 2], a[i + 3], a[i + 4] + dy, a[i + 5], t != 0 ? t : a[i + 6], false); }
+    for (let mut i = 0; i < n * 7; i += 7) { bm(m, a[i], a[i + 1] + dy, a[i + 2], a[i + 3], a[i + 4] + dy, a[i + 5], t != 0 ? t : a[i + 6], false); }
 }
 // the hull: floor, two sides, stern, bow, stem; two benches; two oars; the little roof over the lamp, low on the stem (90 is the dark spot's picture, 91 light boards, 92 dark boards). Whoever sits in it
 // looks over the lamp: its top is a hand's breadth under the eye, so the crosshair and the way ahead stay free (on a mast it stood in the middle of the picture)
@@ -111,8 +111,8 @@ fn bt_open(x: i64, z: i64, ys: i64) -> bool {       // open water: the four plac
 }
 // the surface over a water cell: the cell of air above the column's water (0 when it is not water)
 fn bt_surface(x: i64, y: i64, z: i64) -> i64 {
-    let mut s: i64 = y;
-    let mut k: i64 = 0;
+    let mut s = y;
+    let mut k = 0;
     while (is_water(vox_get(x, s, z)) && k < 12) { s += 1; k += 1; }
     if (k == 0 || k >= 12) { return 0; }
     return s;
@@ -124,9 +124,9 @@ fn bt_z(id: i64) -> i64 { return thing_get(id, 3) * 256 + ((thing_get(id, 7) >> 
 fn bt_put(x: i64, ys: i64, z: i64, turn: i64) -> i64 { return thing_put(BT_KIND, x, ys, z, turn & 4095, 0, 0, 128 | (128 << 8)); }
 fn bt_say(m: i64) { bt_msg = m; bt_msg_t = 240; }
 fn bt_light(x: i64, y: i64, z: i64) -> i64 {         // the level of light a boat stands in, 30 to 100
-    let l: i64 = vox_light(x, y, z);
-    let n: i64 = night_level();
-    let mut sky: i64 = 0; let mut lamp: i64 = 0;
+    let l = vox_light(x, y, z);
+    let n = night_level();
+    let mut sky = 0; let mut lamp = 0;
     if (l >= 0) { sky = (((l >> 4) & 7) * (15 - n)) / 7; lamp = l & 15; }
     return clamp(max(max(sky, lamp), 4) * 100 / 15, 30, 100);
 }
@@ -135,15 +135,15 @@ fn bo_new() { bt_on = false; bt_id = 0; bt_sp = 0; bt_made = 0; bt_ride_load = 0
 // ---- the first boat: one lies at the first river south of home, 14 blocks east of its road ----
 fn bo_found() {
     if (bt_made != 0 || (g_play_t & 15) != 5 || vox_ready() < 96) { return; }
-    let x0: i64 = march_x(0, 0) + 14; let fz: i64 = march_z(0, 0);
-    let pxb: i64 = g_px >> 8; let pzb: i64 = g_pz >> 8;
+    let x0 = march_x(0, 0) + 14; let fz = march_z(0, 0);
+    let pxb = g_px >> 8; let pzb = g_pz >> 8;
     if (abs(pxb - x0) > 70 || pzb < fz - 30 || pzb > fz + 330) { return; }
-    let ys: i64 = LL_SEA + 1;
-    let z1: i64 = min(pzb + 88, fz + 330);
-    for (let mut z: i64 = max(fz + 30, pzb - 88); z < z1; z += 1) {
+    let ys = LL_SEA + 1;
+    let z1 = min(pzb + 88, fz + 330);
+    for (let mut z = max(fz + 30, pzb - 88); z < z1; z += 1) {
         if (!bt_ok(x0, z, ys)) { continue; }
         // the first water: go on to where there are three blocks and a free place (a bridge may cross here)
-        let id: i64 = bt_put(x0, ys, z + 1, 1024);
+        let id = bt_put(x0, ys, z + 1, 1024);
         if (id > 0) { bt_made = 1; bt_lx = x0; bt_lz = z + 1; }
         return;
     }
@@ -162,26 +162,26 @@ fn bo_board(id: i64) {
 // the thing of the boat you sit in follows it (the block it is in, its heading and the part of its place)
 fn bo_sync() {
     if (thing_get(bt_id, 0) != BT_KIND) {       // lost: another is made where you sit, never none
-        let id: i64 = bt_put(bt_px >> 8, bt_ys, bt_pz >> 8, bt_h >> 4);
+        let id = bt_put(bt_px >> 8, bt_ys, bt_pz >> 8, bt_h >> 4);
         if (id <= 0) { return; }
         bt_id = id;
     }
-    let bx: i64 = bt_px >> 8; let bz: i64 = bt_pz >> 8;
+    let bx = bt_px >> 8; let bz = bt_pz >> 8;
     if (thing_get(bt_id, 1) != bx || thing_get(bt_id, 3) != bz || thing_get(bt_id, 2) != bt_ys) { thing_set(bt_id, 1, bx); thing_set(bt_id, 2, bt_ys); thing_set(bt_id, 3, bz); }
     thing_set(bt_id, 4, (bt_h >> 4) & 4095);
     thing_set(bt_id, 7, (bt_px & 255) | ((bt_pz & 255) << 8));
 }
 // the nearest boat within r blocks, 0 for none
 fn bo_nearest(r: i64) -> i64 {
-    let n: i64 = thing_near(g_px >> 8, g_pz >> 8, r, BT_KIND);
+    let n = thing_near(g_px >> 8, g_pz >> 8, r, BT_KIND);
     if (n <= 0) { return 0; }
     return thing_nth(0);
 }
 // the boat you can get into from where you stand, 0 for none: the line on the screen and the press ask the same question
 fn bo_reach() -> i64 {
-    let b: i64 = bo_nearest(6);
+    let b = bo_nearest(6);
     if (b <= 0) { return 0; }
-    let dx: i64 = bt_x(b) - g_px; let dz: i64 = bt_z(b) - g_pz;
+    let dx = bt_x(b) - g_px; let dz = bt_z(b) - g_pz;
     if (dx * dx + dz * dz <= BT_REACH * BT_REACH && abs(thing_get(b, 2) - (g_py >> 8)) <= 4) { return b; }
     return 0;
 }
@@ -193,27 +193,27 @@ fn bo_move(fwd: i64, steer: i64) {
     else { bt_sp = max(bt_sp - BT_DEC, 0); }
     // heading: 45 degrees a second at full speed, a third of it standing
     bt_h = (bt_h + (steer * (48 + (88 * bt_sp) / BT_VMAX)) / 127) & 65535;
-    let h: i64 = (bt_h >> 4) & 4095;
-    let px0: i64 = bt_px; let pz0: i64 = bt_pz; let ys: i64 = bt_ys;
-    let mut vel: i64 = bt_sp >> 4;
+    let h = (bt_h >> 4) & 4095;
+    let px0 = bt_px; let pz0 = bt_pz; let ys = bt_ys;
+    let mut vel = bt_sp >> 4;
     if (vox_get(px0 >> 8, ys, pz0 >> 8) == B_REEDS) { vel = (vel * 2) / 5; }
-    let mut vx: i64 = (vel * isin(h)) >> 14; let mut vz: i64 = (vel * icos(h)) >> 14;
+    let mut vx = (vel * isin(h)) >> 14; let mut vz = (vel * icos(h)) >> 14;
     if (bt_push > 0) { vx = 0 - ((240 * isin(h)) >> 14); vz = 0 - ((240 * icos(h)) >> 14); bt_push -= 1; bt_sp = 0; }
     fl_current(px0 >> 8, ys - 1, pz0 >> 8); vx += fl_cx; vz += fl_cz;      // (running water carries the boat down the stream)
     if (ll_gale() && bt_open(px0, pz0, ys)) { if ((day_index() & 1) == 0) { vx += 50; } else { vx -= 50; } }      // (one day from the west, the next from the east)
     // three blocks of water at the leading edge, or it beaches
     let mut blocked: bool = false;
     if (vx != 0) {
-        let lx: i64 = px0 + (vx >> 4) + (vx > 0 ? 160 : 0 - 160);
+        let lx = px0 + (vx >> 4) + (vx > 0 ? 160 : 0 - 160);
         if (!bt_okp(lx, pz0, ys) || !bt_okp(lx, pz0 - 140, ys) || !bt_okp(lx, pz0 + 140, ys)) { vx = 0; blocked = true; }
     }
     if (vz != 0) {
-        let lz: i64 = pz0 + (vz >> 4) + (vz > 0 ? 160 : 0 - 160);
+        let lz = pz0 + (vz >> 4) + (vz > 0 ? 160 : 0 - 160);
         if (!bt_okp(px0, lz, ys) || !bt_okp(px0 - 140, lz, ys) || !bt_okp(px0 + 140, lz, ys)) { vz = 0; blocked = true; }
     }
     body_size(BT_BODY, 307, 154, 8);
     body_vel(BT_BODY, vx, 0, vz);
-    let r: i64 = body_step(BT_BODY);
+    let r = body_step(BT_BODY);
     if ((r & 6) != 0) { blocked = true; }
     if (blocked) { bt_sp = max(bt_sp - 500, 0); bt_beach += 1; if (bt_beach == 20 && bt_msg_t == 0) { bt_say(BT_MSG_BEACHED); } } else { bt_beach = 0; }
     bt_px = body_get(BT_BODY, 0); bt_pz = body_get(BT_BODY, 2);
@@ -223,10 +223,10 @@ fn bo_look(v: i64, k: i64) -> i64 { return (v * k * g_set_look) / 3; }      // t
 fn bo_ride() -> bool {
     if (!bt_on) { return false; }
     if (g_px != bt_px || g_pz != bt_pz) { bt_on = false; return false; }      // somebody moved the player (a death, a test): the boat stays
-    let mut fwd: i64 = 0; let mut steer: i64 = 0; let mut free: bool = false;
+    let mut fwd = 0; let mut steer = 0; let mut free: bool = false;
     if (g_stk != 0 || sk(0, 0) != 0 || sk(0, 1) != 0) {
         fwd = 0 - dead(sk(0, 1)); steer = dead(sk(0, 0));
-        let rx: i64 = dead(sk(1, 0)); let ry: i64 = dead(sk(1, 1));
+        let rx = dead(sk(1, 0)); let ry = dead(sk(1, 1));
         if (rx != 0 || ry != 0) { free = true; }
         g_yaw16 += bo_look(shape(rx), 5);
         g_pitch16 += bo_look(shape(g_set_inv != 0 ? ry : 0 - ry), 3);
@@ -242,9 +242,9 @@ fn bo_ride() -> bool {
     if (bp(5)) { bo_leave(); return false; }
     bo_move(fwd, steer);
     // the look follows the heading by a sixth of the difference a tick (when the right stick is let go); no tilt of the picture
-    if (!free) { let d: i64 = ((bt_h - g_yaw16 + 98304) & 65535) - 32768; g_yaw16 = (g_yaw16 + d / 6) & 65535; } else { g_yaw16 = g_yaw16 & 65535; }
+    if (!free) { let d = ((bt_h - g_yaw16 + 98304) & 65535) - 32768; g_yaw16 = (g_yaw16 + d / 6) & 65535; } else { g_yaw16 = g_yaw16 & 65535; }
     g_px = bt_px; g_pz = bt_pz; g_py = bt_ys * 256 + 20;
-    let hh: i64 = (bt_h >> 4) & 4095;
+    let hh = (bt_h >> 4) & 4095;
     g_vx = ((bt_sp >> 4) * isin(hh)) >> 14; g_vz = ((bt_sp >> 4) * icos(hh)) >> 14; g_vy = 0; g_wet = 0; g_ground = 1; g_fall = 0;
     g_lag = 0 - 110 + ((isin((g_play_t * 41) & 4095) * 10) >> 14);
     g_blind = true;             // the hand is not seen in a boat (and a tick of input has been read)
@@ -252,25 +252,25 @@ fn bo_ride() -> bool {
 }
 // open water leads d blocks from (x, z) along the turn a: every block of the way is water with two cells of air over it
 fn bt_wet_way(x: i64, z: i64, ys: i64, a: i64, d: i64) -> bool {
-    for (let mut i: i64 = 1; i <= d; i += 1) {
-        let cx: i64 = (x + ((isin(a) * i) >> 6)) >> 8; let cz: i64 = (z + ((icos(a) * i) >> 6)) >> 8;
+    for (let mut i = 1; i <= d; i += 1) {
+        let cx = (x + ((isin(a) * i) >> 6)) >> 8; let cz = (z + ((icos(a) * i) >> 6)) >> 8;
         if (!is_water(vox_get(cx, ys - 1, cz)) || !bt_air(vox_get(cx, ys, cz)) || !bt_air(vox_get(cx, ys + 1, cz))) { return false; }
     }
     return true;
 }
 // B: out at the bank within three blocks (the way you look first), or into the water
 fn bo_leave() {
-    let x: i64 = bt_px; let z: i64 = bt_pz; let ys: i64 = bt_ys;
-    let yaw: i64 = g_yaw16 >> 4;
+    let x = bt_px; let z = bt_pz; let ys = bt_ys;
+    let yaw = g_yaw16 >> 4;
     let mut done: bool = false;
-    for (let mut k: i64 = 0; k < 8 && !done; k += 1) {
-        let off: i64 = k == 0 ? 0 : (k == 1 ? 512 : (k == 2 ? 3584 : (k == 3 ? 1024 : (k == 4 ? 3072 : (k == 5 ? 1536 : (k == 6 ? 2560 : 2048))))));
-        let a: i64 = yaw + off;
-        for (let mut rr: i64 = 2; rr <= 3 && !done; rr += 1) {
-            let cx: i64 = (x + ((isin(a) * rr) >> 6)) >> 8; let cz: i64 = (z + ((icos(a) * rr) >> 6)) >> 8;
-            for (let mut dy: i64 = 2; dy >= 0 - 2 && !done; dy -= 1) {
-                let y: i64 = ys + dy;
-                let below: i64 = vox_get(cx, y - 1, cz);
+    for (let mut k = 0; k < 8 && !done; k += 1) {
+        let off = k == 0 ? 0 : (k == 1 ? 512 : (k == 2 ? 3584 : (k == 3 ? 1024 : (k == 4 ? 3072 : (k == 5 ? 1536 : (k == 6 ? 2560 : 2048))))));
+        let a = yaw + off;
+        for (let mut rr = 2; rr <= 3 && !done; rr += 1) {
+            let cx = (x + ((isin(a) * rr) >> 6)) >> 8; let cz = (z + ((icos(a) * rr) >> 6)) >> 8;
+            for (let mut dy = 2; dy >= 0 - 2 && !done; dy -= 1) {
+                let y = ys + dy;
+                let below = vox_get(cx, y - 1, cz);
                 if (below > 0 && !is_water(below) && below != B_REEDS && bt_air(vox_get(cx, y, cz)) && bt_air(vox_get(cx, y + 1, cz))) {
                     g_px = cx * 256 + 128; g_pz = cz * 256 + 128; g_py = y * 256; done = true;
                 }
@@ -279,9 +279,9 @@ fn bo_leave() {
     }
     if (!done) {          // into the water: four blocks to a side if open water leads there (right, left, behind, ahead), else two, else where the boat floats; never into a wall
         g_px = x; g_pz = z; g_py = ys * 256 - 40;
-        for (let mut k: i64 = 0; k < 8 && !done; k += 1) {
-            let a: i64 = yaw + (((k & 3) == 0) ? 1024 : (((k & 3) == 1) ? 3072 : (((k & 3) == 2) ? 2048 : 0)));
-            let d: i64 = k < 4 ? 4 : 2;
+        for (let mut k = 0; k < 8 && !done; k += 1) {
+            let a = yaw + (((k & 3) == 0) ? 1024 : (((k & 3) == 1) ? 3072 : (((k & 3) == 2) ? 2048 : 0)));
+            let d = k < 4 ? 4 : 2;
             if (bt_wet_way(x, z, ys, a, d)) { g_px = x + ((isin(a) * d) >> 6); g_pz = z + ((icos(a) * d) >> 6); done = true; }
         }
     }
@@ -298,16 +298,16 @@ fn bo_sync_off() { bt_on = true; bo_sync(); bt_on = false; }       // the thing 
 global bt_ax: i64 = 0; global bt_ays: i64 = 0; global bt_az: i64 = 0;
 global bt_shal: bool = false;          // the look met water that holds no boat
 fn bo_aim() -> bool {
-    let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4;
-    let sy: i64 = isin(yaw); let cy: i64 = icos(yaw); let sp: i64 = isin(pit); let cp: i64 = icos(pit);
-    let dx: i64 = (sy * cp) >> 14; let dy: i64 = sp; let dz: i64 = (cy * cp) >> 14;
-    let mut x: i64 = g_px; let mut y: i64 = eye_y(); let mut z: i64 = g_pz; bt_shal = false;
-    for (let mut i: i64 = 0; i < 32; i += 1) {
+    let yaw = g_yaw16 >> 4; let pit = g_pitch16 >> 4;
+    let sy = isin(yaw); let cy = icos(yaw); let sp = isin(pit); let cp = icos(pit);
+    let dx = (sy * cp) >> 14; let dy = sp; let dz = (cy * cp) >> 14;
+    let mut x = g_px; let mut y = eye_y(); let mut z = g_pz; bt_shal = false;
+    for (let mut i = 0; i < 32; i += 1) {
         x += (dx * 64) >> 14; y += (dy * 64) >> 14; z += (dz * 64) >> 14;
-        let v: i64 = vox_get(x >> 8, y >> 8, z >> 8);
+        let v = vox_get(x >> 8, y >> 8, z >> 8);
         if (is_water(v)) {
-            let ys: i64 = bt_surface(x >> 8, y >> 8, z >> 8);
-            let cx: i64 = x >> 8; let cz: i64 = z >> 8;
+            let ys = bt_surface(x >> 8, y >> 8, z >> 8);
+            let cx = x >> 8; let cz = z >> 8;
             if (ys > 0 && bt_ok(cx, cz, ys) && bt_ok(cx + 1, cz, ys) && bt_ok(cx - 1, cz, ys) && bt_ok(cx, cz + 1, ys) && bt_ok(cx, cz - 1, ys)) { bt_ax = x >> 8; bt_ays = ys; bt_az = z >> 8; return true; }
             bt_shal = true;
             return false;
@@ -332,12 +332,12 @@ fn bo_use2(id: i64) -> bool {
         return true;
     }
     if (bo_other) { return false; }
-    let b: i64 = bo_reach();
+    let b = bo_reach();
     if (b > 0) { bo_board(b); sfx_place(); return true; }
     // a boat of its own: look at deep water with the boards and the resin in the satchel
     if (bo_aim()) {
         if (inv_count(B_BOARDS) >= BT_BOARDS && inv_count(I_RESIN) >= BT_RESIN) {
-            let t: i64 = bt_put(bt_ax, bt_ays, bt_az, (g_yaw16 >> 4) + 1024);
+            let t = bt_put(bt_ax, bt_ays, bt_az, (g_yaw16 >> 4) + 1024);
             if (t > 0) { inv_take(B_BOARDS, BT_BOARDS); inv_take(I_RESIN, BT_RESIN); sfx_make(); bt_say(BT_MSG_BUILT); g_stat_made += 1; return true; }
         } else if (inv_count(B_BOARDS) > 0 || inv_count(I_RESIN) > 0) { bt_say(BT_MSG_NEEDS); return true; }
     } else if (bt_shal && !lf_busy() && inv_count(B_BOARDS) >= BT_BOARDS && inv_count(I_RESIN) >= BT_RESIN) { bt_say(BT_MSG_SHALLOW); return true; }
@@ -352,7 +352,7 @@ fn bo_tick() {
     if (bt_on) {
         bo_sync();
         if (night_level() >= 3 || ct_light(bt_px >> 8, bt_ys + 1, bt_pz >> 8) < 48) {      // the lamp at the bow: by night, and under the ground
-            let a: i64 = (bt_h >> 4) & 4095;
+            let a = (bt_h >> 4) & 4095;
             lamp_moving(bt_px + ((isin(a) * 26) >> 10), bt_ys * 256 + 230, bt_pz + ((icos(a) * 26) >> 10), 11, 12);
         }
         return;
@@ -360,7 +360,7 @@ fn bo_tick() {
     bo_found();
     if (bt_ride_load != 0 && vox_ready() >= 16) {      // the save was written while you sat in a boat: you sit in the nearest again
         bt_ride_load = 0;
-        let b: i64 = bo_nearest(4);
+        let b = bo_nearest(4);
         if (b > 0) { bo_board(b); }
     }
     bt_near = bo_reach();
@@ -369,25 +369,25 @@ fn bo_tick() {
 
 // ---- the picture ----
 fn bo_one(x: i64, y: i64, z: i64, h: i64, light: i64, seed: i64, land: bool) {
-    let rock: i64 = (isin((g_play_t * 37 + seed * 500) & 4095) * 16) >> 14;       // 1/16 block
+    let rock = (isin((g_play_t * 37 + seed * 500) & 4095) * 16) >> 14;       // 1/16 block
     if (land) { vox_at(x, y + 4, z); vox_body(BT_SPOT_MODEL, h, 60); }
     vox_at(x, y + rock, z);
     bt_drawn += vox_body(BT_MODEL, h, light);
 }
 fn bo_draw() {
     bt_drawn = 0;
-    let n: i64 = thing_near(g_px >> 8, g_pz >> 8, BT_DRAW_R, BT_KIND);
-    let mut shown: i64 = 0;
+    let n = thing_near(g_px >> 8, g_pz >> 8, BT_DRAW_R, BT_KIND);
+    let mut shown = 0;
     if (bt_on) {
         bo_one(bt_px, bt_ys * 256, bt_pz, (bt_h >> 4) & 4095, max(bt_light(bt_px >> 8, bt_ys, bt_pz >> 8), night_level() >= 3 ? 66 : 0), 0, false);          // (by night its own lamp lights it)
         shown = 1;
     }
-    let mut m: i64 = 0;
-    for (let mut i: i64 = 0; i < n && i < 8; i += 1) { bt_ids[m] = thing_nth(i); m += 1; }
-    for (let mut i: i64 = 0; i < m && shown < BT_MAX_DRAW; i += 1) {
-        let id: i64 = bt_ids[i];
+    let mut m = 0;
+    for (let mut i = 0; i < n && i < 8; i += 1) { bt_ids[m] = thing_nth(i); m += 1; }
+    for (let mut i = 0; i < m && shown < BT_MAX_DRAW; i += 1) {
+        let id = bt_ids[i];
         if (bt_on && id == bt_id) { continue; }
-        let x: i64 = bt_x(id); let z: i64 = bt_z(id); let y: i64 = thing_get(id, 2) * 256;
+        let x = bt_x(id); let z = bt_z(id); let y = thing_get(id, 2) * 256;
         if (thing_get(id, 0) != BT_KIND) { continue; }
         let land: bool = !is_water(vox_get(x >> 8, thing_get(id, 2) - 1, z >> 8));
         bo_one(x, y, z, thing_get(id, 4) & 4095, bt_light(x >> 8, thing_get(id, 2), z >> 8), id & 7, land);
@@ -396,10 +396,10 @@ fn bo_draw() {
 }
 
 // ---- the lines on the screen ----
-fn bo_line(y: i64, c: i64, s: u8[]) { let w: i64 = textw(s); color(C_PANEL); rect((160 - w) / 2 - 3, y - 2, w + 5, 9); ctext(y, c, s); }      // (a plate of its own, as every prompt of the Long Land has)
+fn bo_line(y: i64, c: i64, s: u8[]) { let w = textw(s); color(C_PANEL); rect((160 - w) / 2 - 3, y - 2, w + 5, 9); ctext(y, c, s); }      // (a plate of its own, as every prompt of the Long Land has)
 // the name of the key that uses, as the player's own pad has it: C on a keyboard, X on a pad with sticks, B on the D-pad alone (67, 88, 66)
 fn bo_keych() -> i64 { if (kb()) { return 67; } if (g_stk != 0) { return 88; } return 66; }
-fn bo_key() -> i64 { let k: i64 = bo_keych(); if (k == 67) { return text("C"); } if (k == 88) { return text("X"); } return text("B"); }
+fn bo_key() -> i64 { let k = bo_keych(); if (k == 67) { return text("C"); } if (k == 88) { return text("X"); } return text("B"); }
 fn bo_msg_text(m: i64) -> i64 {
     if (m == BT_MSG_BUILT) { text("A BOAT. "); bo_key(); return text(" TO GET IN"); }
     if (m == BT_MSG_NEEDS) { text("A BOAT NEEDS "); num(BT_BOARDS); text(" BOARDS AND "); num(BT_RESIN); return text(" RESIN"); }
@@ -413,24 +413,24 @@ fn bo_hud() {
     if (g_mode != M_PLAY) { return; }
     // the strip's small mark for the nearest boat (awake in 120 blocks, else the last one you left)
     if (!bt_on) {
-        let b: i64 = bo_nearest(120);
-        let mut bx: i64 = 0; let mut bz: i64 = 0; let mut have: bool = false;
+        let b = bo_nearest(120);
+        let mut bx = 0; let mut bz = 0; let mut have: bool = false;
         if (b > 0) { bx = thing_get(b, 1); bz = thing_get(b, 3); have = true; }
         else if (bt_lx != 1 << 40) { bx = bt_lx; bz = bt_lz; have = true; }
         if (have) {
-            let dx: i64 = bx - (g_px >> 8); let dz: i64 = bz - (g_pz >> 8);
+            let dx = bx - (g_px >> 8); let dz = bz - (g_pz >> 8);
             if (dx * dx + dz * dz > 100) {
-                let rel: i64 = fi_rel(dx, dz);
-                let x: i64 = clamp(80 + (rel * 76) / 1024, 2, 157);
+                let rel = fi_rel(dx, dz);
+                let x = clamp(80 + (rel * 76) / 1024, 2, 157);
                 bt_mark_x = x; color(C_SAND); rect(x - 2, 3, 5, 1); rect(x - 1, 4, 3, 1); rect(x, 1, 1, 2);          // (a hull and its mast, inside the strip: under it the goal's words begin)
             }
         }
     }
     if (g_msg_t > 0) { return; }
-    let mut y: i64 = 88;
+    let mut y = 88;
     if (bt_msg_t > 0 && bt_msg != BT_MSG_OUT) {
         g_ll_said = g_play_t;
-        cursor(0 - 400, 0); let w: i64 = bo_msg_text(bt_msg); let wt: i64 = w + 400;
+        cursor(0 - 400, 0); let w = bo_msg_text(bt_msg); let wt = w + 400;
         cursor((160 - wt) / 2, y); color(C_SAND); bo_msg_text(bt_msg);
         return;
     }
@@ -440,7 +440,7 @@ fn bo_hud() {
         return;
     }
     if (fw_aim() >= 0) { return; }          // (a Wick under the crosshair has the prompt)
-    let key: i64 = bo_keych();
+    let key = bo_keych();
     if (bt_near > 0) { g_ll_said = g_play_t; bo_line(y, C_ACCENT, key == 67 ? "C: GET IN THE BOAT" : (key == 88 ? "X: GET IN THE BOAT" : "B: GET IN THE BOAT")); }
     else if ((inv_count(B_BOARDS) > 0 || inv_count(I_RESIN) > 0) && (g_play_t & 3) == 0 && bo_aim()) { bt_prompt = inv_count(B_BOARDS) >= BT_BOARDS && inv_count(I_RESIN) >= BT_RESIN ? 1 : 2; bt_prompt_t = 8; }
     if (bt_prompt_t > 0) { bt_prompt_t -= 1; if (bt_near == 0) { g_ll_said = g_play_t; if (bt_prompt == 1) { bo_line(y, C_ACCENT, key == 67 ? "C: BUILD A BOAT HERE" : (key == 88 ? "X: BUILD A BOAT HERE" : "B: BUILD A BOAT HERE")); } else { bo_line(y, C_DIM, "A BOAT: 6 BOARDS, 1 RESIN"); } } }
@@ -455,9 +455,9 @@ fn bo_save(a: u8[], at: i64) -> i64 {
 }
 fn bo_load_save(a: u8[], at: i64, end: i64) {
     bt_on = false; bt_made = 0; bt_ride_load = 0; bt_lx = 1 << 40; bt_lz = 0; bt_sp = 0; bt_id = 0;
-    let p: i64 = sec_find(a, at, end, BT_TAG); let len: i64 = sec_len(a, p);
+    let p = sec_find(a, at, end, BT_TAG); let len = sec_len(a, p);
     if (len >= 5) {
-        let f: i64 = get32(a, p + 2);
+        let f = get32(a, p + 2);
         bt_made = f & 1; bt_ride_load = (f >> 1) & 1;
         if ((f & 4) != 0) { bt_lx = get32(a, p + 3); bt_lz = get32(a, p + 4); }
     }

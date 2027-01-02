@@ -4,9 +4,9 @@
 const LT_FIRST: i64 = 98;
 const LT_LAST: i64 = 127;
 
-fn lt_has(id: i64) -> bool { return (id >= LT_FIRST && id <= LT_LAST) || (id >= B_BELT && id <= B_SPOUT); }
+fn lt_has(id: i64) -> bool { return (id >= LT_FIRST && id <= LT_LAST) || (id >= B_BELT && id <= B_EYE); }
 // the picture of a new block that lies about as a heap (long_blocks.ember: the pictures stand in the order of the ids); those of later waves have none yet
-fn lt_tex(id: i64) -> i64 { if (id <= B_SPOUT) { return BE_T + (id == B_SPOUT ? 5 : 1); } if (id == B_CART) { return T_LL + 30; } if (lt_is_track(id)) { return T_LL + TK_T_SIDE; } return id <= B_POT ? T_LL + id - LT_FIRST : (id == B_SHINE ? T_LL + 34 : T_KEEL); }
+fn lt_tex(id: i64) -> i64 { if (id >= B_CORD && id <= B_EYE) { let t: u8[] = "WXYcdfgk"; return t[id - B_CORD] as i64; } if (id <= B_SPOUT) { return BE_T + (id == B_SPOUT ? 5 : 1); } if (id == B_CART) { return T_LL + 30; } if (lt_is_track(id)) { return T_LL + TK_T_SIDE; } return id <= B_POT ? T_LL + id - LT_FIRST : (id == B_SHINE ? T_LL + 34 : T_KEEL); }
 fn lt_is_track(id: i64) -> bool { return id >= B_TRACK && id <= TK_STOP; }
 // by id from 98 on: ticks by hand (0, cannot be dug by hand: SLAG, the pot, which is taken with USE, the light door's stone), and the tool as a figure
 const LT_HARD: i64[30] = [12, 18, 160, 0, 40, 60, 40, 12, 50, 20, 20, 0, 30, 30, 40, 60, 8, 0, 30, 30, 30, 30, 30, 30, 30, 30, 30, 0, 0, 60];
@@ -20,6 +20,6 @@ fn lt_drop(id: i64) -> i64 {
     return id;
 }
 fn lt_name(id: i64) -> i64 {
-    if (id < B_RLEAF) { return text(id == B_SPOUT ? "SPOUT" : (id < B_SPOUT ? "BELT" : "")); }          // (a row for each number from 98 on)
+    if (id < B_RLEAF) { return fw_row("BELT|BELT|BELT|BELT|SPOUT|CORD|CORD|PLATE|PLATE|PULL|PULL|LIFT|DUSK EYE", id - B_BELT); }          // (a row for each number from 98 on)
     return fw_pad("RED LEAF||||||ASH|||||||||||CLINKER|||||||SLAG||||||||||SALT CRUST||||ROADSTONE|||||SHINGLES||||||THATCH||||||||PLASTER|||||||WINDOW||||||||WINDOW||||||||POT|||||||||||KEG|||||||||||BURNING LEAVESORDER BOARD|||BELL||||||||||SHINE MOSS||||LIGHT DOOR||||TRACK|||||||||TRACK|||||||||TRACK|||||||||TRACK|||||||||TRACK|||||||||TRACK|||||||||POINT|||||||||POINT|||||||||STOP||||||||||||||||||||||||||||||||||||||CART||||||||||", 14, id - B_RLEAF);
 }

@@ -1,0 +1,9 @@
+// A cart that calls one of the console's own inner words by hand, with a large number (plan_GPU_SHADERS 10.1): the number once sized a table. Refused at load, whatever the number is.
+@shader
+fn s(x: f32, y: f32) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < 10; i += 1) { if (__turn(3000000) != 0) { break; } n += 1; }
+    return n & 15;
+}
+@on_tick
+fn tick() { cls(1); shade(s); }

@@ -303,11 +303,50 @@ function originMayPost(origin, ownOrigin, allowed) {
   try { return isLoopbackHost(new URL(origin).hostname) && isLoopbackHost(new URL(ownOrigin).hostname); } catch (e) { return false; }
 }
 
+// ---- What a cart may ask of the graphics chip ----
+// The console refuses these carts itself when it loads them (console/core/console_shader.cpp); here they are refused when they are published, so that
+// a player with an older program never gets one. Any mention counts, in a comment or a text too: a wrong no costs the author a word, a wrong yes more.
+const MAX_SHADERS = 32;
+const MARK_REACH = 64;   // so many characters of blanks and comments may stand between the `@` and its word; more is counted as a shader
+
+// How many `@shader` a text holds. The language takes blanks and comments between `@` and `shader`, so a plain search would miss some. Linear in the text.
+function countShaders(source) {
+  let n = 0;
+  for (let i = source.indexOf('@'); i >= 0; i = source.indexOf('@', i + 1)) {
+    let j = i + 1;
+    const end = j + MARK_REACH;
+    for (;;) {
+      if (j >= end) break;
+      const c = source.charCodeAt(j);
+      if (c === 32 || (c >= 9 && c <= 13)) { j++; continue; }
+      if (c !== 47) break;
+      const d = source[j + 1];
+      if (d !== '/' && d !== '*') break;
+      let k = j + 2;
+      while (k < end && k < source.length && (d === '/' ? source[k] !== '\n' : !(source[k] === '*' && source[k + 1] === '/'))) k++;
+      if (k >= end) { j = end; break; }
+      j = k + (d === '/' ? 1 : 2);
+    }
+    if (j >= end || (source.startsWith('shader', j) && !/[A-Za-z0-9_]/.test(source.charAt(j + 6)))) n++;
+  }
+  return n;
+}
+
+// What a cart's text may ask of the chip: { ok: true } or { ok: false, error }.
+function checkShaders(source) {
+  const n = countShaders(source);
+  if (n > MAX_SHADERS) return { ok: false, error: 'a cart may have ' + MAX_SHADERS + ' shaders, this one has ' + n };
+  const own = n ? /(?:^|[^A-Za-z0-9_])(__[A-Za-z0-9_]{0,40})/.exec(source.replace(/(^|[^A-Za-z0-9_])_+(?![A-Za-z0-9_])/g, '$1')) : null;
+  if (own) return { ok: false, error: 'names that begin with two underscores are the console\'s own, a cart with a shader cannot use them: ' + own[1] };
+  return { ok: true };
+}
+
 module.exports = {
   MIN_TAG_LEN, MAX_TAG_LEN, MAX_BOARD_LEN, MAX_ENTRIES, DEFAULT_LIMIT, MIN_SCORE, MAX_SCORE, MAX_LB_BODY_BYTES, BOARDS_OF_A_SENDER, MAX_BOARDS_MADE,
   isValidLeaderboardSlug, normalizePlayerTag, normalizeBoard, validateScore, clampLimit,
   BOARD_TABLE, isShippedName, boardRule, boardFacts, boardList, boardMaxScore, textNamesBoard, checkSubmission,
   isBetter, bestOfEach, rankAll, sortAndRankEntries, upsertLeaderboardEntry,
+  MAX_SHADERS, countShaders, checkShaders,
   headOf, shellOf, resolveShell, MAX_DECISIONS, MAX_EVENTS, isDecision, trimLog, recentLog, isKeptName, storeWins, authorOf,
   nameTaken, roomFor, MAX_COMMUNITY_CARTS_DEFAULT, MAX_CARTS_PER_AUTHOR, NEW_ACCOUNT_CARTS, isHeld, RateWindow, senderOf, homeOf, isLoopbackHost, originMayPost,
 };

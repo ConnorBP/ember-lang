@@ -663,7 +663,7 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
       - [ ] Calm (the host's colour slewing) is not visible to the cart; the hand's light is eased and nothing flashes, HAND OFF is the fallback. Look at the hand on the handheld itself (the cube's colours are read back from the block icon) and with Calm on.
       - [x] The label could use `item_use` (long lines) in the satchel's style; now a short button hint (PLACE, SOW, EAT, USE) is shown. (Done 2026-12-26: "Done in cairnlight-polish: the label shows the item_use text for two seconds after a change where it fits 140 pixels, else the button hint.".)
       - [ ] Only one block shows cracks at a time (the console marks one cell); the second left block keeps its progress without a picture.
-  - [ ] Stage 6: frame-time controller, the CPU's pace on old devices, quarantine, hostile test shaders; then the Market accepts `@shader` carts.
+  - [x] Stage 6: the Market accepts `@shader` carts (2027-01-02, the owner's decision). Built before: the frame-time controller, the limits by count, a lost context. Open stays the CPU's pace on old devices (A3 above).
   - [x] Stage 7: the guide page, editor help and completion, the five examples as carts. (Done 2026-12-26: help, hover and completion for every shader word of the guide and sget (web/console/editor.js SHADER_FNS; ide_logic_test compares the guide with the list, control included); the 29 examples of console/examples open as a cart of the user's own from OPEN AS A GAME in the guide and from Examples in the Share menu (web/console/examples/, tools/build_web_examples.cjs, examples_check.mjs; all 29 open and run on a rebuilt m.)
 
 - [ ] **Spire Flight polish pass** (`docs/ROADMAP.md`, "Spire Flight: a Romi Tale"): the cart is complete from title to ending and registered; go back for detail. Human playtest and difficulty (the planner bot loses 2 lives in the whole game and a stationary Romi survives past tick 1800 on stages 2 and 3); stage 2 sky banding and bullet contrast on the red sky; the Kitebinder and Lamplighter hit flash reads as a white box; stage-select "NEXT" line placement; more enemy and hazard variety per stage; boss 3 is slow for the bot (4895 of 5400 timeout ticks); `gen_stages.cjs` has a leftover placeholder in `s3()`; final art and music pass. The game merged 2026-12-22 (PR #90, through PR #93). [DONE 2026-12-23 on feat/polish-spire-flight, the reviewer's list: readable shots, lanterns and warning on stage 2, held A fires, foe tells, pick-up banners, the Storm Crown's own look, a lit spire on every win and the named next stage, Lamplighter 520 and the Kitebinder's aimed trio, a bloom pays 500, the gust and boss-leaving banners; see the ROADMAP section "Spire Flight: the polish round"] still open there: title mark and goal line after the ending, a hint for the Hush Cloud's burst, the boss hit flash, a Bellfly tell, retaking `jit_level0_golden.txt` and the QEMU pins on a host build, a human playtest. (2026-12-26: do NOT tick the box. Strike only four of its open sub-points: title mark and goal line after the ending (with the NEW GAME wording once a continue was used), the Hush Cloud burst hint, the boss hit flash in the bosses' own lighter colours, the Bellfly lane mark 40 ticks ahead; jit_level0_golden.txt is re-recorded for this cart. Still open there: human playtest and difficulty, the QEMU pins.)
@@ -1704,7 +1704,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
   - [ ] The coarse start of the rays (on the web page since wave two) shows no gain in walking tours on the handheld.
   - [x] Six stale controls in `cairnlight_feel_test`; comments that still call the coarse start a trial. (2027-01-01: done: 234725a0 refreshed the stale controls of `cairnlight_feel_test` (no word of a trial is left in it))
   - [ ] ~~The halo's compute dispatch runs only on the Mali-G31 with driver r13p0: try the other handhelds.~~ (each chip tries it by itself now, 2027-01-01) The switch that turns the overlap off in light games has about 1 ms of margin.
-- [ ] Waves three to six (wave two: see "The Long Land, Wave Two"; running water and slag: see "Water and Slag That Run"): what the slag is good for, orders, glass; track and carts (done 2026-12-28: see "Track and Rail Carts"); belts, cords, weather; the long nights.
+- [ ] Waves three to six (wave two: see "The Long Land, Wave Two"; running water and slag: see "Water and Slag That Run"): what the slag is good for (done 2027-01-01, at the end), orders, glass; track and carts (done 2026-12-28: see "Track and Rail Carts"); belts, cords, weather; the long nights.
 
 ## The Code Audit of 2026-12-27
 
@@ -1782,7 +1782,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [x] A region of a newer save format is left alone, also when one builds there; before, the older program wrote over it.
 - [x] The docs file may be 512 KB: it is loaded when somebody opens the docs, never at the start.
 - [ ] No person has played with it yet: the feel of a current, how far slag throws, how loud a brook is.
-- [ ] The slag has no content of its own: orders, the Cinderlands' tower with the slag led into its bowl, what clinker is good for (package `ll-slag`).
+- [x] The slag has content of its own (done 2027-01-01, see "Cairnlight: what the slag is good for" at the end): three fires, a flame in a bucket, kilns, moats, clinker that holds a jet, the order for black powder.
 - [ ] One content for all the buckets one carries.
 - [ ] A boat needs three blocks of water under it, so it rides a current only in a deep canal with a weir.
 - [ ] A cart that lets a whole floor of 961 slag cells set in one go makes one tick of 18 ms on the handheld, sixty-four hollows of 961 cells filled in one tick 12 ms once.
@@ -2304,6 +2304,40 @@ What the player gets, how the goods are kept safe, costs and older programs: `do
 - [ ] `vox_draw` (no graphics chip) shows a sliding picture at rest, as it always did.
 - [ ] The old belt works (wave 6) are to be the place where one meets the first belt; until then it is the recipe and one line of help.
 
+## Cairnlight: cords, plates, pulls, the lift, the dusk eye (2027-01-01, `feat/ll-cords`)
+What the player gets, what was decided, costs and older programs: `docs/planning/plan_LONG_LAND.md`, 5.5; the code: `console/carts/cairnlight/long_cords.ember`, its head first.
+- [x] Cords go into ground, floor and wall and are drawn on while the button is held; 48 parts a net, one more is refused with a sentence. A pull stays as one leaves it, and all pulls on one cord move together; a plate is pulled by whoever and whatever stands on it; a dusk eye by the night.
+- [x] What hears a net: lamps, doors, shutters, points, stops, belts, spouts, lifts; in the moment of a pull kegs, bells and sluice plugs. Decided: a pulled belt stands.
+- [x] The lift climbs along the cord beside it and takes you, creatures, heaps, bundles, loads and goods with it; it asks for room first and stands where there is none. Nobody is put into a block, nothing is run over.
+- [x] Nothing about a net is in the save: the sources' blocks are the truth, and a net is looked through when one of its sources comes near. So a battery that dies, two files of different age and land that slept are one case.
+- [x] Decided: a cord that would pull itself for ever (a lift and its own plate) comes to rest; blocks are no weight.
+- [x] A world with the first of these things is a land 3xx: the game of the belts shows it and does not play it.
+- [x] `console/tests/cairnlight_cords_test.cjs`, in the web gate: two worlds of 60 rounds of random play, a battery that dies at 151 chosen moments, every item counted; 32 controls.
+- [x] `fall_check` and `be_sand` called each other in a circle since the belts, and the game stayed on the interpreter in the browser: `fall_go` (interact.ember).
+- [x] After the join (`fix/cords-joined`), what a second pair of eyes found: a cord dug while its net is told came back beside its heap; goods went through a ceiling; one waiting lift kept the goods on all others; a lift took a spring out of its shaft (decided: it waits before one); a pull while the list is full, a seventeenth lift, a lift left half way by a net without a pull, an empty boat under a lift. Each with a test that fails on the old text. Random play digs while a net is told, counts cords, lamps and sources, and plays a fixed scene first. Words: `DOORS OPEN, LAMPS LIT, BELTS STOP`, and the cord `GOES INTO FLOOR AND WALL`.
+- [ ] On the handheld nothing of this was measured yet. The bench is prepared (`tools/make_ll_base_cart.cjs --base cords` and `--base pulled`).
+- [ ] The slats of a belt that stands run on, as before: a belt has no number for standing still. 61 to 66 are free.
+- [ ] The block of the lift goes by steps of a whole block; the eye of whoever rides goes evenly, and whoever looks on sees the steps. Smooth: model 4 (kept free for it) drawn over the block while it is on its way.
+- [ ] Glazed lamps and windows do not hear a cord. A glazed lamp would need a number for being out.
+
+## Cairnlight: what the slag is good for (2027-01-01, `feat/ll-slag-2`)
+The three fires, what slag and clinker do, what was not taken from the draft of 2026-12-29, the balance: `docs/planning/plan_LONG_LAND.md`, 5.2b; the code: `console/carts/cairnlight/long_slag.ember`, its head first.
+- [x] The Cinderlands, the Kettles and the Pale Sands ask something before their bowl takes a flame: slag round it chokes the flame, a jet drowns it, sand in the stair chokes it. Each has three answers that cost something else and leave something else behind.
+- [x] A bucket of slag is a flame for any bowl; slag beside a kiln or a hearth lights it without fuel; nothing that walks steps into slag, so it is a moat and its lamp; clinker and other stone no keg breaks hold the jet of the Kettles; one bucket makes a way over a river.
+- [x] The order for black powder takes a bucket of slag scooped in the Cinderlands (before, a burning leaf, where no leaf grows) and says so when the eight ash are there.
+- [x] Slag asks before it is poured where it would burn something. No fire takes the place of what lies in a bowl.
+- [x] `console/tests/cairnlight_slag_test.cjs`, in the web gate in five processes: untouched towers, wrong answers, uses, every answer played by a bot with buttons, the balance, random play with a machine that is switched off.
+- [x] Found on the way: after a death or a night slept through, the hints of the lands (the Pale Sands, the Emberwood, the Fens ...) never came again in about half of all cases. They were asked for at a tick of the clock that an odd distance between the clock and the ticks of play never met. Repaired for the Long Land; the wide island keeps its own line, whose hints have the same fault.
+- [x] Found on the way: a crate that stood in a bowl was gone with what it held when the bowl was lit.
+- [ ] No person has played the three fires yet: whether ten seconds after a jet are enough, whether the wind of the Sands is a nuisance or a thought.
+- [ ] The Meadows but for home ask nothing (the plan's "the stair has fallen" is in the land's rule for home only). The Fens and the Rime ask for dry and warm hands, which whoever comes dry and warm has.
+- [x] The wind of the Pale Sands (2027-01-01, after the review): with all twelve gaps open nobody digs the stair free, with six shut somebody who hurries does in about 40 seconds. Before, a quick digger won with every gap open, and a slow one lost with four.
+- [x] A fire of the Cinderlands that an older game had lit, its crate not set yet, gets its gift at once again; only a tower lit with a bucket of slag waits for a cold rim.
+- [ ] The bucket's picture is the same whether it is empty, holds water or slag; only its name says it.
+- [ ] One content for all the buckets one carries (as before).
+- [ ] Running water does not stop creatures yet, only slag does.
+- [ ] The handheld has not measured the jet and the blown sand: `romi_work/slag/bench` is ready.
+
 ## Cairnlight: fast land, carts at ten, a quick later start (2027-01-01, `feat/ll-fast`)
 How it works and the numbers: `docs/planning/plan_LONG_LAND.md`, 5.4b; the code: `console/core/console_vox_far.cpp`, the planner in `console/core/console_vox_gpu.cpp`, `console/core/cart_image.hpp`, `console/native/cart_store.hpp`.
 - [x] Rail carts go 10 blocks a second (`CT_VMAX`). Land and horizon stand ahead of them in every direction: `console/tests/vox_ride_test.cpp`, by units and without a clock.
@@ -2404,6 +2438,10 @@ Measured on the ANS13 (processor time of all threads a picture, glow in one disp
 - [x] A picture that is the same as the one before is not drawn again (menu, pause, a puzzle that waits).
 - [ ] **Depth for a later shader.** There is depth now: `deep(colour, brightness, d)` writes a distance a pixel, sprites and draws with `away(d)` are hidden by it, and the block world has a rough depth stage of its own before its rays. But no shader can READ the distance an earlier one wrote: the picture stage keeps it in two bytes of its target, and a grid (`@grid(160, 144) @shader`), which can hold a distance a pixel, may not ask the block world. Wanted: a word for the distance at a pixel and its neighbours (for instance `depth(x, y)`), on the chip from the target that exists already, the same number on the processor. For fog by distance, soft corners between blocks, outlines, mist over water, rays of the sun, a blur of what is far away.
 - [ ] After that: one effect of each kind measured on the ANS13 before Cairnlight takes any (its `land` has about 800 of 8,000 steps a pixel left, a later stage has its own count).
+
+## Limits for shaders (2027-01-02)
+- [x] A game may have 32 `@shader` functions and 1 MB of chip text; names with two leading underscores belong to the console; builds in one run are counted. Held by the console and asked by the Market when a game is published.
+- [ ] The guide and the skill name these limits (comes with the depth words).
 
 ## Functions the interpreter did not decode (2027-01-01, `fix/interp-homes`)
 Why, how often and what is left: `docs/planning/plan_INTERP_SPEED.md`, 2.1.
