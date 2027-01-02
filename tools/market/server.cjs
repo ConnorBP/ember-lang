@@ -14,6 +14,7 @@ const { loadCatalogFromDir, buildEnvelope } = require('./build_index.cjs');
 const { createAuthAdmin } = require('./auth_admin.cjs');
 const { createLeaderboardStore } = require('./leaderboards.cjs');
 const R = require('./rules.cjs');
+const AG = require('./agent_grants.cjs');
 const aiReviewer = require('./ai_reviewer.cjs');
 
 const DEFAULT_MAX_BODY_BYTES = 1572864; // 1.5 MiB
@@ -33,6 +34,10 @@ const MIME_BY_EXT = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.txt': 'text/plain; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.md': 'text/markdown; charset=utf-8',
+  '.webmanifest': 'application/manifest+json',
 };
 
 function atomicWriteFile(destPath, data) {
@@ -367,19 +372,24 @@ function createMarketServer(opts) {
     if (candidate !== staticWebDir && !candidate.startsWith(staticWebDir + path.sep)) {
       return sendJson(req, res, 400, { ok: false, error: 'bad path' });
     }
-    if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
+    let found = candidate;
+    // as on Pages: /agent/login is agent/login.html
+    if ((!fs.existsSync(found) || !fs.statSync(found).isFile()) && !pathname.endsWith('/') && fs.existsSync(candidate + '.html')) found = candidate + '.html';
+    if (!fs.existsSync(found) || !fs.statSync(found).isFile()) {
       return sendJson(req, res, 404, { ok: false, error: 'not found' });
     }
-    const real = fs.realpathSync(candidate);
+    const real = fs.realpathSync(found);
     if (!real.startsWith(staticWebDir + path.sep)) {
       return sendJson(req, res, 403, { ok: false, error: 'forbidden' });
     }
     const ext = path.extname(real).toLowerCase();
     const buf = fs.readFileSync(real);
-    res.writeHead(200, baseHeaders(req, {
+    // the page where a person says yes to an agent may not be shown inside another page (as the admin pages, tools/build_pages_site.sh)
+    const framed = /^agent\/login(\.html)?$/.test(rel) ? { 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "frame-ancestors 'none'" } : {};
+    res.writeHead(200, baseHeaders(req, Object.assign({
       'Content-Type': MIME_BY_EXT[ext] || 'application/octet-stream',
       'Content-Length': String(buf.length),
-    }));
+    }, framed)));
     res.end(buf);
   }
 
@@ -410,14 +420,87 @@ function createMarketServer(opts) {
     return JSON.parse(buf.toString('utf8'));
   }
 
+  // a setting: a whole number from 0 up; empty, text and negative numbers keep the default
+  const agentSetting = (v, dflt) => { if (v === undefined || v === '') return dflt; const n = Number(v); return Number.isInteger(n) && n >= 0 ? n : dflt; };
+  // ---- Agent passes (rules in agent_grants.cjs, shared with the Pages Functions); the store is this process's memory ----
+  const agentStore = new Map();   // key -> { value, until }
+  const agentRates = AG.makeLimiter();   // tables of their own: no other traffic can push an agent limit out
+  const agentIo = {
+    now: () => Date.now(),
+    get: async (key) => { const e = agentStore.get(key); if (!e) return null; if (e.until <= Date.now()) { agentStore.delete(key); return null; } return JSON.parse(e.value); },
+    put: async (key, obj, ttl) => { agentStore.set(key, { value: JSON.stringify(obj), until: Date.now() + ttl * 1000 }); },
+    del: async (key) => { agentStore.delete(key); },
+    list: async (prefix) => { const out = []; for (const [k, e] of agentStore) if (k.startsWith(prefix) && e.until > Date.now()) out.push(JSON.parse(e.value)); return out; },
+    limit: (key, max, windowMs) => agentRates(key, max, windowMs),
+    mayWrite: async () => true,
+    config: { perDay: agentSetting(envCfg.EMBER_AGENT_CODES_PER_DAY, 90), perHome: agentSetting(envCfg.EMBER_AGENT_CODES_PER_HOME, 12) },
+    slugState: async (slug, userId) => {
+      const x = loadCatalogAll().find((c) => c && c.entry && c.entry.slug === slug);
+      const hit = x && x.entry;
+      if (!hit) return R.isKeptName(slug) ? 'others' : 'free';   // a name kept for the site is not free
+      return !hit.official && hit.owner_id && hit.owner_id === userId ? 'yours' : 'others';
+    },
+  };
+  // a pass that may publish: the account it belongs to (never an administrator) and the one game it names
+  async function agentPassOf(req) {
+    const h = String((req.headers && req.headers.authorization) || '');
+    if (!/^Bearer\s/i.test(h)) return null;
+    const v = await AG.verify(agentIo, h.replace(/^Bearer\s+/i, '').trim(), R.senderOf((req.socket && req.socket.remoteAddress) || 'unknown'));
+    if (!v.ok) return { error: v };
+    const user = aa.state.users[v.pass.user_id];
+    if (!user || user.banned) return { error: { status: 403, error: 'account not allowed to publish' } };
+    if (user.sessions_revoked_at && v.pass.created < user.sessions_revoked_at) return { error: { status: 401, error: 'invalid, ended or expired agent pass' } };
+    return { user: Object.assign({}, user, { role: 'author' }), pass: v.pass };
+  }
+  async function handleAgentRoute(req, res, pathname) {
+    const send = (r) => sendJson(req, res, r.status, r.ok ? Object.assign({ ok: true }, r.body) : { ok: false, error: r.error });
+    const rest = pathname.slice('/api/v1/agent/'.length);
+    let body = {};
+    if (req.method === 'POST') {
+      try { body = await readJsonSmall(req); } catch (e) { return sendJson(req, res, 400, { ok: false, error: 'invalid JSON body' }); }
+    }
+    const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
+    const signedIn = (needCsrf) => {
+      const auth = aa.authenticateRequest(req);
+      if (!auth.authenticated || !auth.user) { sendJson(req, res, 401, { ok: false, error: 'sign in first' }); return null; }
+      if (auth.user.banned) { sendJson(req, res, 403, { ok: false, error: 'account is banned' }); return null; }
+      if (needCsrf && !aa.verifyCsrf(req, auth)) { sendJson(req, res, 403, { ok: false, error: 'invalid or missing CSRF token' }); return null; }
+      return auth;
+    };
+    // the kit asks for a code and for the answer, not a page: a browser always says where a page comes from (Origin), a program does not
+    if ((rest === 'device' || rest === 'token') && req.method === 'POST' && req.headers && req.headers.origin) return sendJson(req, res, 403, { ok: false, error: 'codes are asked for by a program, not by a web page' });
+    if (rest === 'device' && req.method === 'POST') return send(await AG.start(agentIo, { slug: body.slug, secretHash: body.secret_hash, sender: R.senderOf(ip), home: R.homeOf(ip) }));
+    if (rest === 'token' && req.method === 'POST') return send(await AG.poll(agentIo, { deviceCode: body.device_code, sender: R.senderOf(ip) }));
+    if (rest === 'device/lookup' && req.method === 'POST') {
+      const a = signedIn(true); if (!a) return;
+      return send(await AG.lookup(agentIo, { code: body.user_code, userId: a.user.id, handle: a.user.handle || a.user.name || '' }));
+    }
+    if (rest === 'device/decide' && req.method === 'POST') {
+      const a = signedIn(true); if (!a) return;
+      if (typeof body.approve !== 'boolean') return sendJson(req, res, 400, { ok: false, error: 'approve must be true or false' });
+      return send(await AG.decide(agentIo, { code: body.user_code, userId: a.user.id, handle: a.user.handle || a.user.name || '', approve: body.approve }));
+    }
+    if (rest === 'passes' && req.method === 'GET') {
+      const a = signedIn(false); if (!a) return;
+      return send(await AG.list(agentIo, { userId: a.user.id }));
+    }
+    if (rest.startsWith('passes/') && req.method === 'DELETE') {
+      const a = signedIn(true); if (!a) return;
+      return send(await AG.revoke(agentIo, { userId: a.user.id, id: rest.slice('passes/'.length) }));
+    }
+    return sendJson(req, res, 404, { ok: false, error: 'unknown agent endpoint' });
+  }
+
   async function handlePostCart(req, res) {
     const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
-    const auth = aa.authenticateRequest(req);
+    const pass = await agentPassOf(req);
+    if (pass && pass.error) return sendJson(req, res, pass.error.status, { ok: false, error: pass.error.error });
+    const auth = pass ? { hasCookie: false, authenticated: true, user: pass.user, session: null, agentPass: pass.pass } : aa.authenticateRequest(req);
     if (auth.hasCookie && !auth.authenticated) {
       return sendJson(req, res, 401, { ok: false, error: auth.error || 'invalid session' });
     }
     if (auth.authenticated) {
-      if (!aa.verifyCsrf(req, auth)) {
+      if (!auth.agentPass && !aa.verifyCsrf(req, auth)) {
         return sendJson(req, res, 403, { ok: false, error: 'invalid or missing CSRF token' });
       }
       if (auth.user.banned) {
@@ -452,6 +535,9 @@ function createMarketServer(opts) {
 
     if (!auth.authenticated && !allowAnonPublish && !(payload.pubkey && payload.signature)) {
       return sendJson(req, res, 401, { ok: false, error: 'sign in to publish' });
+    }
+    if (auth.agentPass && (payload.slug !== auth.agentPass.slug || (payload.kind !== undefined && payload.kind !== 'game') || payload.pubkey || payload.signature || payload.meta_signature || payload.official)) {
+      return sendJson(req, res, 403, { ok: false, error: 'this agent pass may publish only the game "' + auth.agentPass.slug + '", as a game' });
     }
 
     const sourceBuf = Buffer.from(payload.source, 'utf8');
@@ -1014,6 +1100,11 @@ function createMarketServer(opts) {
     if (req.method === 'OPTIONS') {
       res.writeHead(204, baseHeaders(req));
       return res.end();
+    }
+
+    if (pathname.startsWith('/api/v1/agent/')) {
+      handleAgentRoute(req, res, pathname).catch((err) => sendJson(req, res, 500, { ok: false, error: err && err.message ? err.message : 'agent error' }));
+      return;
     }
 
     // ---- Auth routes (/api/v1/auth/*) ----

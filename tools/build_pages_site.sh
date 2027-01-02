@@ -79,5 +79,11 @@ cat > "$out/_headers" <<'HEADERS'
 /admin/*
   X-Frame-Options: DENY
   Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+/agent/login
+  X-Frame-Options: DENY
+  Content-Security-Policy: frame-ancestors 'none'
+/agent/login.html
+  X-Frame-Options: DENY
+  Content-Security-Policy: frame-ancestors 'none'
 HEADERS
 echo "built the site in $out (with _headers)"

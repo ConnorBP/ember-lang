@@ -2291,6 +2291,37 @@ Measured on the ANS13 (processor time of all threads a picture, glow in one disp
 - [ ] **Depth for a later shader.** There is depth now: `deep(colour, brightness, d)` writes a distance a pixel, sprites and draws with `away(d)` are hidden by it, and the block world has a rough depth stage of its own before its rays. But no shader can READ the distance an earlier one wrote: the picture stage keeps it in two bytes of its target, and a grid (`@grid(160, 144) @shader`), which can hold a distance a pixel, may not ask the block world. Wanted: a word for the distance at a pixel and its neighbours (for instance `depth(x, y)`), on the chip from the target that exists already, the same number on the processor. For fog by distance, soft corners between blocks, outlines, mist over water, rays of the sun, a blur of what is far away.
 - [ ] After that: one effect of each kind measured on the ANS13 before Cairnlight takes any (its `land` has about 800 of 8,000 steps a pixel left, a later stage has its own count).
 
+## Agent kit round 4 (2027-01-02, `feat/agent-kit-4`, kit 1.5.0)
+After the owner's own first use: one file, poor music, no shaders, music the editor did not know, no way to publish. Round 1 trials are in the agent trials folder (lighthouse and fox).
+- [x] Several files from the first minute: `init` lays down main, player, world, levels, art, hud, music (small, working); the skill says what goes where; `check` hints at a file over 400 lines and at one long file.
+- [x] Music: a skill `ember-music` (how a tune is built, moods, cues, sound effects, mistakes) with tunes to copy (`ai-skills/ember-music/tunes/`); the starter has a real tune in the block form the editor's Music tool reads; `check` hints at a game with no music.
+- [x] Looks: a skill `ember-look` with five ready looks and a picture each (night sky with light, sunset city, water, heat and embers, mist); `check` hints at a game with no light or shader.
+- [x] The way of working: plan in ten lines, look and sound early, the list "A game someone plays twice" with pictures.
+- [x] The kit command `music` (done: plain-word weak points calibrated on 123 tunes of our carts, piano roll picture, WAV, played-from, `ember_music` tool); the editor finding of any tune is `web/console/music_find.js` (done, tested; the coordinator brings it into the editor with `ux`). Was: `music` (check, piano roll picture, WAV, which moment plays which tune); the Music panel finding and editing ANY tune literal (functions in `web/console/music_kit.js`, for the editor branch).
+- [x] `login` and `publish` (done, both servers, tests `console_agent_login`, `console_agent_login_pages`; attacker's notes are local, open item: a reviewer before it goes live; the account menu does not link to `/agent/login` yet). Was: `login` and `publish` for an agent (device code, one game, one hour, the person says yes on the page), server side in `functions/api/v1/[[route]].js` and `tools/market/server.cjs`; the attacker's view in the local audit notes.
+- [x] The page `/agent/`: shorter, two games made this way, the publish step, one line to paste.
+- [ ] Round 2 and 3 of the trials.
+- [x] Round 1 and round 2 trials compared; small items from them: link size in the skill, `link` writes `play.html` for a long address (`--full` prints it), `docs` answers kit questions (publish, link size), `basics.md` (what most games need), no compound shell lines, the bot-as-fairness standard, "which moment has which tune", no browser of your own, "not too dark" (and `play` says so).
+- [x] A game opened from a link keeps its small saves under the link's check value (last 30 games), `web/console/saves.js` + `app.js`, test in `saves_isolation_test`.
+- [ ] Round 3 of the trials (two other sentences; the trial site now also serves the Market API, and `tools/agent_kit/trial_person.mjs` plays the person who says yes).
+- [ ] The editor Music tool does not read `reverb`, `glue`, `send` or a `pad` lane although the engine plays them: a game using them cannot be opened as a tune in the editor (editor gap, for `ux`).
+- [ ] `/agent/login`: a reviewer before it goes live; link it from the account menu.
+
+## Agent sign-in repairs after the review (2027-01-02, `feat/agent-kit-4`, kit 1.5.1)
+The review of `/agent/login` found eight things to close before it goes live and four to take along. Details and proofs are local (audit notes), not here.
+- [x] Ending and listing passes: a made-up id costs no KV delete, each account is limited, a list that cannot be read is an error and makes no new pass.
+- [x] Made-up polls and passes cost no write, delete or list; the limits of the agent routes are in tables of their own, and only a right secret or pass is counted.
+- [x] The codes of agents have their own count (90 a day, 12 a day for one home) and are not switched off by what players write.
+- [x] The yes page knows a name that waits for review (a hidden game is "yours" or "others").
+- [x] The kit's login and publish refuse a site nobody agreed to; the kit keeps `.ember-kit/.gitignore` when it writes a pass; a link named `.ember` that leads elsewhere is not read as a game; tests started from a folder that holds `.ember-kit` do not run.
+- [x] The code alone does not block the real agent; the page says who is signed in and under which name the game appears; a code is asked for only by a program (a request with an Origin is refused); a frame header for the page (Pages `_headers` and the local server).
+- [x] Tests: `console_agent_login_repairs` (new, Pages functions with the KV model; red on the old commit 20 times, green now), new sections in `console_agent_login`, `console_agent_login_pages`, `pwa_site`.
+- [ ] A second look by the reviewer; then the account menu may link to `/agent/login`.
+- [x] `ember-music` skill: the caveat is dropped (the Music tool reads every line; listening in the tab does not play pad, reverb, send, glue, duck). The finder is the one `web/console/music_find.js`. When the music-tab PR is in master and merged here: the kit test case "reverb CANNOT READ" in `agent_kit_test.cjs` must be changed (such a tune is readable then).
+- [x] Second look (A to C): the count for everybody is taken last; the code writes are told to the other running copies (`tellDay`); 90 a day and 12 a home are settings (`EMBER_AGENT_CODES_PER_DAY`, `EMBER_AGENT_CODES_PER_HOME`); the kit keeps the pass and the waiting code in its private cache folder (`passes/`, one file of mode 0600 for each site and project folder) and no longer looks at `.ember-kit` in paths; the page says when the list of passes cannot be read or a pass cannot be ended; names kept for the site are not shown as free.
+- [ ] Later: a start that writes nothing. The request is signed by the site (name, hash of the secret and time), the code is made from it, the kit prints an address that carries the signed text behind a `#`, and the person still types the code; the first write is then the yes of a signed-in account, which has limits of its own. No table for everybody to fill or lock; the numbers above then matter much less. Also for later: the passes of an account in five fixed keys read in one call (no list at all).
+
+
 ## Limits for shaders (2027-01-02)
 - [x] A game may have 32 `@shader` functions and 1 MB of chip text; names with two leading underscores belong to the console; builds in one run are counted. Held by the console and asked by the Market when a game is published.
 - [ ] The guide and the skill name these limits (comes with the depth words).

@@ -94,7 +94,7 @@ said in a notice on the page, and a launcher that runs is left as it was.
   up to 32,000 is a long link (some chat apps cut past 2,000), past that Copy link is disabled, no embed code is offered, and Publish leads. A shipped cart you
   have not edited shares as a short `?cart=` link (whoever opens it sees their own copy). Links are meant to open on every browser the page runs on, Safari 16.2 included
   (the page has its own decompressor; checked in Chromium without `DecompressionStream`, not yet on a real Safari 16.2); Safari before 16.4 cannot make a compressed link, so it makes a plain one about 3.6 times longer.
-- **Opening a link** shows a read-only preview with a banner: its code is not kept in this browser until **Save as my game**, which asks for a name, never
+- **Opening a link** shows a read-only preview with a banner: its code is not kept in this browser until **Save as my game** (its small saves are, under the check value of the link, for the last 30 such games; Clear in Saves takes away those of the game on screen and nothing else), which asks for a name, never
   overwrites a cart of yours without a copy or Replace choice, keeps the project it replaces and a copy of its saves. **Close** leaves it. A link that hung the console
   last time waits for "Run it anyway". A link that cannot be read (cut short by a chat app, say) opens a "Cannot open this link" dialog and your own cart keeps running.
   A file name in a link is at most 64 characters; a cart that holds a longer one (an older stored cart) gets no link, embed code or project download, and the menu says which file to rename.

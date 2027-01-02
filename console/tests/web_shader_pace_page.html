@@ -100,10 +100,11 @@
         say('32 shaders in turn, limit ' + (limit || was) + ': ' + builds + ' programs built, error "' + e + '"');
         return { builds: builds, error: e };
       };
-      const all = await built(0), cut = await built(20), again = await built(0);
+      const all = await built(0), cut = await built(20), again = await built(0), third = await built(0);
       ck(all.builds >= 32 && all.builds <= 36 && !all.error, 'a cart with as many shaders as it may have is drawn by the chip, each built once');
       ck(cut.builds >= 20 && cut.builds <= 24 && cut.error.indexOf('more than 20 programs in one run') >= 0, 'a cart over the number of builds goes to the processor');
       ck(again.builds === all.builds && !again.error, 'the next cart is drawn by the chip again');
+      ck(third.builds >= 32 && !third.error, 'a cart that is opened again and again builds its 32 programs each time, and each time counts by itself');
     }
     const honest = await run('../../console/tests/shaders/plasma.ember', 70, 3);
     say('honest plasma (3 ms a picture): ' + JSON.stringify(honest.last));

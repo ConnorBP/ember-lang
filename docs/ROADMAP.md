@@ -4345,6 +4345,20 @@ The user asked for the whole way to the glass in shader stages. It is there alre
 - **Next:** the dispatch on the ArkOS handhelds behind a trial that remembers its result; then a distance that later shaders can read (`depth(x, y)`), which the block world's picture has already but keeps to itself.
 
 Open points: `TODO.md`, same title.
+
+## Agent kit round 4 (2027-01-02)
+
+- **What is new:** `init` lays down a game in seven files (main, player, world, levels, art, hud, music); two new skills, `ember-music` (how a good tune is built, tunes to copy, cues, sound effects) and `ember-look` (five ready shader looks with pictures); the way of working starts with a plan and ends with a list every game goes through, with pictures.
+- **Why:** the owner's first game made with the kit was one file, its music poor, with no shader, and the editor did not see the tune.
+- **Built:** kit 1.5.0: a starter game in seven files, the skills `ember-music` and `ember-look`, `music` (notes as a picture, weak points in words), `login`/`publish` (device code, a pass for one game and one hour, the person's yes on `/agent/login`), `link` writes a play page, the `/agent/` page shortened with two games made this way. A link game keeps its saves.
+- **Open points:** `TODO.md`, "Agent kit round 4" (round 3 of the trials, the editor gap for reverb/glue/send/pad, the login page reviewed).
+
+## Agent sign-in repairs (2027-01-02)
+
+- **What is new:** kit 1.5.1. The agent sign-in holds up against a stranger and a busy address: made-up input costs no KV write, delete or list; every limit is a counter of its own; the codes of agents have their own count; the page says who is signed in, knows names that wait for review, and may not be framed; the kit refuses a site nobody agreed to and keeps its pass out of git and away from tests.
+- **Open points:** `TODO.md`, "Agent sign-in repairs" (a second look, the account menu link, the `ember-music` skill after the Music tool change).
+
+
 - **Limits for shaders (2027-01-02):** 32 shaders and 1 MB of chip text in a game, the console's own names closed to games, builds counted; the Market asks the same.
 
 ## The Console Page, Laid Out Anew (2027-01-02)
