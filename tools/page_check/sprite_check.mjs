@@ -494,7 +494,7 @@ async function runModule(tag, hash, first) {
       const p0 = await pos();
       for (const [w, want] of [[500, 'fixed'], [900, 'absolute']]) {
         await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: 1000, deviceScaleFactor: 1, mobile: false });
-        if (w < 600) await ev(tool('sprites'));             // the phone's page: the same tool as a sheet
+        if (w < 600) { await wait('EP.App.phone.active()', 8000); await ev(tool('sprites')); } else await wait('!EP.App.phone.active()', 8000);   // the phone's page: the same tool as a sheet
         await wait(`getComputedStyle(EP.SpriteUI._state().root).position === ${JSON.stringify(want)}`, 8000);
         const p = await pos();
         check(p.same && p.open && p.pos === want && p.line === p0.line, T('600 px: at ' + w + ' px the same panel (same node, same sprite) is ' + p.pos + ' (was ' + p0.pos + ')'));
@@ -765,6 +765,7 @@ async function runModule(tag, hash, first) {
         if (chipR) { await touch('touchStart', [chipR]); await touch('touchEnd', []); }
         C(!!chipR && await wait('EP.SpriteUI && EP.SpriteUI.isOpen() && !!EP.SpriteUI._state().g', 6000), 'touch: a tap on the chip opens the panel');
         await ev('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+        await wait("!document.getAnimations().some(function (a) { return a instanceof CSSTransition && a.playState === 'running'; })", 6000);   // the sheet it comes in has stopped: a finger aims at what lies still
         const ae = await ev("document.activeElement.tagName + '.' + document.activeElement.className");
         C(!/INPUT|TEXTAREA/.test(ae), 'touch: opening on a phone leaves focus out of any text field (' + ae + ')');
         await penTool();

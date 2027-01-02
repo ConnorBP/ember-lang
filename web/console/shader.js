@@ -973,7 +973,7 @@
       fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       fenceT = frameT0; busyMs = 0;
     }
-    return { seeOk: seeOk, addProgram: addProgram, clearPrograms: clearPrograms, render: render, keepPlain: keepPlain, readLast: readLast, gridFrame: gridFrame, hasGrids: function () { return grids.some(function (g) { return !!g; }); }, fillGrid: fillGrid, readGrid: readGrid, setGridControl: function (on) { gridSwap = !!on; }, setLastControl: function (on) { lastUpdate = !!on; },
+    return { seeOk: seeOk, addProgram: addProgram, hasProgram: function (h) { return byHash[h] !== undefined; }, clearPrograms: clearPrograms, render: render, keepPlain: keepPlain, readLast: readLast, gridFrame: gridFrame, hasGrids: function () { return grids.some(function (g) { return !!g; }); }, fillGrid: fillGrid, readGrid: readGrid, setGridControl: function (on) { gridSwap = !!on; }, setLastControl: function (on) { lastUpdate = !!on; },
              paceStart: paceStart, paceStop: paceStop, pacePoll: pacePoll, paceBusy: paceBusy, paceForget: paceForget, paceFrameStart: paceFrameStart, paceFrameEnd: paceFrameEnd,
              paceNotice: function () { return pace ? pace.notice() : ''; }, paceRetry: paceRetry,
              paceOff: function () { return !!pace && pace.off(); }, paceSkip: function () { return !!pace && pace.skipPicture(); },
@@ -997,6 +997,7 @@
   // The name of the loaded cart for the run time limit: all its shaders, asked of the core. (It was the list of the shaders drawn so far, which only a drawn picture renews: after one
   // cart's shaders were turned off no picture was drawn by the chip, so the next carts kept that cart's name and stayed off, too.)
   EPS.cartKey = function (M) { const n = typeof M._ec_shader_count === 'function' ? M._ec_shader_count() : 0, a = []; for (let k = 0; k < n; k++) a.push(EPS.shaderHash(M, k)); return a.join('|'); };
+  EPS.maxRunBuilds = 64;   // (tests set another number)
   EPS.frame = function (M, pipe, state, opts) {
     const fills = !!(opts && opts.fills), base = fills ? 1048576 : 0;
     const n = fills ? M._ec_shade_fill_count() : M._ec_shade_count();
@@ -1007,6 +1008,13 @@
       const hash = EPS.shaderHash(M, k);
       if (state.prog[k] === undefined || state.hash[k] !== hash) {      // a new cart (or a hot swap) reuses the numbers 0, 1, ...
         state.hash[k] = hash;
+        // The programs the chip had to build for this cart (pocket_sdl.cpp cart_program): a picture in which one is built is not judged by the run time limit, so a cart that had more than
+        // 64 built in one run is drawn by the processor for the rest of it. A changed cart (an author's edit) is another run.
+        if (!pipe.hasProgram(hash)) {
+          const key = EPS.cartKey(M);
+          if (key !== state.buildKey) { state.buildKey = key; state.builds = 0; }
+          if (++state.builds > EPS.maxRunBuilds) { state.error = 'the chip was to build more than ' + EPS.maxRunBuilds + ' programs in one run'; return calls; }
+        }
         const nu = M._ec_shader_info(k, 0), names = [], kinds = [];
         for (let u = 0; u < nu; u++) {
           names.push(M.UTF8ToString(M._ec_shader_uniform_name(k, u)));

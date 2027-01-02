@@ -65,7 +65,7 @@ section('static gates');
   check(html.indexOf('<strong>Tilemap editor</strong>') > html.indexOf('id="docsKeysTable"'), 'index.html adds Tilemap shortcuts to #docsKeysTable');
 
   // CSS pins
-  check(/html\.embed\b[^}]*\.ws-tabs\b/.test(css), 'console.css hides the tabs in embed mode');
+  check(/html\.embed\b[^}]*\.ws-row\b/.test(css), 'console.css hides the tabs in embed mode');
   const cb = css.indexOf('/* ---- Tilemap panel: begin ---- */'), ce = css.indexOf('/* ---- Tilemap panel: end ---- */');
   check(cb >= 0 && ce > cb, 'console.css has Tilemap panel fence');
   const tmCss = css.slice(cb, ce);

@@ -204,13 +204,13 @@ fn be_takes(v: i64) -> bool { return v == B_CRATE || v == B_SPOUT || be_kiln_is(
 // one good whose time has come (gd_w): the next belt on the same height first, for that is what most of them meet
 fn gd_step(i: i64) {
     let c = gd_k[i]; let x = gd_kx(c); let y = c & 127; let z = gd_kz(c); let u = vox_get(x, y - 1, z); let q = u - B_BELT;
-    if (!is_belt(u) || abs(x - (g_px >> 8)) > WK_RUN || abs(z - (g_pz >> 8)) > WK_RUN) { be_wait(i, x, y, z, u, false); return; }
+    if (!is_belt(u) || abs(x - (g_px >> 8)) > WK_RUN || abs(z - (g_pz >> 8)) > WK_RUN || (cd_hn > 0 && cd_held(x, y - 1, z))) { be_wait(i, x, y, z, u, false); return; }
     let nx = x + TK_DX[q]; let nz = z + TK_DZ[q]; let b = vox_get(nx, y - 1, nz); let plain = is_belt(b) && vox_get(nx, y, nz) == B_AIR;
     if (plain ? b == B_BELT + ((q + 2) & 3) || !gd_go(i, nx, y, nz, 21 - TK_DX[q] - TK_DZ[q] * 16) : !be_on(i, x, y, z, q, b)) { be_wait(i, x, y, z, u, true); }
     else if (be_wt > g_play_t) { be_next(x, y, z, q); }
 }
 fn be_wait(i: i64, x: i64, y: i64, z: i64, u: i64, on: bool) {          // it stands, or lies on the ground, or its belt does not run
-    if (u < 0 || is_belt(u) && !on) { gd_at(i, g_play_t + 40); return; }
+    if (u < 0 || is_belt(u) && !on) { gd_at(i, g_play_t + 40); gd_f[i] = 0; return; }
     if (on ? be_lift(i, x, y, z) : be_off(i, x, y, z)) { return; }
     gd_b[i] = min(40, gd_b[i] * 2 + 4); gd_at(i, g_play_t + gd_b[i]); gd_f[i] = on ? 0 : 64; be_wt = g_play_t + 64;
 }
@@ -224,6 +224,7 @@ fn be_on(i: i64, x: i64, y: i64, z: i64, q: i64, b: i64) -> bool {          // b
     if (is_belt(a)) { return a != back && tk_open(vox_get(nx, y + 1, nz)) && tk_open(vox_get(x, y + 1, z)) && gd_go(i, nx, y + 1, nz, f - 4); }          // one up
     if (!tk_open(a)) { return false; }
     if (is_belt(b)) { return b != back && gd_go(i, nx, y, nz, f); }
+    if (b == B_LIFT || b == B_PLATE || b == B_PLATE + 1) { return gd_go(i, nx, y, nz, f); }          // (it lies there until a belt leads away from it: be_off)
     return be_takes(b) ? be_give(i, nx, y - 1, nz, b) : be_end(i, nx, y, nz, tk_open(b) ? vox_get(nx, y - 2, nz) : 0, back, f + 4);
 }
 fn be_end(i: i64, x: i64, y: i64, z: i64, b: i64, back: i64, f: i64) -> bool {          // no belt ahead: one down, or the end, where loose sand pours off
@@ -238,6 +239,7 @@ fn be_lift(i: i64, x: i64, y: i64, z: i64) -> bool {          // a block came ov
     return n < y + 12 && gd_go(i, x, n, z, 0);
 }
 fn be_off(i: i64, x: i64, y: i64, z: i64) -> bool {          // no belt under it: it falls, and lies on the ground
+    let u = vox_get(x, y - 1, z); if ((u == B_LIFT || u == B_PLATE || u == B_PLATE + 1) && sp_out(x, y - 1, z)) { return gd_go(i, sp_cx, sp_cy, sp_cz, sp_f); }
     let mut n = y; while (n > 1 && vox_get(x, n - 1, z) == B_AIR && gd_find(x, n - 1, z) < 0) { n -= 1; }
     if (n < y) { return gd_go(i, x, n, z, 64); }
     fall_check(x, y - 1, z);
@@ -277,7 +279,7 @@ fn sp_in(x: i64, y: i64, z: i64, id: i64, n: i64) -> i64 {
 fn sp_step(i: i64) {
     let x = sp_x[i]; let y = sp_y[i]; let z = sp_z[i]; let v = vox_get(x, y, z);
     if (v != B_SPOUT) { if (v >= 0) { be_gone(x, y, z); } return; }
-    if (wk_n > WK_N - 8 || !sp_out(x, y, z)) { return; }          // (the place is sure before anything is taken out)
+    if (wk_n > WK_N - 8 || (cd_hn > 0 && cd_held(x, y, z)) || !sp_out(x, y, z)) { return; }          // (the place is sure before anything is taken out)
     for (let mut d = 0; d < 5; d += 1) {
         let sx = d < 4 ? x + TK_DX[d] : x; let sz = d < 4 ? z + TK_DZ[d] : z; let sy = d < 4 ? y : y + 1; let b = vox_get(sx, sy, sz); let mut w = 0;
         if (b == B_CRATE) { let e = wk_crate(sx, sy, sz); if (e >= 0) { w = cs_take(e, BE_LOAD); } }
@@ -335,6 +337,7 @@ fn be_spill(e: i64) { let mut w = cs_take(e, STACK); while (w != 0) { lk_put_bun
 // a body that stands on a belt goes with it (v: the belt): a second step of its own, so that its speed stays its own
 fn be_ride(b: i64, v: i64) {
     if (body_get(b, 7) == 0) { return; }
+    if (cd_hn > 0 && cd_held(body_get(b, 0) >> 8, (body_get(b, 1) - 1) >> 8, body_get(b, 2) >> 8)) { return; }
     let q = v - B_BELT; let x = body_get(b, 3); let y = body_get(b, 4); let z = body_get(b, 5);
     body_vel(b, sdx(q) * BE_V, y, sdz(q) * BE_V); body_step(b); body_vel(b, x, y, z);
 }
@@ -425,7 +428,7 @@ fn be_set(x: i64, y: i64, z: i64, q: i64) -> bool {
     vox_set(x, y, z, B_BELT + q); if (vox_get(x, y + 1, z) == B_REEDS) { vox_set(x, y + 1, z, B_AIR); }
     g_inv_n[g_sel] -= 1; if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
     g_n_placed += 1; g_place_acts += 1; g_stat_used += 1; g_lp_id = 0; be_x = x; be_y = y; be_z = z;
-    sfx_place(); fall_check(x, y + 1, z);
+    sfx_place(); fall_check(x, y + 1, z); cd_put(B_BELT, gd_key(x, y, z));
     return true;
 }
 fn be_lay(on: bool) -> bool {

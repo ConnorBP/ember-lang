@@ -51,9 +51,12 @@ const evj = async (e) => JSON.parse(await g.ev('JSON.stringify(' + e + ')'));
 const wait = async (expr, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { try { if (await ev('!!(' + expr + ')')) return true; } catch (e) { /* loading */ } await sleep(25); } return false; };
 // one press on a thing that lies still, proved to have arrived (press.mjs); a press that is lost fails the check, it is never given again
 const pressEl = makePress(g, { touch: () => false });
-const clickSel = (sel, nth = 0) => pressEl(`document.querySelectorAll(${JSON.stringify(sel)})[${nth}]`, sel + (nth ? ' (' + nth + ')' : ''));
+// a thing of the Log or of the row of files: its tab first, when another one is open
+const tabOf = async (sel) => { const t = /^#logList/.test(sel) ? 'log' : /^#fileTabs/.test(sel) ? 'code' : ''; if (t && !(await ev(`document.getElementById('${t}Panel').open`))) await ev(tool(t)); };
+const clickSel = async (sel, nth = 0) => { await tabOf(sel); return pressEl(`document.querySelectorAll(${JSON.stringify(sel)})[${nth}]`, sel + (nth ? ' (' + nth + ')' : '')); };
 const byText = (sel, text) => `Array.prototype.filter.call(document.querySelectorAll(${JSON.stringify(sel)}), function (b) { return b.textContent === ${JSON.stringify(text)}; })[0]`;
 const clickText = async (sel, text) => {
+  await tabOf(sel);
   try { await pressEl(byText(sel, text), sel + ' with text ' + text); }
   catch (e) { throw new Error(e.message + ' (there: ' + (await ev(`Array.prototype.map.call(document.querySelectorAll(${JSON.stringify(sel)}), function (b) { return b.textContent; }).join('|')`)).slice(0, 200) + ')'); }
 };
@@ -75,7 +78,7 @@ const flush = () => ev('new Promise((r) => requestAnimationFrame(() => requestAn
 const loadCount = () => ev(`(function () { var M = EP.App.M; if (!M) return 0; if (!M.__w3Wrapped) { var orig = M._ec_load; M.__w3Loads = 0; M.__w3Wrapped = true; M._ec_load = function () { M.__w3Loads++; return orig.apply(this, arguments); }; } return M.__w3Loads; })()`);
 const waitLoad = async (before, ms = 5000) => { await wait(`!!(EP.App.M && EP.App.M.__w3Loads > ${before})`, ms); await flush(); };
 let lastLoad = 0;
-const selectAllAndType = async (t) => { lastLoad = await loadCount(); await ev('(function () { const e = EP.App.editor(); e.focus(); e.selectAll(); })()'); await insert(t); };
+const selectAllAndType = async (t) => { await tabOf('#fileTabs'); lastLoad = await loadCount(); await ev('(function () { const e = EP.App.editor(); e.focus(); e.selectAll(); })()'); await insert(t); };
 // Waits for the 450ms edit debounce and compile (_ec_load) after selectAllAndType.
 const settle = async () => { await waitLoad(lastLoad); };
 const openList = async () => { if (!(await ev("!!document.querySelector('#fileTabs .ft-list:not([hidden])')"))) { await clickSel('#fileTabs .ft-files'); await wait("!!document.querySelector('#fileTabs .ft-list:not([hidden])')", 5000); } };
@@ -83,10 +86,11 @@ const closeList = async () => { if (await ev("!!document.querySelector('#fileTab
 const waitActive = (name, ms = 8000) => wait(`Array.prototype.some.call(document.querySelectorAll('#fileTabs .ft-tab.active .ft-label'), function (e) { return e.textContent === ${JSON.stringify(name)}; })`, ms);
 const waitConfirm = (shown, ms = 5000) => wait(shown ? "document.querySelector('.dlg-ask')" : "!document.querySelector('.dlg-ask')", ms);
 // "Put the original back" in the menu of the three dots; its question offers the file on screen, the whole game, or both
-const openRevert = async () => { await clickSel('#btnMore'); await openRevert(); };
+const openRevert = async () => { await clickSel('#btnMore'); await clickSel('#btnRevert'); };
 const QUESTION = `{ text: document.querySelector('.dlg-ask .dlg-text').textContent, file: (document.querySelector('.dlg-ask [data-value=file]') || {}).textContent || '', game: !!document.querySelector('.dlg-ask [data-value=game]') }`;
 const logLinks = () => evj(`Array.prototype.map.call(document.querySelectorAll('#logList button.link'), function (b) { return b.textContent; })`);
-const pickCart = async (id) => { await ev(openGame(id)); await wait(`EP.App.state.cartId === ${JSON.stringify(id)} && EP.App.state.loaded`, 90000); };
+// the game that is open is only shown again by the Open panel: to have it begin anew one goes by way of the start menu
+const pickCart = async (id) => { if ((await ev('EP.App.state.cartId')) === id) { await ev(openGame('launcher')); await wait("EP.App.state.cartId === 'launcher' && EP.App.state.loaded", 90000); } await ev(openGame(id)); await wait(`EP.App.state.cartId === ${JSON.stringify(id)} && EP.App.state.loaded`, 90000); };
 const errs = () => g.logs().filter((l) => /^(error|EXC)/.test(l));
 const sect = async (name, fn) => { try { await fn(); } catch (e) { check(false, name + ' threw ' + String(e && e.message).slice(0, 300)); } };
 const shot = async (name) => { const r = await g.send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(SHOTS, name + '.png'), Buffer.from(r.result.data, 'base64')); };
@@ -475,6 +479,7 @@ async function runModule(tag, hash) {
       M._ec_src_buffer = function (n) { p = sb(n); return p; };
       M._ec_load = function (n, f) { window.__loads.push([n, EP.App.fnv1a(M.HEAPU8.subarray(p, p + n))]); return ld(n, f); }; })()`);
     for (const id of ['hello', 'last_ember', 'homefire', 'warmlings']) {
+      if ((await ev('EP.App.state.cartId')) === id) { await ev(openGame('launcher')); await wait("EP.App.state.cartId === 'launcher' && EP.App.state.loaded", 90000); }
       await ev('window.__loads = []');
       await pickCart(id);
       const cold = await evj('window.__loads');

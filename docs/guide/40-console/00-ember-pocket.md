@@ -20,7 +20,7 @@ puzzle with friends who live on the board). **Share** gives your game to others:
 | On the page | What is there |
 |---|---|
 | The row with the game's name | Pause, Restart, **Share**, and a menu of the three dots: the original back, Download, Keep playing while I edit, the interpreter, About |
-| The tabs under it | **Code**, **Sprites**, **Map**, **Palette**, **Music**, **Saves**, **Docs** and **Log** (it shows a mark when something is wrong) |
+| The tabs under it | **Code**, **Sprites**, **Map**, **Palette**, **Music**, **Saves**, **Docs** and **Log** (it shows a mark when something is wrong). Undo and Redo of the last change of the game stand at the end of that row, and Ctrl+Z takes it back from every tab |
 | The buttons on the handheld | the keys (?), the sound (or the key M), and the look of the screen with the volume |
 | On a phone | the same, in the bar at the bottom: Play, Code, Saves, Docs and **More** |
 
