@@ -1,5 +1,5 @@
 // page_load.js - what the page loads, and when (docs/planning/plan_WEB_RUNTIME.md). Nothing here knows the page's layout: app.js calls it.
-//   EP.Load.program(loadScript)   the console's program in two halves, as the staged page has it
+//   EP.Load.program()             the console's program in two halves, as the staged page has it
 //   EP.Load.fetch(url, init)      like fetch, but takes the answer to a request the staged page made before any script was there
 //   EP.Load.stamp()               the stamp of the published page, '' where there is none
 //   EP.Load.sha256(bytes, own)    the browser's own SHA-256, which works beside the page's thread; own(bytes) where the address is no secure one
@@ -18,10 +18,10 @@
   // The two halves are the WebAssembly module, which the browser has compiled while it arrived, and the script around it. Each carries the digits of the same build
   // (tools/pwa/stage_program.py); two that differ (a page from just before an update) are never put together: this is then refused, like anything else that fails,
   // and the page takes ember_console.js, one file with everything in it. Resolves to { M, make, build }: the console, a function that makes another one of the same program, and the digits.
-  function program(loadScript) {
+  function program() {
     const S = START();
     if (!S || !S.program) return Promise.reject(new Error('the page has no program in two halves'));
-    return Promise.all([S.program, loadScript(S.script)]).then(function (r) {
+    return Promise.all([S.program, S.script()]).then(function (r) {
       const mod = r[0], f = root.createEmberConsole, own = WebAssembly.Module.customSections(mod, 'ember.build')[0];
       if (typeof f !== 'function' || !f.wasmBuild || !own || new TextDecoder().decode(own) !== f.wasmBuild) throw new Error('its two halves are of two builds');
       const make = function () {

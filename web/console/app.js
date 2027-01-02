@@ -4018,7 +4018,7 @@
     if (MOCK) return tryModule('dev/mock_console.js', 'createEmberConsole');
     if (HASH !== '#js' && QS.get('js') !== '1') {
       if (window.EmberStart && EmberStart.program) {
-        try { const p = await EP.Load.program(loadScript); factory = p.make; factoryName = 'createEmberConsole'; if (!EMBED && !LIVE && store.ls()) madeGames = EP.Load.made(p.build); return p.M; }
+        try { const p = await EP.Load.program(); factory = p.make; factoryName = 'createEmberConsole'; if (!EMBED && !LIVE && store.ls()) madeGames = EP.Load.made(p.build); return p.M; }
         catch (e) { addLog('the program in two halves: ' + String((e && e.message) || e) + '; taking the single file', 'warn'); }
       }
       try { return await tryModule('ember_console.js', 'createEmberConsole'); }

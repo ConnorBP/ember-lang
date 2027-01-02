@@ -22,6 +22,7 @@ const scratch = tidy.mk('pwa_site_test-');
 process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
 
 let failures = 0, checks = 0;
+const pending = [];   // checks that wait for a promise; the last part begins with them
 function check(ok, what) { checks++; if (!ok) { failures++; console.log('FAIL ' + what); } }
 const read = (p) => fs.readFileSync(p, 'utf8');
 function stage(root, name) {
@@ -199,7 +200,7 @@ check(missing.length === 0, 'the precache covers every other staged file (' + mi
 console.log('-- the page\'s scripts in few files (tools/pwa/join_scripts.py)');
 {
   // Every script file the page names is a thread of the browser's pool while the page starts; with many of them every thread is taken, and the page can stand still for good. Not more
-  // than two: what stands in the head, which has run before there is anything to lay out, and the page itself. The script of the program comes beside that one (page_start.js).
+  // than two: what stands in the head, which has run before there is anything to lay out, and the page itself. The script of the program comes as text beside that one (page_start.js).
   const MOST = 2, tags = (html) => [...html.replace(/<!--[^]*?-->/g, '').matchAll(/<script\b[^>]*\bsrc\s*=\s*"?([^"?\s>]+)/g)].map((m) => m[1]), source = read(path.join(WEB, 'index.html')), few = (html) => tags(html).length <= MOST;
   check(few(index) && tags(index).join() === 'page_sign.js,app.js', 'the staged page names ' + tags(index).length + ' script files, not more than ' + MOST + ' (' + tags(index).join(' ') + ')');
   check(!few(source), 'control: the page in web/console/ names ' + tags(source).length + ', and staged as it is it would be too many');
@@ -250,17 +251,26 @@ console.log('-- the program in two halves (tools/pwa/stage_program.py)');
   // what it asks for: run with a page of its own
   const script = /<script>\n(\(function \(\) \{[\s\S]*?EmberStart[\s\S]*?)<\/script>/.exec(index)[1];
   const run = (search, hash, o) => {
-    const asked = [], links = [], w = { location: { search, hash: hash || '' }, document: { querySelector: () => ({ content: stamp }), createElement: () => ({}), head: { appendChild: (l) => links.push(l) } }, URLSearchParams, Map, Object, Error, Promise, Uint8Array, WebAssembly: (o && o.WebAssembly) || WebAssembly,
-      fetch: (u) => { asked.push(u); return Promise.reject(new Error('no network here')); } };
+    const asked = [], put = [], w = { location: { search, hash: hash || '' }, document: { querySelector: () => ({ content: stamp }), createElement: () => ({}), head: { appendChild: (l) => put.push(l) } }, URLSearchParams, Map, Object, Error, Promise, Uint8Array, WebAssembly: (o && o.WebAssembly) || WebAssembly,
+      fetch: (u) => { asked.push(u); return o && o.half && u === HALVES[0] ? Promise.resolve(o.half) : Promise.reject(new Error('no network here')); } };
     w.window = w; vm.runInNewContext(script, w, { filename: 'page_start.js' });
-    return { asked, links, start: w.EmberStart };
+    return { asked, put, start: w.EmberStart };
   };
   const plainPage = run(''), ridge = run('?cart=ridge_run'), js = run('?js=1');
-  check(plainPage.asked.join() === HALVES[1] + ',carts/index.json?v=' + stamp && plainPage.start.script === HALVES[0], 'the plain page asks for the program and the list of games before anything else');
-  check(ridge.asked[2] === 'carts/ridge_run.ember?v=' + games.ridge_run && ridge.asked.length === 3, 'a page with ?cart= for its game too');
-  check(run('?cart=nosuchgame').asked.length === 2 && run('?cart=__proto__').asked.length === 2, 'a name that is no game asks for nothing more');
-  check(ridge.links.length === 1 && ridge.links[0].rel === 'preload' && ridge.links[0].href === HALVES[0], 'the script around the program is fetched ahead, under the address app.js asks for');
-  check(js.asked.length === 0 && js.links.length === 0 && !js.start && !run('', '#js').start && !run('', '#mock').start, 'a page that will not use the program asks for nothing');
+  check(plainPage.asked.join() === HALVES[1] + ',' + HALVES[0] + ',carts/index.json?v=' + stamp, 'the plain page asks for the two halves of the program and the list of games before anything else');
+  check(ridge.asked[3] === 'carts/ridge_run.ember?v=' + games.ridge_run && ridge.asked.length === 4, 'a page with ?cart= for its game too');
+  check(run('?cart=nosuchgame').asked.length === 3 && run('?cart=__proto__').asked.length === 3, 'a name that is no game asks for nothing more');
+  {   // the script around the program comes as text, and the page runs it when it is asked to: as a script file it would take a second thread of the pool beside app.js
+    const answer = (text, ok) => ({ ok: ok !== false, status: ok === false ? 404 : 200, text: () => Promise.resolve(text) }), why = (p) => p.start.script().then(() => '', (e) => e.message);
+    const text = read(path.join(site, 'ember_console_page.js')), good = run('', '', { half: answer(text) }), page = run('', '', { half: answer('<!DOCTYPE html>') }), gone = run('', '', { half: answer('gone', false) });
+    for (const p of [plainPage, good, page, gone]) p.start.program.catch(() => {});
+    pending.push((async () => {
+      check(ridge.put.length === 0 && good.put.length === 0, 'the start script puts no script and no link into the page by itself: app.js is the only script file on its way');
+      check(await why(good) === '' && good.put.length === 1 && !good.put[0].src && good.put[0].textContent.startsWith(text) && /\n\/\/# sourceURL=ember_console_page\.js\?v=[0-9a-f]{16}\n$/.test(good.put[0].textContent), 'the script around the program is run from its text, under its own name');
+      check(/something else/.test(await why(page)) && page.put.length === 0 && /404/.test(await why(gone)) && gone.put.length === 0 && /no network/.test(await why(plainPage)) && plainPage.put.length === 0, 'a web page in its place, an error and no network: nothing is run, and app.js is told why');
+    })());
+  }
+  check(js.asked.length === 0 && js.put.length === 0 && !js.start && !run('', '#js').start && !run('', '#mock').start, 'a page that will not use the program asks for nothing');
   check(!run('', '', { WebAssembly: { validate: () => false } }).start, 'nor does a browser whose WebAssembly has no exceptions: app.js gives it the JavaScript form');
   const LIST = 'carts/index.json?v=' + stamp, first = ridge.start.take(LIST);
   {
@@ -357,6 +367,7 @@ const gameFile = (url) => { const m = /\/app\/((?:carts|examples)\/[a-z0-9_]+\.e
 const realFile = (url) => { const f = path.join(site, new URL(url).pathname.slice(new URL(SCOPE).pathname.length)); return new RegExp('[?]v=').test(url) && fs.existsSync(f) ? fs.readFileSync(f) : null; }, textOf = (url) => String(realFile(url));   // and so is whatever has a stamp
 const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-build" content="' + VERSION + '">' : realFile(url) || 'file ' + url, { status: 200, headers: { 'content-type': 'text/plain' } }));
 (async () => {
+  await Promise.all(pending);
   let w = boot(okServe);
   await w.dispatch('install').done();
   const cache = w.store.get('ember-pocket-' + VERSION);

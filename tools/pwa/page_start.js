@@ -1,6 +1,8 @@
 /* The first thing the staged page runs (tools/pwa/stage_program.py puts it into the head, before the first stylesheet; the page in web/console/ has none
  * of it): it asks for what every start needs while the scripts are still on their way, and has the browser compile the program while it arrives.
  *   EmberStart.program   a promise of the WebAssembly.Module (PROGRAM[1]); app.js gives it to the script PROGRAM[0] when both are of one build
+ *   EmberStart.script()  runs that script when it is here; a promise. It comes as text and not as a script of the page: the browser reads a script file on a thread of its pool
+ *                        for which the page may have to wait, and app.js has one of those already (tools/pwa/join_scripts.py)
  *   EmberStart.take(u)   the answer to a request made here, once, for the first who asks for the same address (cart_fetch.js, by way of app.js)
  * The page works the same without it, only later: then it loads ember_console.js, which holds the whole program. Names and hashes come from the staging. */
 (function () {
@@ -20,10 +22,20 @@
       return r.arrayBuffer().then(function (b) { return WebAssembly.compile(b); });
     });
     program.catch(function () { /* app.js sees it */ });
-    window.EmberStart = { script: PROGRAM[0], program: program, take: function (url) { const p = asked.get(url); asked.delete(url); return p || null; } };
-    const half = document.createElement('link');   // the script around the program: app.js asks for it when it runs, and then it is here
-    half.rel = 'preload'; half.as = 'script'; half.href = PROGRAM[0];
-    document.head.appendChild(half);
+    const around = fetch(PROGRAM[0]).then(function (r) {
+      if (!r.ok) throw new Error('the server answered ' + r.status + ' for the script around the program');
+      return r.text();
+    });
+    around.catch(function () { /* app.js sees it */ });
+    const run = function () {
+      return around.then(function (text) {
+        if (text.indexOf('var createEmberConsole=') !== 0) throw new Error('the server gave something else for the script around the program');
+        const s = document.createElement('script');
+        s.textContent = text + '//# sourceURL=' + PROGRAM[0] + '\n';
+        document.head.appendChild(s);
+      });
+    };
+    window.EmberStart = { script: run, program: program, take: function (url) { const p = asked.get(url); asked.delete(url); return p || null; } };
     ask('carts/index.json' + (build ? '?v=' + build.content : ''), { cache: 'no-cache' });   // (as cart_fetch.js asks for it)
     const game = (q.get('cart') || '').toLowerCase();
     if (Object.prototype.hasOwnProperty.call(GAMES, game)) ask('carts/' + game + '.ember?v=' + GAMES[game]);
