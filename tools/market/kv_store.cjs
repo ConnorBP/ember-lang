@@ -270,6 +270,7 @@ function approvalQueueOn(env) {
 }
 
 // ---- Scoreboards ----
+//   <board> is the name of a board; the lists of a board whose game counts a time or fewest-is-best in it stand beside it, as <board>.t and <board>.l (rules.cjs, shelfOf).
 //   lbe:<slug>:<board>:<h|l><ten digits>:<NAME>:<time>   one score of one player; the whole entry is the key, the value is nothing. Written once,
 //       never changed: two players cannot overwrite each other, and a lower score cannot overwrite a higher one. The digits are made so
 //       that the best score is the first key. The best entry of a name counts.
@@ -291,7 +292,7 @@ function entryKey(slug, board, higher, score, tag, at) {
   return 'lbe:' + slug + ':' + board + ':' + (higher ? 'h' : 'l') + String(n).padStart(10, '0') + ':' + tag + ':' + at.toString(36);
 }
 function readEntryKey(name) {
-  const m = /^lbe:([a-z0-9_-]+):([a-z0-9_-]+):([hl])(\d{10}):([A-Z0-9_-]{3,8}):([0-9a-z]{1,10})$/.exec(name);
+  const m = /^lbe:([a-z0-9_-]+):([a-z0-9_-]+(?:\.[lt])?):([hl])(\d{10}):([A-Z0-9_-]{3,8}):([0-9a-z]{1,10})$/.exec(name);
   if (!m) return null;
   const higher = m[3] === 'h';
   const at = parseInt(m[6], 36);
@@ -303,14 +304,15 @@ function isRight(changed, found, now) {
   return !!found && now >= found.at && now - found.at < RECHECK_MS && !(changed && found.at < changed.at + SETTLE_MS);
 }
 
-async function readRecords(kv, slug, board) {
+// (board: the name of the list, R.shelfOf. A game that names its boards says which scores count on them: R.countingOf)
+async function readRecords(kv, slug, board, rule) {
   const name = slug + ':' + board;
   const [base, view, found, gone] = await Promise.all([getJson(kv, 'lb:' + name), getJson(kv, 'lbv:' + name), getJson(kv, 'lbq:' + name), getJson(kv, 'lbx:' + name)]);
-  return { base, view, found, gone, lists: [base && base.entries, view && view.entries, found && found.entries] };
+  return { base, view, found, gone, lists: [base, view, found].map((rec) => R.countingOf(rule, rec)) };
 }
-async function listEntries(kv, slug, board) {
+async function listEntries(kv, slug, board, rule) {
   const keys = await listKeys(kv, 'lbe:' + slug + ':' + board + ':', 1000);
-  return keys ? keys.map((k) => readEntryKey(k.name)).filter(Boolean) : null;
+  return keys ? keys.map((k) => readEntryKey(k.name)).filter((e) => e && R.counts(rule, e.higher, e.score)) : null;
 }
 // Which way round a board is: as the table says, or as it was made.
 function directionOf(rule, recs, listed) {
@@ -326,14 +328,15 @@ async function writeView(kv, key, slug, board, higher, entries, at) {
 }
 
 // The board for a visitor. While the last score is younger than three minutes the keys are listed; the first visitor after that keeps what is found.
-async function readBoard(kv, env, slug, board) {
+async function readBoard(kv, env, slug, boardName, game) {
+  const rule = R.boardRule(slug, boardName, game);
+  const board = R.shelfOf(boardName, rule);
   const name = slug + ':' + board;
   const m = memoryOf(kv);
   const now = Date.now();
   const kept = m.boards.get(name);
   if (kept && now < kept.until) return kept.value;
-  const rule = R.boardRule(slug, board);
-  const recs = await readRecords(kv, slug, board);
+  const recs = await readRecords(kv, slug, board, rule);
   const { base, view, found, gone } = recs;
   const right = isRight(view, found, now);
   let listed = null;
@@ -341,7 +344,7 @@ async function readBoard(kv, env, slug, board) {
   const any = base || view || found;
   if (!right && (rule || any) && !(now - m.listing.get(name) < (any ? 5000 : 10 * 60000)) && mayList(kv)) {
     noteListing(m, name, now);
-    listed = await listEntries(kv, slug, board);
+    listed = await listEntries(kv, slug, board, rule);
   }
   const higher = directionOf(rule, recs, listed) !== false;
   const entries = R.bestOfEach(recs.lists.concat([listed]), higher, gone).slice(0, R.MAX_ENTRIES);
@@ -361,7 +364,8 @@ function noteListing(m, name, now) {
   while (m.listing.size > 500) m.listing.delete(m.listing.keys().next().value);
 }
 
-// May this board take a score? A game of the site has the boards of the table. A cart of the store has those its text names, those it has already,
+// May this board take a score? A game of the site has the boards of the table, and one that names its boards has those (another one was refused before, in
+// checkSubmission). Any other cart of the store has those its text names, those it has already,
 // and up to MAX_BOARDS_MADE whose names it makes while it runs (`names`: the list with this one, a new one for the sender's count of the day).
 async function boardIsOpen(kv, slug, board, rule, recs, fromStore) {
   if (rule) return { ok: true };
@@ -378,16 +382,17 @@ async function boardIsOpen(kv, slug, board, rule, recs, fromStore) {
 
 // Takes one checked score (rules.checkSubmission). Returns { status, error } or { status: 200, rank, best_score, improved, entries }.
 async function submitScore(kv, env, slug, sub, home, fromStore) {
-  const { tag, board, score, rule } = sub;
+  const { tag, score, rule } = sub;
+  const board = R.shelfOf(sub.board, rule);
   const now = Date.now();
   const m = memoryOf(kv);
-  const recs = await readRecords(kv, slug, board);
+  const recs = await readRecords(kv, slug, board, rule);
   const open = await boardIsOpen(kv, slug, board, rule, recs, fromStore);
   if (!open.ok) return { status: 400, error: 'this game has no such board' };
   let higher = directionOf(rule, recs, null);
   let listed = null;
   if (higher === undefined) {                               // a board without a record: perhaps somebody is making it at this moment
-    if (mayList(kv, true)) listed = await listEntries(kv, slug, board);
+    if (mayList(kv, true)) listed = await listEntries(kv, slug, board, rule);
     higher = directionOf(rule, recs, listed);
     if (higher === undefined) higher = sub.higher !== false;
   }
@@ -404,7 +409,7 @@ async function submitScore(kv, env, slug, sub, home, fromStore) {
   const place = R.bestOfEach(known.concat([listed, [mine]]), higher, recs.gone).find((e) => e.tag === tag).rank;
   const shown = place <= R.MAX_ENTRIES;
   if (!shown) {
-    if (!listed && mayList(kv)) listed = await listEntries(kv, slug, board);
+    if (!listed && mayList(kv)) listed = await listEntries(kv, slug, board, rule);
     const all = R.bestOfEach(known.concat([listed, [mine]]), higher, recs.gone);
     const me = all.find((e) => e.tag === tag);
     if (!listed || me.rank > KEEP_NAMES || me.score !== score) return answer(all, me.score === score);
@@ -426,7 +431,7 @@ async function submitScore(kv, env, slug, sub, home, fromStore) {
   } catch (e) {
     return { status: 503, error: 'the score could not be stored; try again later' };
   }
-  const after = shown && mayList(kv, true) ? await listEntries(kv, slug, board) : null;
+  const after = shown && mayList(kv, true) ? await listEntries(kv, slug, board, rule) : null;
   const ranked = R.bestOfEach(known.concat([listed, after, [mine]]), higher, recs.gone);
   try {
     if (shown && !noted) await writeView(kv, 'lbv:', slug, board, higher, ranked, now);
@@ -451,6 +456,7 @@ async function sweepOwn(kv, listed, tag, higher, now) {
 }
 
 // An administrator takes a player off. The time is noted first: from then on no older entry of this name is shown, wherever it still stands.
+// (board: the name of one list, R.shelvesOf)
 async function removePlayer(kv, slug, board, tagUp, ownKeys) {
   const recs = await readRecords(kv, slug, board);
   const is = (e) => !!e && typeof e.tag === 'string' && e.tag.toUpperCase() === tagUp;

@@ -461,7 +461,7 @@ Global online high scores for market-synced carts (see [Cart Market & Signing Gu
 |---|---|
 | `lb_available() -> i64` | `1` when running an unmodified market-synced cart online, else `0` |
 | `lb_status() -> i64` | request status: `0` idle, `1` loading, `2` ready, `3` error |
-| `lb_board(name: u8[]) -> i64` | select active board (`1..16` chars `[a-z0-9_-]`, default `"main"`) |
+| `lb_board(name: u8[]) -> i64` | select active board (`1..16` chars `[a-z0-9_-]`, default `"main"`); `// @board main time "BEST TIME"` at the top of the game makes it a board of times, or gives it a name ([Cart Market](12-cart-market.md), section 8) |
 | `lb_fetch(board: u8[]) -> i64` | fetch top entries (core holds up to 50) for `board` (`""` keeps current board); `1` queued, `0` busy/offline |
 | `lb_submit(tag: u8[], score: i64) -> i64` | submit `score` with `3..8` char tag (`[A-Z0-9_-]`); `1` queued, `0` rejected |
 | `lb_count() -> i64` | number of loaded entries (`0..50`) |

@@ -360,7 +360,7 @@ function runDeterministicPreGate(meta, sanitized) {
   for (let i = 0; i < sanitized.comments.length && !inj; i++) if (detectInjectionText(sanitized.comments[i])) inj = true;
   for (let i = 0; i < sanitized.strings.length && !inj; i++) if (detectInjectionText(sanitized.strings[i])) inj = true;
   if (sanitized.stats.injection_in_strings) inj = true;
-  const metaBlob = [meta.title, meta.author, meta.summary, meta.changelog, meta.slug].filter(Boolean).join('\n');
+  const metaBlob = [meta.title, meta.author, meta.summary, meta.changelog, meta.slug].concat(R.boardLabels(meta)).filter(Boolean).join('\n');
   if (detectInjectionText(metaBlob)) inj = true;
   if (inj) { hardFlags.push('injection_attempt'); notes.push('Prompt-injection pattern detected.'); }
 
@@ -486,7 +486,7 @@ async function runCfAiReview(env, kv, entry, sourceText, skipCache, quotaExceede
   let modResult = null;
   if (policy.use_moderation) {
     try {
-      const modText = ['Title: ' + entry.title, 'Author: ' + entry.author, 'Summary: ' + (entry.summary || ''), 'Changelog: ' + (entry.changelog || ''), 'Strings:\n' + sanitized.strings.join('\n')].join('\n');
+      const modText = ['Title: ' + entry.title, 'Author: ' + entry.author, 'Summary: ' + (entry.summary || ''), 'Changelog: ' + (entry.changelog || ''), 'Scoreboards: ' + R.boardLabels(entry).join(', '), 'Strings:\n' + sanitized.strings.join('\n')].join('\n');
       // the whole text, in pieces the endpoint takes
       const chunks = [];
       for (let at = 0; at === 0 || at < modText.length; at += AI_MODERATION_CHUNK) chunks.push(modText.slice(at, at + AI_MODERATION_CHUNK));
@@ -533,7 +533,7 @@ async function runCfAiReview(env, kv, entry, sourceText, skipCache, quotaExceede
   ].join('\n');
   const textTable = {
     slug: entry.slug, title: entry.title, author: entry.author, tag: entry.tag, version: entry.version,
-    summary: entry.summary || '', changelog: entry.changelog || '',
+    summary: entry.summary || '', changelog: entry.changelog || '', scoreboards: R.boardLabels(entry),
     natives_called: sanitized.natives, pre_gate_advisories: preGate.advisory_flags,
     strings: sanitized.strings,
   };
@@ -1253,7 +1253,7 @@ function adminStateOf(hit, st) {
 async function removeCart(kv, catalog, hit, byAdmin) {
   const slug = hit.slug;
   const stats = catalog._stats;
-  const tomb = { deleted_at: new Date().toISOString(), by_admin: !!byAdmin, owner_id: hit.owner_id || '', version_code: hit.version_code || 0, official: !!hit.official };
+  const tomb = { deleted_at: new Date().toISOString(), by_admin: !!byAdmin, owner_id: hit.owner_id || '', version_code: hit.version_code || 0, official: !!hit.official, boards: hit.boards, boards_turned: hit.boards_turned };
   if (catalog._dyn.has(slug)) {
     const held = !byAdmin && S.isHeld(hit);
     if (held) {
@@ -1364,6 +1364,8 @@ const PRIVATE_CART_FIELDS = ['owner_id', 'owner_handle', 'ai_review', 'review_no
 function publicCart(cart) {
   const out = Object.assign({}, cart);
   for (const k of PRIVATE_CART_FIELDS) delete out[k];
+  delete out.boards;            // a scoreboard's own answer names the boards; the list of all games has a limit to its size in every player's program
+  delete out.boards_turned;
   return out;
 }
 
@@ -2132,6 +2134,8 @@ async function publishCart(request, env, begun) {
   if (sourceU8.length > MAX_SOURCE_BYTES) return jsonResp(413, { ok: false, error: 'source exceeds max size' }, request, env);
   const shaderCheck = R.checkShaders(payload.source);
   if (!shaderCheck.ok) return jsonResp(400, { ok: false, error: shaderCheck.error }, request, env);
+  const boardCheck = R.checkBoards(slug, payload.source);
+  if (!boardCheck.ok) return jsonResp(400, { ok: false, error: boardCheck.error }, request, env);
   for (let i = 0; i < sourceU8.length; i++) {
     if (sourceU8[i] === 0) return jsonResp(400, { ok: false, error: 'source contains NUL byte' }, request, env);
   }
@@ -2180,6 +2184,7 @@ async function publishCart(request, env, begun) {
     cart_url: 'carts/' + slug + '/cart.ember',
     icon_url: iconU8 ? ('carts/' + slug + '/icon.bmp') : '',
   };
+  if (boardCheck.boards.length) entry.boards = boardCheck.boards;
 
   let sigVerified = false;
   if (pubkey || signature) {
@@ -2263,7 +2268,9 @@ async function publishCart(request, env, begun) {
       S.memoryOf(kv).newCarts.push({ slug, owner_id: auth.authenticated ? auth.user.id : '', status: 'active', at: Date.now() });
       begun.slug = slug;
     }
+    R.noteTurned(entry, grave);
   }
+  if (existing) R.noteTurned(entry, existing);
 
   const nowIso = new Date().toISOString();
   const policy = getReviewPolicy(env);
@@ -2704,7 +2711,7 @@ async function handleAdminRoute(request, env, url) {
       return jsonResp(400, { ok: false, error: 'invalid board (must be 1..16 lowercase ASCII chars [a-z0-9_-])' }, request, env);
     }
     const afterParam = url.searchParams.get('after');     // continue a truncated call: only boards after this name
-    if (afterParam !== null && (boardParam !== null || !/^[a-z0-9_-]{1,16}$/.test(afterParam))) {
+    if (afterParam !== null && (boardParam !== null || !R.SHELF.test(afterParam))) {
       return jsonResp(400, { ok: false, error: 'invalid after (a board name, not combined with board)' }, request, env);
     }
     const slug = parts[0];
@@ -2722,8 +2729,10 @@ async function handleAdminRoute(request, env, url) {
     };
     let names = [];
     if (boardParam !== null) {
-      names.push(boardParam);
-      await addOwn('lbe:' + slug + ':' + boardParam + ':');
+      for (const shelf of R.shelvesOf(boardParam)) {        // its points, its fewest and its times: what the game counted in it, now or earlier
+        names.push(shelf);
+        await addOwn('lbe:' + slug + ':' + shelf + ':');
+      }
     } else {
       if (!canList) {
         return jsonResp(503, { ok: false, error: 'admin storage cannot list boards (EMBER_MARKET_KV has no list)' }, request, env);
@@ -2734,7 +2743,7 @@ async function handleAdminRoute(request, env, url) {
       }
       await addOwn('lbe:' + slug + ':');
       for (const b of own.keys()) all.add(b);
-      names = Array.from(all).filter((b) => /^[a-z0-9_-]{1,16}$/.test(b) && (afterParam === null || b > afterParam)).sort();
+      names = Array.from(all).filter((b) => R.SHELF.test(b) && (afterParam === null || b > afterParam)).sort();
       if (afterParam === null) names.unshift('');   // the old single-list key first
     }
     // A Worker may make only a limited number of KV calls per request: at most 15 boards are handled per call, the rest is reported as

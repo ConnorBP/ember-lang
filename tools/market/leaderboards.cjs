@@ -41,7 +41,7 @@ function createLeaderboardStore(opts) {
   function boardFilePath(slug, board) {
     if (!dataDirCanon) return null;
     if (!isValidLeaderboardSlug(slug)) return null;
-    if (!normalizeBoard(board)) return null;
+    if (!R.SHELF.test(board)) return null;
     const slugDir = path.resolve(dataDirCanon, slug);
     if (!slugDir.startsWith(dataDirCanon + path.sep)) return null;
     const fp = path.resolve(slugDir, board + '.json');
@@ -104,15 +104,17 @@ function createLeaderboardStore(opts) {
     return named === 'yes' || (named === 'maybe' && listBoards(slug).length < R.MAX_BOARDS_MADE && rates.take('names:' + R.homeOf(ip), R.BOARDS_OF_A_SENDER, 24 * 3600000));
   }
 
-  function getEntries(slug, board, limit) {
-    const rec = loadBoard(slug, board);
+  // `game` is the game's entry: the boards it names itself (rules.cjs)
+  function getEntries(slug, board, limit, game) {
+    const rule = R.boardRule(slug, board, game);
+    const rec = loadBoard(slug, R.shelfOf(board, rule));
     const lim = clampLimit(limit);
-    const ranked = sortAndRankEntries(rec.entries, rec.higher_is_better);
+    const ranked = sortAndRankEntries(R.countingOf(rule, rec), rule && rule.own ? rule.best !== 'low' : rec.higher_is_better);
     return ranked.slice(0, lim);
   }
 
-  function submitScore(ip, slug, payload, cartText) {
-    const sub = R.checkSubmission(slug, payload);
+  function submitScore(ip, slug, payload, cartText, game) {
+    const sub = R.checkSubmission(slug, payload, game);
     if (!sub.ok) return sub;
     const { tag, board, score, rule } = sub;
 
@@ -121,17 +123,18 @@ function createLeaderboardStore(opts) {
       return { ok: false, status: 429, error: rl.error };
     }
 
-    const rec = loadBoard(slug, board);
+    const shelf = R.shelfOf(board, rule);
+    const rec = loadBoard(slug, shelf);
     if (!boardIsOpen(slug, board, rule, rec, cartText, ip)) return { ok: false, status: 400, error: 'this game has no such board' };
     // The table says which way round a board is; that of another cart is fixed by the first score that creates it.
     const higherIsBetter = rule ? rule.best !== 'low' : ((!rec.created && sub.higher !== undefined) ? sub.higher : rec.higher_is_better);
-    const up = upsertLeaderboardEntry(rec.entries, {
+    const up = upsertLeaderboardEntry(R.countingOf(rule, rec), {
       tag,
       score,
       higherIsBetter,
       nowIso: new Date().toISOString(),
     });
-    saveBoard(slug, board, {
+    saveBoard(slug, shelf, {
       higher_is_better: higherIsBetter,
       entries: up.entries,
     });
@@ -154,7 +157,7 @@ function createLeaderboardStore(opts) {
   async function handleRequest(req, res, urlObj, deps) {
     const sendJson = deps.sendJson;
     const readBoundedBody = deps.readBoundedBody;
-    const slugExists = deps.slugExists;
+    const gameOf = deps.gameOf;          // the entry of a game that players may have, or null
 
     const rest = urlObj.pathname.slice('/api/v1/leaderboards/'.length);
     if (!rest || rest.includes('/')) {
@@ -164,7 +167,8 @@ function createLeaderboardStore(opts) {
     if (!isValidLeaderboardSlug(slug)) {
       return sendJson(res, 400, { ok: false, error: 'invalid cart slug' });
     }
-    if (!slugExists(slug)) {
+    const game = gameOf(slug);
+    if (!game) {
       return sendJson(res, 404, { ok: false, error: 'cart not found in market catalog' });
     }
 
@@ -175,8 +179,8 @@ function createLeaderboardStore(opts) {
         return sendJson(res, 400, { ok: false, error: 'invalid board (must be 1..16 lowercase ASCII chars [a-z0-9_-])' });
       }
       const limit = clampLimit(urlObj.searchParams.get('limit'));
-      const entries = getEntries(slug, board, limit);
-      return sendJson(res, 200, Object.assign({ ok: true, slug, board }, R.boardFacts(slug, board), { entries }));
+      const entries = getEntries(slug, board, limit, game);
+      return sendJson(res, 200, Object.assign({ ok: true, slug, board }, R.boardFacts(slug, board, game), { entries }));
     }
 
     if (req.method === 'POST') {
@@ -196,7 +200,7 @@ function createLeaderboardStore(opts) {
         return sendJson(res, 400, { ok: false, error: 'invalid JSON body' });
       }
       const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
-      const result = submitScore(ip, slug, payload, deps.cartText ? deps.cartText(slug) : null);
+      const result = submitScore(ip, slug, payload, deps.cartText ? deps.cartText(slug) : null, game);
       if (!result.ok) {
         return sendJson(res, result.status || 400, { ok: false, error: result.error });
       }
@@ -216,7 +220,7 @@ function createLeaderboardStore(opts) {
       const slugDir = path.resolve(dataDirCanon, slug);
       if (slugDir.startsWith(dataDirCanon + path.sep) && fs.existsSync(slugDir)) {
         for (const f of fs.readdirSync(slugDir)) {
-          if (f.endsWith('.json') && normalizeBoard(f.slice(0, -5)) === f.slice(0, -5)) names.add(f.slice(0, -5));
+          if (f.endsWith('.json') && R.SHELF.test(f.slice(0, -5))) names.add(f.slice(0, -5));
         }
       }
     }
@@ -231,7 +235,7 @@ function createLeaderboardStore(opts) {
     if (!isValidLeaderboardSlug(slug) || !tagUp) return out;
     let targets;
     if (board === null || board === undefined) targets = listBoards(slug);
-    else if (normalizeBoard(board) === board) targets = [board];
+    else if (normalizeBoard(board) === board) targets = R.shelvesOf(board);
     else return out;
     for (const b of targets) {
       const rec = loadBoard(slug, b);

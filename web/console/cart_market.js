@@ -457,7 +457,8 @@
     var lbBusy = false;
     var lbEpoch = 0;
     var devSandbox = false;
-    // what the table says of a board of the site's games ({ best, show }), or null: the practice scoreboard is the same way round as the real one
+    // what is known of a board ({ best, show }, and of a game that names its boards itself also min, max and closed: board_words.js), or null: the practice
+    // scoreboard is the same way round as the real one and takes what the real one would take
     var boardFacts = typeof opts.boardFacts === 'function' ? opts.boardFacts : function () { return null; };
     var sandboxBoards = {};
     var entriesCache = [];
@@ -889,10 +890,11 @@
       }
     }
 
-    // three made-up players, best first: numbers that the game of the board can show
+    // three made-up players, best first: numbers that the game of the board can show, within what it says is possible
     function defaultSandboxEntries(facts) {
-      var show = (facts && facts.show) || {};
-      var scores = lowIsBest(facts) ? [5000, 10000, 15000] : (show.as === 'steps' ? [show.last * show.step + 5000, 3 * show.step + 3000, show.step + 1000] : [15000, 10000, 5000]);
+      var show = (facts && facts.show) || {}, low = facts && facts.min > 0 ? facts.min : 0, high = facts && typeof facts.max === 'number' ? facts.max : LB_MAX_SCORE;
+      var scores = lowIsBest(facts) ? (facts.kind === 'fewest' ? [10, 20, 30] : [5000, 10000, 15000]) : (show.as === 'steps' ? [show.last * show.step + 5000, 3 * show.step + 3000, show.step + 1000] : [15000, 10000, 5000]);
+      scores = scores.map(function (v) { return Math.min(low + v, high); });
       return ['ACE', 'EMB', 'PKT'].map(function (tag, i) { return { rank: i + 1, tag: tag, score: scores[i] }; });
     }
     function lowIsBest(facts) { return !!facts && facts.best === 'low'; }
@@ -974,7 +976,15 @@
           if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(3);
           return false;
         }
-        var low = lowIsBest(boardFacts(slug, b));
+        var facts = boardFacts(slug, b) || {};
+        var no = facts.closed ? 'the lines // @board of this game do not name it' : facts.min !== undefined && score < facts.min ? 'the lowest it can be is ' + facts.min
+          : facts.max !== undefined && facts.max !== null && score > facts.max ? 'the highest it can be is ' + facts.max : '';
+        if (no) {
+          if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(3);
+          onLog('Made-up scores, board ' + b + ': ' + score + ' is refused, as the Market would: ' + no + '.', 'warn');
+          return false;
+        }
+        var low = lowIsBest(facts);
         var list = getSandboxList(slug, b).slice();
         var rec = { rank: 0, tag: normTag, score: score, _new: true };
         list.push(rec);
@@ -992,7 +1002,7 @@
         pushLbEntries(list);
         if (typeof M._ec_lb_set_my_rank === 'function') M._ec_lb_set_my_rank(myRank);
         if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(2);
-        onLog('Made-up scores, board ' + b + ': ' + normTag + ' ' + scoreWords(score, (boardFacts(slug, b) || {}).show) + (myRank ? ', place ' + myRank : '') + '.', 'ok');
+        onLog('Made-up scores, board ' + b + ': ' + normTag + ' ' + scoreWords(score, facts.show) + (myRank ? ', place ' + myRank : '') + '.', 'ok');
         return true;
       }
       if (!enabled || !M || !fetchFn || !baseUrl || !isValidLeaderboardSlug(slug)) {

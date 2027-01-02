@@ -8,7 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const M = require('./crypto.cjs');
-const { shellOf, resolveShell } = require('./rules.cjs');
+const { shellOf, resolveShell, checkBoards } = require('./rules.cjs');
 
 const SHIPPED_CART_META = {
   last_ember: { title: 'Last Ember', tag: 'ACTION', summary: 'Keep the flame alive through the storm in an endless runner.' },
@@ -154,6 +154,9 @@ function loadCatalogFromDir(cartsDir, officialPubKeys) {
       throw new Error('invalid market cart "' + slug + '": ' + shellCheck.error);
     }
     check.entry.shell = shellCheck.shell;
+    const named = checkBoards(slug, sourceBuf.toString('utf8'));     // (a text that was published before these lines meant anything keeps its boards without names)
+    if (named.ok && named.boards.length) check.entry.boards = named.boards;
+    if (raw.boards_turned && typeof raw.boards_turned === 'object') check.entry.boards_turned = raw.boards_turned;
     // the second signature (over the words) of an official release is delivered with it when it checks out
     if (check.entry.official && typeof raw.meta_signature === 'string' && M.verifyMetaSignature(Object.assign({}, check.entry, { meta_signature: raw.meta_signature }))) check.entry.meta_signature = raw.meta_signature;
     entries.push({ entry: check.entry, sourceBuf, iconBuf });

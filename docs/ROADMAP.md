@@ -4508,3 +4508,11 @@ Four points of `docs/planning/plan_OPEN_2027-01.md` and some small ones (`fix/op
 - **More machines for the same tests:** the console on ARM64 under QEMU, Ember Window in Firefox.
 
 Open points: `TODO.md`, "Open points from 'the twenty most worth doing'".
+
+## Boards of Times and Names of Boards for Every Game (2027-01-02)
+A game from the community says at the top of its text what its scoreboards count and what they are called, as our own games do in the table (`feat/boards-for-all`; decisions in `docs/planning/plan_MORE_SCOREBOARDS.md`, section 6).
+- **One line for each board:** `// @board main time "BEST TIME" from 900`. Times and "the fewest is the best" are possible, the Market's page shows the names as a list and writes a time as a time, and the practice board does the same before the game was ever published.
+- **Lesson about a changed meaning:** it was not enough to begin a new list when a board turns from points into times. Players keep the older version and go on sending the old numbers to the same name, so a score now has to come from a version that knows the new meaning.
+- **Lesson about a list everybody reads:** what is kept with every game is not free to send with every game. The list of all games has a limit to its size in every player's program, so the boards stay out of it.
+
+Open points: `TODO.md`, same title.

@@ -434,6 +434,8 @@ async function remove(code, say) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// a game that names its boards itself (board_words.js), as its entry is kept
+const OWNS = { slug: 'owns', kind: 'game', version_code: 9, boards: [{ board: 'main', kind: 'time', label: 'TIME', from: 5 }, { board: 'lap', kind: 'fewest', label: 'SHOTS' }, { board: 'wild', kind: 'points', label: 'POINTS', to: 5000 }], boards_turned: { main: 4, sheep: 3 } };
 async function broken(code, say) {
   const rec = oldBoard('star_hopper', 'main', 10, 1);
   let lost = 0;
@@ -468,10 +470,11 @@ async function broken(code, say) {
   // the first score of a board: the board may have no record at all when the program ends
   let hidden = 0;
   let stops = 0;
-  for (const [slug, board] of [['kiln_stack', 'main'], ['comm', 'main'], ['comm', 'speed'], ['dyn', 'level-7']]) {
+  for (const [slug, board] of [['kiln_stack', 'main'], ['comm', 'main'], ['comm', 'speed'], ['dyn', 'level-7'], ['owns', 'main'], ['owns', 'wild']]) {
     for (let n = 1; n < 40; n++) {
       const S = site(code);
       for (const [g, text] of [['comm', 'fn f() { lb_board("speed"); }'], ['dyn', 'fn f() { lb_board(buf[..]); }']]) { S.W.seed('meta:' + g, { slug: g, kind: 'game', version_code: 1 }); S.W.seed('cart:' + g, text); }
+      S.W.seed('meta:owns', OWNS);
       let i = 0;
       S.W.before = async () => { i++; if (i >= n) throw new Error('the store is gone'); };
       try { await S.post(slug, { tag: 'FIRST', score: 7, board }, { ip: ip() }); } catch (e) { /* it ended */ }
@@ -536,23 +539,34 @@ async function twin() {
   const text = '@entry fn boot() -> i64 { return lb_board("lap"); }';
   S.W.seed('meta:comm', { slug: 'comm', kind: 'game', version_code: 1 });
   S.W.seed('cart:comm', text);
+  S.W.seed('meta:owns', OWNS);
   let r = 99;
   const rnd = (n) => { r = (r * 1103515245 + 12345) & 0x7fffffff; return (r >> 8) % n; };
   let differ = 0;
   let first = '';
-  for (let i = 0; i < 400; i++) {
-    const slug = ['ember_pong', 'homefire', 'comm', 'updraft'][rnd(4)];
-    const body = { tag: ['ANNA', 'bert', 'C-3', 'DORA_9', 'x', 'EMIL'][rnd(6)], board: ['main', 'sheep', 'lap', 'nope', ''][rnd(5)], score: [rnd(6000), rnd(400), -5, 5045, 5046, 1.5][rnd(6)] };
+  const took = {};
+  for (let i = 0; i < 700; i++) {
+    const slug = ['ember_pong', 'homefire', 'comm', 'updraft', 'owns', 'owns'][rnd(6)];
+    const body = { tag: ['ANNA', 'bert', 'C-3', 'DORA_9', 'x', 'EMIL'][rnd(6)], board: ['main', 'sheep', 'lap', slug === 'owns' ? 'wild' : 'nope', ''][rnd(5)], score: [rnd(6000), rnd(400), -5, 5045, 5046, 1.5][rnd(6)] };
     if (rnd(4) === 0) body.higher_is_better = rnd(2) === 0;
+    if (rnd(3)) body.version_code = rnd(9);
     const a = await S.post(slug, body, { ip: ip() });
-    const b = store.submitScore('1.1.1.1', slug, body, slug === 'comm' ? text : null);
+    const b = store.submitScore('1.1.1.1', slug, body, slug === 'comm' ? text : null, slug === 'owns' ? OWNS : null);
+    if (b.ok) took[slug] = (took[slug] || 0) + 1;
     pass(1000);
     const view = (x) => x && x.ok ? [x.ok, x.board, x.tag, x.rank, x.best_score, x.improved, x.entries.map((e) => [e.rank, e.tag, e.score])] : (x && x.error);
     const va = JSON.stringify([a.status, view(a.json)]);
     const vb = JSON.stringify([b.ok ? 200 : b.status, view(b.ok ? b.body : b)]);
     if (va !== vb) { differ++; if (!first) first = JSON.stringify(body) + ' ' + va + ' against ' + vb; }
   }
-  check(differ === 0, 'twin: 400 scores get the same answers from both servers (' + differ + ' differ) ' + first);
+  check(differ === 0, 'twin: 700 scores get the same answers from both servers (' + differ + ' differ) ' + first);
+  check(took.owns > 50 && took.comm > 20, 'twin: and enough of them were taken (' + JSON.stringify(took) + ')');
+  pass(300000);
+  for (const b of ['main', 'lap', 'wild']) {
+    const x = (await S.get('owns', b)).map((e) => e.tag + e.score).join();
+    const y = store.getEntries('owns', b, 50, OWNS).map((e) => e.tag + e.score).join();
+    check(x === y && x, 'twin: both show the same list of a game\'s own board ' + b + ' (' + x + ' | ' + y + ')');
+  }
 }
 
 async function facts(code, say) {
@@ -560,7 +574,7 @@ async function facts(code, say) {
   const plain = (o) => JSON.stringify([o.best, o.show]), list = (o) => JSON.stringify(o.boards);
   for (const [slug, g] of Object.entries(TABLE.games)) for (const [b, r] of Object.entries(g)) {
     const a = (await S.call('GET', slug + '?board=' + b)).json;
-    const l = await local.handleRequest({ method: 'GET' }, null, new URL('http://x/api/v1/leaderboards/' + slug + '?board=' + b), { sendJson: (res, status, o) => o, slugExists: () => true });
+    const l = await local.handleRequest({ method: 'GET' }, null, new URL('http://x/api/v1/leaderboards/' + slug + '?board=' + b), { sendJson: (res, status, o) => o, gameOf: () => ({ slug }) });
     const want = JSON.stringify(Object.entries(g).filter(([, x]) => !x.earlier).map(([n, x]) => (x.label ? { board: n, label: x.label } : { board: n })));
     if (plain(a) !== plain(r) || list(a) !== want) bad.push(slug + ' ' + b + ' ' + plain(a) + ' ' + list(a));
     if (plain(a) !== plain(l) || list(a) !== list(l)) apart.push(slug + ' ' + b);
@@ -578,7 +592,7 @@ async function facts(code, say) {
 async function main() {
   table();
   await group('facts', facts, [
-    ['an answer without them', [[LBF, 'R.boardFacts(slug, board), { entries }', '{ entries }']]],
+    ['an answer without them', [[LBF, 'R.boardFacts(slug, board, game.entry), { entries }', '{ entries }']]],
     ['the display forgotten', [[RULES, 'r && r.show ? { show: r.show } : {}, ', '']]],
     ['the boards forgotten', [[RULES, ', boards ? { boards } : {});', ');']]],
     ['a board of older copies in the list', [[RULES, "Object.keys(g).filter((b) => !g[b].earlier)", 'Object.keys(g)']]],
@@ -592,7 +606,7 @@ async function main() {
     ['the last score of a name taken for its best', [[RULES, '      if (!cur || isBetter(e.score, cur.score, higherIsBetter) ||', '      if (true ||']]],
   ]);
   await group('old', old, [
-    ['the old record left out', [[KVS, 'lists: [base && base.entries, view && view.entries, found && found.entries]', 'lists: [view && view.entries, found && found.entries]']]],
+    ['the old record left out', [[KVS, 'lists: [base, view, found].map(', 'lists: [view, found].map(']]],
   ]);
   await group('limits', limits, [
     ['a limiter that waits between looking and counting', [[LBF, '    const limited = takeRate(kv, env, sender, slug, sub.tag);', "    const seen = S.memoryOf(kv).rates.count('lb:ip:' + sender, 60000); await kv.get('x'); const limited = seen >= 30 ? 'rate limit exceeded (ip)' : ''; S.memoryOf(kv).rates.take('lb:ip:' + sender, 1e9, 60000);"]]],

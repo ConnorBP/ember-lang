@@ -71,5 +71,38 @@ The last two games that were meant to have a board and had none. What they count
 - **The pages of the site write the values as the game does.** A row may name its display (`show`): a time with so many ticks a second, or steps with points above them. The servers hand it on with every answer
   (`boardFacts` in `rules.cjs`), `scoreWords` in `cart_market.js` writes it, and no game's name stands in the page. The practice scoreboard of the IDE asks no server: it has the same from `carts/index.json`.
 - **The boards of a game are a list on the site**, with the names a player knows from the game (`label` in the row; a game with several boards needs one for each, in its own words and order). Both servers send the list with every
-  answer (`boardList`). One board: nothing to choose. A community cart, whose boards nobody can name: the field to type in, as before.
+  answer (`boardList`). One board: nothing to choose. A community cart, whose boards nobody can name: the field to type in, as before. (One that names them: section 6.)
 - **Six boards are not a menu:** LEFT and RIGHT turn the page of the same list, as in every other game with more than one board; the title opens the page one would look for (the cup of the chosen heat, or the tracks on ONE RACE).
+
+## 6. Every game names its boards (2027-01-02, `feat/boards-for-all`)
+
+A game from the community had boards of bare numbers, the highest first. Who wanted a board of times sent 100,000 minus the time, and the site showed points. Now lines at the top of its text say what a game of the
+site says in `boards.json`:
+
+`// @board NAME KIND "LABEL" [from N] [to N]`, for example `// @board main time "BEST TIME" from 900` and `// @board wild points "WILD CUP"`.
+
+**One reader.** `web/console/board_words.js` reads the lines, for both servers (through `rules.cjs`) and for the page. They are comments to the language, so an older program plays such a game as before. They are
+read when the game is published and kept with its entry (`boards`); from there `boardRule` gives a row like one of the table, and everything that asks for a row (limits, order, display, the list of names) needs nothing new.
+
+**What was decided, and why**
+
+| Question | Answer |
+|---|---|
+| Which kinds | `points` (the highest first), `fewest` (the lowest first, a number: strokes, moves), `time` (the lowest first, ticks of 1/60 s, shown as a time). Without `fewest` a golf game would have to call its strokes a time. |
+| How many boards | 12. Our own games have 6 at the most, and the lines must fit into the first 32 lines of the text, where the `@cart` lines are read. |
+| Names | The name a player reads: 1 to 16 printable plain letters (ours have 14 at the most), no two alike in one game. It is as public as the title, so the reviewers of a new game are shown it. |
+| Limits | A time is 1 or more in any case. `from` and `to` say what else the game knows to be impossible. They count for what is on the board, too: an update can take impossible times off. |
+| A line that is not right | The game is not published, and the answer names the line and what is missing. Nothing is guessed, and a line too far down is not passed over in silence. |
+| Boards without a line, in a game that has lines | Closed. The lines are the whole list, as the table is for our games. |
+| A game without lines | As it was, in everything. |
+| A board that changes its kind in an update | It begins with an empty list, and the old one stays beside it (`shelfOf`: `main`, `main.l`, `main.t`) and comes back with the kind. Refusing the update would have been simpler, but then nobody could repair a board that was points by mistake, and that is every board of times there is today. |
+| Players who still have the older version | They send the old kind to the same name. The entry notes since which version a board counts what it counts (`boards_turned`), and a score of an earlier version, or one that does not say its version, is refused there. The note outlives an update without lines and a game that is taken off and brought back. |
+| Names for points that had none | The list stays: a board without a line counted points. |
+| The games of the site | Nothing in a text or an entry touches their boards: every question asks for the name of the game first. |
+
+- **The list of all games does not carry the boards.** Every player's program reads it and takes half a megabyte at the most; 300 games with 12 boards would fill most of that. The answer of a scoreboard names them.
+- **The practice board** reads the text that runs, before it was ever published, and refuses what the Market would refuse, with the reason in the Log.
+- **An administrator who takes a player off a board** takes them off all its lists.
+
+Tests: `market_board_words_test` tells the life of one game to both servers (published, turned into points, back into times, without lines, taken off, brought back, a player taken off), with 14 rules taken out one at a time; 10 more for the
+reader. `market_boards_test` sends 700 random scores to both servers. `leaderboard_test` plays such a game on the real module; `ui_check`, section `scores`, looks at the page.

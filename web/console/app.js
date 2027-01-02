@@ -316,8 +316,17 @@
       // A game that starts afresh (rc 0, also by a swap when the @entry before had stopped; or its @entry stopped just now) has empty big-save slots: they are handed over again
       if (rc === 0 || (rc === -2 && M._ec_stat(12) !== 2)) { blobBind(cartId, text); regionBind(cartId); }
       else if (rc === 1) blobSaves = BLOB_SAVES.test(text);
+      if (rc !== -1) readBoardWords(text);
       return { rc: rc, diag: parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())) };
     } finally { clearCompiling(); }
+  }
+
+  // the scoreboards the running text names (board_words.js), for the practice board; a line that cannot be read is said where the made-up scores are
+  let namedBoards = [];
+  function readBoardWords(text) {
+    const r = EP.BoardWords.boardsOf(text);
+    namedBoards = r.boards;
+    if (r.error && cartMarket && cartMarket.isDevSandbox && cartMarket.isDevSandbox()) addLog(r.error + '. The Market would not take the game so.', 'warn');
   }
 
   function ecLoad(proj, flags) {
@@ -5634,7 +5643,11 @@
       };
       cartMarket = EP.CartMarket.create({
         M: M,
-        boardFacts: function (slug, board) { const g = gameBoards.get(slug); return g && Object.prototype.hasOwnProperty.call(g, board) ? g[board] : null; },
+        boardFacts: function (slug, board) {
+          const g = gameBoards.get(slug);
+          if (g) return Object.prototype.hasOwnProperty.call(g, board) ? g[board] : null;
+          return namedBoards.length ? EP.BoardWords.ruleFor(namedBoards, board) || { closed: true } : null;      // what the running text says of its boards
+        },
         store: store,
         ns: NS,
         confirmForeignMarket: askForeignMarket,
