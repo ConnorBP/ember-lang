@@ -186,7 +186,7 @@ zhidden() -> i64                            // pixels rejected by depth test
 
 ### SFX, RNG, Saves, Logging & Lifecycle
 ```ember
-voice(wave: i64, vol: i64)                  // wave: 0 sq, 1 pulse, 2 tri, 3 saw, 4 noise; vol: 0..15
+voice(wave: i64, vol: i64)                  // wave: 0 sq, 1 pulse, 2 tri, 3 saw, 4 noise; + 8: a soft tone (swells and fades, up to 10000 ms: wind); vol: 0..15
 tone(f0: i64, f1: i64, ms: i64)             // sweep f0 -> f1 Hz (20..20000), duration 1..2000 ms
 beep(f: i64, ms: i64)                       // constant-pitch tone
 rnd(n: i64) -> i64                          // 0..n-1

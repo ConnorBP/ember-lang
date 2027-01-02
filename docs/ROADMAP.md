@@ -4277,6 +4277,17 @@ Belts and spouts in the Long Land (`feat/ll-belts`, wave 5, the owner's wish): a
 
 Open points: `TODO.md`, "Cairnlight: belts and spouts".
 
+## Cairnlight: The Voices of the Lands (2027-01-01)
+Each of the eight lands has its own tune, its own sounds and a small creature (`feat/ll-voices`, wave 5): whoever shuts his eyes knows where he stands.
+- **The idea that carries the music:** eight modes of one scale. Every land begins on another note of the same seven, so each has its own colour and every border fits. The tune of the next land waits in the console's queue for a bar line while the lanes sink; nothing is ever cut or begun anew.
+- **The idea that carries the sounds:** one door. Every sound of a place asks the same function, and that function knows how loud everything is that sounds just then. So no list of what may meet has to be right.
+- **Lesson about an edge:** every note of the console began within three thousandths of a second. That is right for a jump and wrong for wind, and no number of short notes hides it. The console has notes now that swell and go.
+- **Lesson about costs:** a loop and a function are paid for as a whole, with the branches nobody takes. The four loops over the creatures carried the drawing and the thinking of all nine kinds in their bodies, for sixteen places, also where nobody was. Taken out into functions, a land with four new creatures costs less than it did without them.
+- **Lesson about dice:** the sounds use a hash of their own clock. With the game's dice the same player would have met other creatures whenever the wind blew.
+- **Next:** the owner's ears.
+
+Open points: `TODO.md`, "Cairnlight: what one hears, and who lives there".
+
 ## Cairnlight: Water That Lives (2027-01-01)
 The owner loved the new water and wished for more life in it (`feat/ll-water`). Rivers drift along their bed, rings spread where something happens, a rowed boat draws its wake.
 - **A river needs a rule, not a slope.** All water of the Long Land stands at one height, so nothing in the land says which way a river runs. Any order of the marches will do, as long as it is one order for all: then no meeting of rivers swallows or makes water. The fire farther east on the left gives one that can be said in a sentence and even helps: rivers run south.

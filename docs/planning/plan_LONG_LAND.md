@@ -315,7 +315,10 @@ Like block numbers, the kind of a thing lies in region files for ever. Nobody pi
 | kinds of things (1 to 255) | 10 boat, 11 cart, 12 sled, 13 wagon; 20 load; 30 crate (16 slots of 16 bits in its four words: the number of the thing in bits 0 to 7, how many in bits 8 to 14; bit 15 of the first slot is the mark M of 6.5b; changed with `thing_set`), 31 lit thing (`a` 1 hearth, 2 rushlight, 3 lamp, 4 kiln, bit 15 M; `b` the hour it goes out, 0 for a lamp and a cold kiln; `c` a kiln's work: what, how many << 8, ready at << 16; `d` 0), 32 crop (`a` 1 ashroot, 2 cellarcap, 3 rimekale; `b` the hour it is ripe), 33 bundle (up to four things; `d` the part 0 to 3, or 4 to 7 in every second turn: a bundle that was changed is set anew beside the old one before that goes; 12 stacks in the other three words, bit 15 of `a` M), 34 pot set down, 35 sign; 40 a place's mark "done" (a cache that was opened; in the stop of an old line: its cart was put there), 41 light door (not used: a door's nine blocks are its state), 42 the part of a keeper's room was taken (in its desk); 50 goods on belts: a tray, its block the corner of a piece of 16 x 16 and its y the number of the tray; eight goods, two in a word, 30 bits each (what 8, how many 6, bit 14 a loose block of sand, x 4, z 4, y 7); 51 pull or plate state, 52 lift, 53 a spout (marks its block), 54 what a belt gave a kiln and it has not used yet (the words of a crate); 60 star crater, 61 lost Wick |
 | models of `vox_model` (8) | 0 boat, 1 cart and wagon (the tub; built), 2 load, 3 sled, 4 lift platform, 5 kite, 6 the dark spot under a boat on land, 7 a Wick (made anew for each one in each picture, so the poses need no more numbers; whoever draws many kinds of small boxes does the same with 7; the track's falling piece, the cart's lamp and the rider's hands do, and the stone and the sun of a light door, the page and the part on a desk) |
 | bodies (48) | 0 you; 1 to 4 boats; 5 sled; 6, 7 free; 8 to 15 falling blocks; 16 to 23 heaps; 24 to 39 creatures; 40 to 47 Wicks. Carts and loads have no body |
-| sprites (64) | 0 to 48 are the game's today; 52 sparks; 53, 54 the smokes (the fallback without a chip); 55 the pot in the hands; 58 to 60 DIGGER and birds; 49 to 51 the fog of a mouth, thin to thick; 56, 57 a drop and its splash; 61 to 63 free (the Wicks are bodies of boxes) |
+| kinds of creatures (`c_k`, in no save) | 1 to 9 the islands' (the head of `creatures.ember`); 10 FLICK, 11 PIPER, 12 SLEEK, 13 DIGGER, 14 SIMMER, 15 GLEED (`long_wild.ember`). They take the same 16 places and bodies and count among the eight peaceful ones; drawn as boxes with model 7, so sprite 58 (DIGGER) is free again |
+| hints (bits of `g_hint_seen`) | 0 to 43 (`hints.ember`), 56 to 61 the six creatures (`long_wild.ember`; a save is read with 62 bits for them, `0x3FFFFFFF` in `save.ember`); 44 to 55 for whoever comes next |
+| names of the lands' tunes | meads, wood, marsh, crags, white, dunes, steam, cinder, each with the section night |
+| sprites (64) | 0 to 48 are the game's today; 52 sparks; 53, 54 the smokes (the fallback without a chip); 55 the pot in the hands; 59, 60 birds (58 is free again: the DIGGER is a body of boxes); 49 to 51 the fog of a mouth, thin to thick; 56, 57 a drop and its splash; 61 to 63 free (the Wicks are bodies of boxes) |
 | pictures of blocks (160) | 62 are free in all: 122 to 159, then 69 to 92. Wave 1 takes 12. By wave at most: 2: 6, 3: 12, 4: 12, 5: 14, 6: 6. A package says how many it took. **Belts took 7:** 80 to 86. Read off the running game (2027-01-01), free are now 87 to 89, 99, 100, 102, 103, 106 to 120, 137 and 159: 24. **Wave 2 took 10**, not 6: keg 134, 135, blaze 136, bell 138, hood 139, robe 140, grey cloth 141, boat 90 to 92; so 40 are left for the 44 that waves 3 to 6 may take (track and cart took 12 of them: 142 to 153; the caves 5: 154, 155 and 158 the three colours a door's sun warms through, 156 shine moss, 157 the door's stone): reuse (a box of a body shows only the corner of a picture) or raise the table |
 | tags of the save's sections (four letters) | FRAC (the 1/256 parts of the places in the header, ll-game), FIRE (its bits: 0 to 2 the village's stage, 3 burning, 4 the gift is taken, 5 to 11 where the crate stands: whoever writes one leaves the others), POTS, BOAT, KEGS (lit kegs, blazes, columns of sand that still pour), FOLK, SLAG, ORDR, TRAK, BELT (what the belts have in work: twelve words an entry, 5.5), CORD, GLID, GREA, STRG, WILD, STOR (the entries of the lists the header has no room for, and where bundles lie) |
 | shape numbers of `vox_block` | 32, 33, 36 to 43 (section 5.8); 21 to 31, 34, 35, 44 to 63 free |
@@ -500,6 +503,64 @@ As built (2026-12-28, `ll-glass`; the first plan was the trial's form f, commit 
 - **Costs.** Text 948,571 to 954,567 bytes (+ 5,996; 6,000 were allowed; a repair of the belts that came with it makes it 954,707). Units a tick in the base with belts 124,810 to 128,600 in the middle, 174,079 to 177,168 at most; rowing down a river 102,435 to 106,318 and 129,633 to 146,985. The longest text of `land` 38,513 to 42,018 bytes (23,518 free), 4,585 to 5,716 steps of 20,000. **The dearest pixel by count went from 5,687 to 7,218 steps of 8,000** (rings about 620, sleet 235, wake 150, the rest the second look and the foam): about 800 are free, so whoever adds to `land` next looks there first. On the handheld it has not been measured yet: the bench stands ready (a lake, a tower over it, along a river, sleet, rowing; the old game and the new in turn). Expected along a river 0.3 to 0.8 ms of chip a picture, in sleet close over the water 0.3 to 0.6 more, and over a lake between nothing and the half millisecond that the mere code of glass once cost.
 - **Tests:** `cairnlight_water_life_test.cjs` (eight sections, each with a control), a river with random runs in `cairnlight_water_seam_test.cjs`, three river views in `shader_gl_test` (chip against processor, and the same water with nothing living on it as the control).
 - **Left out:** heaps do not drift (they sink, as before); a boat nobody sits in stays where it is; drops in the air belong to the weather package; the near bank is still not mirrored.
+
+### 5.10 What one hears, and who lives there (wave 5, `ll-voices`, as built 2027-01-01)
+
+`long_voices.ember` (sound) and `long_wild.ember` (creatures), each file's head first. Files for an ear: `node tools/cairnlight_voices.cjs --render BIN --out DIR`.
+
+**The tunes.** One for each land, all of the same seven notes (Rime and Cinderlands one note apart), each begun on another of them, so that every border fits without a modulation:
+
+| Land | Tune | Tonic and mode | Beats a minute | How it goes |
+|---|---|---|---|---|
+| Meadows | meads | D mixolydian | 112 | an open road: pulse lead, a filtered bass that walks |
+| Emberwood | wood | A dorian | 128 | quick feet: saw lead, bass in eighths |
+| Low Fens | marsh | E minor | 90 | wide, sliding notes, an arpeggio that drips |
+| The Teeth | crags | C lydian | 128 | a march in fourths and fifths |
+| The Rime | white | A minor | 90 | high and glassy, much room |
+| Pale Sands | dunes | B phrygian | 112 | round one note, a drum played with the hands |
+| The Kettles | steam | G major | 128 | short notes that hop |
+| Cinderlands | cinder | E phrygian | 150 | low saw, bass in eighths, the fullest drums |
+
+- **Over a border:** after three seconds in another land the lanes sink step by step to two fifths (1.4 s), the next tune begins where a bar ends, and the lanes rise (1.7 s). A step over the border and back changes nothing. Nothing ever starts over.
+- **By night and under the ground** the same tune sleeps from the very step it is at: no drums, no arpeggio, long bass notes, a pad, slower, and its melody one round in three. By day the melody rests one round in four. The drums go down with the sun.
+- The title and the islands keep their tunes, note for note.
+
+**The places.** Wind by land and height (and in a gale), muffled under a roof, none in a cave; water that laps when some is near; and seldom one of three sounds of the land: a bird, a beak on a trunk, something that croaks, a stone that falls, ice that
+cracks and sings, a dune that hums, a pool that boils, ground that crackles. Caves drip and hum, a village that is awake hammers and talks. The brook and the mouths of the caves, which ticked before, go the same way now.
+- **The rule:** every sound of a place goes through `vo_say`, and what sounds at one time is never louder together than 9 of the 15 a single note may have. Steps, tools, blows and the other packages' sounds do not go through it.
+- **Soft tones** are new in the console for this: `voice(8 + wave, vol)` swells and fades over its whole length, up to ten seconds, in a pool of four of its own. Every note before began within 3 ms, and wind made of such notes ticks.
+- No sound asks the game's dice, so nothing one hears changes what happens.
+
+**The creatures.** Meadows have the TUFT, the Low Fens the STILT. New, a whole group at a time, harmless, in no save:
+
+| | Land | What it does | What it is good for |
+|---|---|---|---|
+| FLICK | Emberwood | a tail like a flame; runs up the next trunk when one comes, looks down | drops the resin it carries, once |
+| PIPER | the Teeth | stands on a rock and calls in the tune's notes, the next one answers a tone higher | three short calls: a cold one within 24 blocks, and all are in their holes |
+| SLEEK | the Rime | four in a row; the first finds the way down and slides, the others follow | shows the way down |
+| DIGGER | Pale Sands | dives, a wave runs through the sand, it comes up elsewhere | throws up KINDLING where no wood grows, at most once in 30 s |
+| SIMMER | the Kettles | lies on a pool, fills with steam, rises four blocks with a low whistle, sinks back | where it lies the water is warm |
+| GLEED | Cinderlands | a stone by day; at dusk four get up and walk in a file | its glow lights the ground |
+
+**Costs.**
+
+| | before | after |
+|---|---|---|
+| Units of a tick, the middle of 40 s, by day [PC]: Meadows, Emberwood, Fens, Teeth | 151,500, 134,100, 127,500, 144,100 | 143,700, 132,400, 118,900, 144,000 |
+| Rime, Pale Sands, Kettles, Cinderlands | 126,700, 127,600, 148,100, 125,700 | 129,100, 124,700, 146,100, 125,300 |
+| the same by night | 127,100 to 157,500 | 8,900 less to 4,100 more; in the Rime 12,700 more, where a RIMER came in one of the two runs and not in the other (without it 3,900 less) |
+| the sounds and the tune alone | | 900 |
+| a block of sound, nanoseconds a sample [PC, the handheld's filter quality] | Ridge Run's four tunes 334 to 415, in the mean 366 | the six lands with a filtered bass 337 to 367, Rime 83, Kettles 56, in the mean 282; of it the sounds of the land about 10 |
+| the game's text, bytes | 948,571 | 960,152 |
+
+- A tick is cheaper although there is more to see: the loops over the creatures held the drawing, the aiming and the thinking of all kinds in their bodies, and a loop is paid for whole in each of its sixteen rounds. They call functions now, and how far a creature is from you is worked out once a tick.
+- The text is paid for by the islands' files: one space a level and no type where it says itself (the same program).
+- **Loudness** (the files of the tool, volume 7): by day -22 to -25 LUFS, by night -28 to -29.5; the sounds of a land alone 10 to 17 dB under its music. No note is ever pushed out by another.
+- **On the handheld:** not measured yet; the bench folder is ready (sound thread of each land beside Ridge Run's tune, tick old and new).
+
+**Tests:** `cairnlight_voices_test.cjs` (in the web gate, two processes): everything asked for at once, each land's own sounds and no neighbour's, the border at a bar line and a step over it and back, night and cave, the pause menu, the same game with and without sounds, each creature's work, the save, the units; a control for nearly every one. `pocket_audio_test` and `audio_test.cjs` hold the soft tones, native and web.
+
+**Left out:** the jets of the Kettles and the towers' own voices; a tune of its own for a village; creatures that are afraid of each other; names of the creatures on the screen beyond the one hint each.
 
 ---
 
@@ -687,7 +748,7 @@ fn ll_load_save(a: u8[], at: i64, end: i64)
 | 5 | `ll-water` (built 2027-01-01) | rivers that drift, rings, the wake (5.9) | `long_drift`, `gpu_water` | 6 |
 | 5 | `ll-cords` | cords, plates, pulls, bells, lift, dusk eye | `long_cords` | 7 |
 | 5 | `ll-air` | mist, cloud shadows, light in the air | the picture | 8 |
-| 5 | `ll-voices` | sounds, tunes and creatures of each land | `audio`, `creatures`, `long_voices` | 7 |
+| 5 | `ll-voices` (built 2027-01-01, 5.10) | sounds, tunes and creatures of each land | `audio`, `creatures`, `long_voices`, `long_wild` | 7 |
 | 6 | `ll-great` | the long nights, stage 4, the feast, the gifts | `long_fires`, `long_folk`, `cairns` | 7 |
 | 6 | `ll-glide` | sled, kite | `long_glide` | 6 |
 | 6 | `ll-string` | the page of fires, falling stars, birds, jets, eight small places (rule 3) | `long_map`, `long_land`, `menu` | 7 |

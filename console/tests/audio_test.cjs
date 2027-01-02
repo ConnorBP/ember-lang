@@ -830,6 +830,28 @@ async function gameRunWhole(modulePath, cartIndex, ticks, mask, saves, K) {
     return 'continuation, firefox, peak, fallbacks';
   });
 
+  await section('soft_tones', function () {
+    // voice(wave + 8, vol): field 0 carries bit 8. Up over 40% of the length, down to 0 over the rest, a pool of four of their own, and no note is ever cut for one
+    const SOFT = 1 << 8;
+    const env = F.makeEnv({ keepLog: true });
+    const audio = F.loadAudio(AUDIO_JS, env, { evenTicks: true, musicFirst: true }, true);
+    const play = (t, recs) => { env.advance(t); const n0 = env.log.length; audio.play(Int32Array.from(recs), Math.round(t * 60), 99); return env.log.slice(n0); };
+    let l = play(1, [4 | SOFT, 200, 300, 5000, 6]);
+    const ramps = l.filter((x) => /\.gain\.(linear|exponential)Ramp/.test(x));
+    assert(ramps.length === 2 && /linearRampToValueAtTime\(0\.1,3\.012\)/.test(ramps[0]) && /linearRampToValueAtTime\(0,6\.012\)/.test(ramps[1]), 'two straight ramps, 2 s up and 3 s down to 0: ' + ramps.join('|'));
+    assert(l.some((x) => /^buf\d+\.stop\(6\.032\)$/.test(x)), 'five seconds long, not two: ' + l.join('|'));
+    const c0 = env.created, s0 = env.steals;
+    for (let k = 0; k < 6; k++) play(1.1 + k / 60, [2 | SOFT, 300 + k, 300 + k, 4000, 3]);
+    assert(env.created === c0 + 3 && env.steals === s0, 'four soft tones at most: ' + (env.created - c0) + ' more of six');
+    for (let k = 0; k < 8; k++) play(1.3 + k / 60, [0, 500, 500, 1500, 5]);
+    assert(env.created === c0 + 11 && env.steals === s0, 'eight notes beside them cut nothing');
+    play(1.5, [0, 500, 500, 1500, 5]);
+    assert(env.steals === s0 + 1, 'the ninth note takes the place of a note');
+    l = play(8, [2, 300, 300, 5000, 6]);
+    assert(l.some((x) => /^osc\d+\.stop\(10\.032\)$/.test(x)) && l.some((x) => /linearRampToValueAtTime\(0\.1,8\.015\)/.test(x)), 'control: the same record without the flag is a note, 3 ms of attack and 2 s at most: ' + l.join('|'));
+    return 'ramps, length, pool, control';
+  });
+
   const used = Math.round(process.memoryUsage().heapUsed / 1048576);
   if (!printPins && used >= 512) fail('heap', 'heapUsed ' + used + ' MB is not under 512 MB');
   console.log('elapsed ' + ((Date.now() - T0) / 1000).toFixed(1) + ' s (not a verdict)');

@@ -68,7 +68,7 @@ wave_part() {
     wave2_cart_*|wave3_glasskey_hall|wave3_first_minute) echo 3/8 ;;
     wave2_cairnlight_play|wave2_cairnlight_survive|wave2_cairnlight_wide) echo 4/8 ;;
     wave2_cairnlight_hashes|wave2_cairnlight_long|wave2_cairnlight_fires|wave3_vox_wall) echo 5/8 ;;
-    wave2_cairnlight_first|wave2_cairnlight_flame|wave2_cairnlight_night) echo 6/8 ;;
+    wave2_cairnlight_first|wave2_cairnlight_flame|wave2_cairnlight_night|wave2_cairnlight_voices) echo 6/8 ;;
     wave2_cairnlight_boat|wave2_cairnlight_caves|wave2_cairnlight_awake|wave2_cairnlight_belts) echo 7/8 ;;
     wave3_romis_castle|wave4_romis_sweeps|wave2_cairnlight_stores) echo 8/8 ;;
     *) echo none ;;
@@ -869,6 +869,19 @@ wave2_cairnlight_stores() {
   return "$sub_rc"
 }
 
+wave2_cairnlight_voices() {
+  local sub_rc=0 n t_cl=$SECONDS pids=()
+  # the lands' tunes, sounds and creatures: nothing adds up to something loud, each land has its own, no cut at a border, a quiet night, the sounds change nothing in the game (1); what each creature does, none in a save,
+  # what it all costs (2). Two processes side by side
+  VOICES_ONLY=limit,lands,border,night,same node "$ROOT/console/tests/cairnlight_voices_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_voices_1.log" 2>&1 & pids+=($!)
+  VOICES_ONLY=creatures,flick,piper,sleek,digger,simmer,gleed,saved,units node "$ROOT/console/tests/cairnlight_voices_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_voices_2.log" 2>&1 & pids+=($!)
+  for n in 1 2; do
+    wait "${pids[$((n - 1))]}" || { show_log 40 "$LOGDIR/cairnlight_voices_$n.log"; echo "::error::cairnlight_voices_test ($n of 2) failed"; sub_rc=1; }
+    grep -q '^cairnlight_voices_test: PASS' "$LOGDIR/cairnlight_voices_$n.log" || { show_log 20 "$LOGDIR/cairnlight_voices_$n.log"; echo "::error::cairnlight_voices_test ($n of 2) printed no PASS line"; sub_rc=1; }
+  done
+  echo "== cairnlight_voices_test: $((SECONDS - t_cl)) s (time is information only)"
+  return $sub_rc
+}
 wave2_cairnlight_belts() {
   local sub_rc=0 t_cl=$SECONDS n pids=() safe="limits,asleep,border,programs" kilns="kilns,bundles"
   # belts and spouts: words, laying, riding, lines, sand, wreck, what finds no room, no save because a belt runs, units (1); what is refused, land that sleeps, the border of two region files with a battery that dies
@@ -907,7 +920,7 @@ run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pi
 run_wave wave3_glasskey_hall wave3_first_minute
 # CAIRNLIGHT's long scenarios, side by side
 run_wave wave2_cairnlight_play wave2_cairnlight_survive wave2_cairnlight_wide wave2_cairnlight_hashes wave2_cairnlight_long
-run_wave wave2_cairnlight_first wave2_cairnlight_fires wave2_cairnlight_boat wave2_cairnlight_caves wave2_cairnlight_awake wave2_cairnlight_flame wave2_cairnlight_night wave2_cairnlight_stores wave2_cairnlight_belts
+run_wave wave2_cairnlight_first wave2_cairnlight_fires wave2_cairnlight_boat wave2_cairnlight_caves wave2_cairnlight_awake wave2_cairnlight_flame wave2_cairnlight_night wave2_cairnlight_stores wave2_cairnlight_belts wave2_cairnlight_voices
 run_wave wave3_vox_wall   # measures time, so it runs alone
 run_wave wave3_romis_castle
 # a fourth wave: the Castle's room sweeps run many processes at once, so nothing else shares the machine with them

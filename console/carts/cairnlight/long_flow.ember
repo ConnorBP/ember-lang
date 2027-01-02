@@ -91,7 +91,7 @@ fn fl_hear() {
     }
     if (fl_wd != 0) {      // a brook babbles, a fall (it runs over and under the cell) is deeper and louder
         let fall: i64 = vox_get(fl_wx, fl_wy + 1, fl_wz) == B_RUN || (vox_level(fl_wx, fl_wy, fl_wz) & 16) != 0 ? 1 : 0;
-        voice(4, 2 + (145 - fl_wd) / 48 + fall); tone(560 - fall * 180 + (g_time % 5) * 14, 380 - fall * 60, 90);
+        if ((k & 1) == 0) { vo_say(12, 2 + (145 - fl_wd) / 73 + fall, 560 - fall * 180 + (g_time % 5) * 34, 440 - fall * 60 + (g_time % 7) * 20, 1700); }          // (soft: one wave goes over into the next)
     }
     if (fl_gd != 0) { voice(3, 3 + (200 - fl_gd) / 50); tone(110 + (200 - fl_gd) / 4, 60, 80); }
 }

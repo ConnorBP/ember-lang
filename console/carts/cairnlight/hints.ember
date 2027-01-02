@@ -45,16 +45,18 @@ const H_WOKE: i64 = 40;
 const H_SANDS: i64 = 41;
 const H_BELT: i64 = 42;         // ... a belt and a spout in the hand
 const H_SPOUT: i64 = 43;
-const NHINT: i64 = 44;
+const NHINT: i64 = 62;          // (56 to 61: the creatures of long_wild.ember)
 const HINT_TICKS: i64 = 400;
 
 // The first line and the second of a hint, a row for each number H_*: what the Long Land says (where the islands' words are not true there: its lands, its bowls), and what the islands say
 fn hint_l1(h: i64) -> i64 {
+    if (h >= H_WILD) { return wl_hint(h - H_WILD); }
     let at: u8[] = "0000000000000000000000000100023405000";          // (the row of the second list, for the islands; 0: they say the same)
     if (g_world != 3 && h < 37 && at[h] != 48) { return fw_pad("EMBERSTONE: ONE FIRE OR THE CAIRN.THE FEN. A CAIRN IN THE POOL.|||||THE TEETH. A CAIRN ON THE TOOTH.||THE RIME. A CAIRN ON THE LAKE.||||THE PEAK. THE GREAT CAIRN.||||||||", 34, (at[h] as i64) - 49); }
     return fw_pad("NIGHT IS COMING.||||||||||||||||||THE COLD TAKES YOUR WARMTH.|||||||A RIMER. IT WALKS TO YOU.|||||||||SLATE AND WOOD MAKE A WORKSTONE.||IT HIT YOU. HIT BACK.|||||||||||||A TUFT. IT BOLTS IF YOU HURRY.||||THE HATCHET FREES RESIN.||||||||||A BEDROLL SKIPS THE NIGHT.||||||||YOUR THINGS LIE IN A BUNDLE.||||||FOOD BANKS WARMTH.||||||||||||||||A CRATE KEEPS 16 THINGS.||||||||||THE KILN WORKS BY THE CLOCK.||||||A TOOL HAS GONE DULL.|||||||||||||YOUR BREATH IS GOING.|||||||||||||A GALE. DRIFTS BLOW IN.|||||||||||A GUTTERWING PUTS LIGHTS OUT.|||||A GNAWL. IT EATS THROUGH EARTH.|||A TOLL RINGS WHEN IT SEES YOU.||||A SLAGLING. WATER COOLS IT.|||||||A STILT DIGS CLAY AS IT GOES.|||||THE MOSSBACK FOLLOWS YOU NOW.|||||A RUSHLIGHT BURNS ONE NIGHT.||||||A HEARTH WARMS WITHIN 4 BLOCKS.|||THE RIGHT TOOL COMES TO HAND.|||||THE SATCHEL IS FULL.||||||||||||||EMBERSTONE: A FLAME THAT STAYS.|||ASHROOT ROASTS AT A HEARTH.|||||||A SEEDLING.|||||||||||||||||||||||SLEET IS COMING.||||||||||||||||||THE LOW FENS. A TOWER IN A POOL.||THE TEETH. THE WIND NEVER RESTS.||THE RIME. THE COLDEST LAND.|||||||THE LONG NIGHT.|||||||||||||||||||THE EMBERWOOD. RED LEAVES BURN.|||A WAYSTONE MARKS AN OLD ROAD.|||||THE FROST. LONG NIGHTS.|||||||||||THE ASH. THE DAYS ARE DIM.||||||||A KEG BLOWS A HOLE IN THE LAND.|||A BOAT. A FLAME STAYS DRY IN IT.||A VILLAGE SLEEPS IN THE COLD.|||||THE VILLAGE WAKES WITH ITS FIRE.||THE PALE SANDS BURY THEIR TOWER.||A BELT RUNS THE WAY YOU LOOK.|||||A SPOUT EMPTIES A CRATE OR A KILN.", 34, h);
 }
 fn hint_l2(h: i64) -> i64 {
+    if (h >= H_WILD) { return wl_hint(h - H_WILD + 6); }
     if (h == H_HURT && g_world == 3 && lf_busy()) { text("SET THE POT DOWN. AIM, HOLD "); return hint_mine(); }
     let at: u8[] = "1000000000000020000000000300456708000";          // (the row of the second list, for the islands; 0: they say the same)
     if (g_world != 3 && h < 37 && at[h] != 48) { return fw_pad("A HEARTH KEEPS THE COLD OFF|||||||||||||GET INDOORS: THEY SMOTHER FIRES|||||||||THE CAIRN KEEPS THE COLD FAR OFF||||||||RUSHLIGHTS GO OUT: GET UNDER A ROOF|||||WET HANDS CANNOT STRIKE A SPARK|||||||||THE WIND NEEDS ALL FOUR SIDES CLOSED||||WARM HANDS ARE STEADY. ICE CRACKS|||||||IT WANTS ALL FOUR BURNING|||||||||||||||", 40, (at[h] as i64) - 49); }
