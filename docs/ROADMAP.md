@@ -4218,6 +4218,19 @@ Open points: `TODO.md`, "Room in the shader texts".
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
 
+## The Market's Server and Its Store (2027-01-01)
+
+- **What is new:** scores sent at the same moment all stay on the board, and a player's best is never replaced by a lower one. The boards that are there go on as they are. Every board of our games is in a table that a tool makes from the games' sources. What an administrator decides stands by itself.
+- **The store is not a database:** it answers with what it knew a minute ago, and of two writers of one key it keeps one. So what may not get lost is a key that is written once and never changed, and everything that is a list is made from such keys and may be wrong for a moment.
+- **A score is its own key:** the whole entry stands in the name of the key, best score first. Nothing has to be read to write one, and a board is one list of keys.
+- **No great move:** 38 boards of 50 names would have been two days of the store's writes. The old record is simply one more source that is always read, so there was nothing to move and no moment at which something could get lost.
+- **Lesson about costs:** one list of keys for each look at a board would have ended the free plan's 1,000 lists by noon. The plan limits four things, and the one nobody had asked about was the tightest.
+- **Lesson about a minute:** whoever writes a record writes all of it, from a copy that may be a minute old. So each record has one kind of writer, and a decision of an administrator stands in one that nobody else writes.
+- **Lesson about a test store:** a Map in memory answers at once and is always right, which no store on the network is. The model is 100 lines: late, a minute old elsewhere, with limits of a day, and it can stop at any call.
+- **Costs:** an ordinary day of 150 finished runs and 600 looks takes about 400 of 1,000 writes and 340 of 1,000 lists.
+
+Open points: `TODO.md`, "The Market's server and its store".
+
 ## Cairnlight: Belts (2027-01-01)
 Belts and spouts in the Long Land (`feat/ll-belts`, wave 5, the owner's wish): a crate, a spout, a line of belts, another crate, and it works by itself while one does something else near by. A kiln in between makes bronze of copper, tin and boards.
 - **The rule of the stores, the other half:** what rests lies in the land, what moves lies in the game's own block. A stack that goes from crate to crate over the border of two region files moves inside one file. So there is no moment at which a battery that dies finds half of it, and no save is needed because something moved.

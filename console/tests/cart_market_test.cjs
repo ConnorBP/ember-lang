@@ -181,6 +181,8 @@ async function main() {
   // sign_cart.cjs extracts shell from @cart.shell: without breaking signature verification, and leaves omitted shell absent
   const signDir = path.join(scratch, 'sign_shell');
   fs.mkdirSync(signDir, { recursive: true });
+  const seedFile = path.join(signDir, 'seed');
+  fs.writeFileSync(seedFile, authorKp.seedHex + '\n', 'utf8');
   const signPlusCart = path.join(signDir, 'plus.ember');
   const signPlusMeta = path.join(signDir, 'plus.json');
   fs.writeFileSync(signPlusCart, plusHdrSrc, 'utf8');
@@ -189,7 +191,7 @@ async function main() {
     version: '1.0.0', version_code: 100,
   }, null, 2), 'utf8');
   execFileSync(process.execPath, [path.join(ROOT, 'tools', 'market', 'sign_cart.cjs'),
-    '--sign', '--meta', signPlusMeta, '--cart', signPlusCart, '--seed', authorKp.seedHex]);
+    '--sign', '--meta', signPlusMeta, '--cart', signPlusCart, '--seed', '@' + seedFile]);
   const signedPlusDoc = JSON.parse(fs.readFileSync(signPlusMeta, 'utf8'));
   check(signedPlusDoc.shell === 'plus' && MC.verifyCartMeta(signedPlusDoc),
     'sign_cart.cjs extracts shell="plus" from @cart.shell: and produces valid signature');
@@ -201,7 +203,7 @@ async function main() {
     version: '1.0.0', version_code: 100,
   }, null, 2), 'utf8');
   execFileSync(process.execPath, [path.join(ROOT, 'tools', 'market', 'sign_cart.cjs'),
-    '--sign', '--meta', signPlainMeta, '--cart', signPlainCart, '--seed', authorKp.seedHex]);
+    '--sign', '--meta', signPlainMeta, '--cart', signPlainCart, '--seed', '@' + seedFile]);
   const signedPlainDoc = JSON.parse(fs.readFileSync(signPlainMeta, 'utf8'));
   check(!('shell' in signedPlainDoc) && MC.verifyCartMeta(signedPlainDoc),
     'sign_cart.cjs omits shell when neither meta.json nor @cart.shell: declares it');

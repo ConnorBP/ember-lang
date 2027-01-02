@@ -42,7 +42,7 @@
     if (typeof src !== 'string') return '';
     var lines = src.split(/\r?\n/, 32);
     for (var i = 0; i < lines.length; i++) {
-      var m = /^\s*\/\/\s*@cart\.shell\s*:\s*(.+?)\s*$/.exec(lines[i]);
+      var m = /^\s*\/\/\s*@cart\.shell\s*:\s*(.+?)\s*$/.exec(lines[i].slice(0, 200));   // as the Market reads it (tools/market/rules.cjs)
       if (!m) continue;
       var val = m[1].trim().toLowerCase();
       if (val === 'pocket' || val === 'plus') return val;
