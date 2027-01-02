@@ -3,7 +3,9 @@
 // values, texture parameters) to describe each pass the way the JS oracle does (tools/display/gen_native_display.cjs "passes"), and to
 // lint the calls against strict GLES2. No GL context, no GL headers.
 #pragma once
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
@@ -83,8 +85,10 @@ struct Rec {
   bool need_clear = false;
   unsigned pending_error = 0;
   std::set<unsigned> disabled;
-  std::vector<uint8_t> verts;     // what the vertex buffer holds
-  std::map<unsigned, std::array<int, 4>> attr;   // location -> size, stride, offset, enabled
+  unsigned buf = 0;                                 // the vertex buffer bound now
+  std::map<unsigned, std::vector<uint8_t>> verts;   // what each vertex buffer holds
+  std::map<unsigned, std::array<int, 4>> attr;      // location -> size, stride, offset, enabled
+  std::map<unsigned, unsigned> attr_buf;            // location -> the buffer it reads
 };
 inline Rec* g = nullptr;
 
@@ -122,10 +126,10 @@ inline void check_tex_ready(unsigned t, const char* when) {
 inline void s_ActiveTexture(GLenum t) { L("ActiveTexture", {(double)t}); g->unit = (int)(t - TEXTURE0); if (g->unit < 0 || g->unit > 7) lint("ActiveTexture: unit out of range"); }
 inline void s_AttachShader(GLuint p, GLuint s) { L("AttachShader", {(double)p, (double)s}); g->prog[p].shaders.push_back(s); }
 inline void s_BindAttribLocation(GLuint p, GLuint i, const GLchar* n) { L("BindAttribLocation", {(double)p, (double)i}); if (!std::strcmp(n, "a_pos") && i == 0) g->prog[p].attr0 = 1; }
-inline void s_BindBuffer(GLenum, GLuint) { L("BindBuffer"); }
+inline void s_BindBuffer(GLenum, GLuint b) { L("BindBuffer"); g->buf = b; }
 inline void s_BindFramebuffer(GLenum, GLuint f) { L("BindFramebuffer", {(double)f}); g->fbo = f; g->need_clear = true; }
 inline void s_BindTexture(GLenum t, GLuint id) { L("BindTexture", {(double)id}); if (t != TEXTURE_2D) lint("BindTexture: not TEXTURE_2D"); g->units[g->unit] = id; }
-inline void s_BufferData(GLenum, GLsizeiptr n, const void* d, GLenum) { L("BufferData"); g->verts.assign((const uint8_t*)d, (const uint8_t*)d + n); }
+inline void s_BufferData(GLenum, GLsizeiptr n, const void* d, GLenum) { L("BufferData"); g->verts[g->buf].assign((const uint8_t*)d, (const uint8_t*)d + n); }
 inline GLenum s_CheckFramebufferStatus(GLenum) {
   L("CheckFramebufferStatus");
   return g->fail_status.count(g->status_calls++) ? 0x8CD6u : (GLenum)FRAMEBUFFER_COMPLETE;
@@ -143,12 +147,17 @@ inline void s_DeleteTextures(GLsizei n, const GLuint* b) { L("DeleteTextures"); 
 inline void s_Disable(GLenum c) { L("Disable", {(double)c}); g->disabled.insert(c); }
 inline void s_DrawArrays(GLenum mode, GLint first, GLsizei count) {
   L("DrawArrays", {(double)mode, (double)first, (double)count});
-  if (g->attr[0] != std::array<int, 4>{2, 16, 0, 1} || g->attr[1] != std::array<int, 4>{2, 16, 8, 1}) lint("DrawArrays: the vertex attributes are not x, y, a, b");
+  ProgSt& p = g->prog[g->cur_prog];
+  const bool strips = p.role == "blit" && mode == TRIANGLES;   // the border: rectangles of two triangles in one draw, from a buffer of corners
+  const std::vector<uint8_t>& verts = g->verts[g->attr_buf[0]];
+  if (strips ? g->attr[0] != std::array<int, 4>{2, 0, 0, 1}
+             : g->attr[0] != std::array<int, 4>{2, 16, 0, 1} || g->attr[1] != std::array<int, 4>{2, 16, 8, 1} || g->attr_buf[0] != g->attr_buf[1])
+    lint("DrawArrays: the vertex attributes are not x, y, a, b");
   if (g->need_clear) lint("DrawArrays: no Clear since the last BindFramebuffer");
   for (int u = 0; u < 8; ++u) if (g->units[u]) check_tex_ready(g->units[u], "DrawArrays");
-  ProgSt& p = g->prog[g->cur_prog];
   const bool win = p.role == "win" || p.role == "flat";
-  if (win ? mode != TRIANGLES || first != 4 || count != (int)(g->verts.size() / 16) - 4 : mode != TRIANGLE_STRIP || first != 0 || count != 4)
+  if (strips ? first != 0 || count < 6 || count % 6 != 0 || count != (int)(verts.size() / 8)
+      : win ? mode != TRIANGLES || first != 4 || count != (int)(verts.size() / 16) - 4 : mode != TRIANGLE_STRIP || first != 0 || count != 4)
     lint("DrawArrays: wrong vertices for " + p.role);
   if (p.role == "blit") {
     BlitRec b;
@@ -160,7 +169,26 @@ inline void s_DrawArrays(GLenum mode, GLint first, GLsizei count) {
     b.min_filter = g->tex[g->units[0]].min;
     b.mag_filter = g->tex[g->units[0]].mag;
     std::memcpy(b.clear, g->clear_color, sizeof b.clear);
-    g->blits.push_back(b);
+    if (!strips) { g->blits.push_back(b); return; }
+    for (size_t at = 0; at + 48 <= verts.size(); at += 48) {   // each rectangle as if it had been drawn alone: its viewport and its part of the texture
+      float q[12];
+      std::memcpy(q, verts.data() + at, sizeof q);
+      float lo[2] = {q[0], q[1]}, hi[2] = {q[0], q[1]};
+      for (int k = 0; k < 12; ++k) { lo[k & 1] = std::min(lo[k & 1], q[k]); hi[k & 1] = std::max(hi[k & 1], q[k]); }
+      double area = 0;                                         // both triangles together are the rectangle
+      for (int t = 0; t < 2; ++t) { const float* v = q + t * 6; area += std::fabs(double(v[2] - v[0]) * (v[5] - v[1]) - double(v[4] - v[0]) * (v[3] - v[1])) / 2; }
+      if (std::fabs(area - double(hi[0] - lo[0]) * (hi[1] - lo[1])) > 1e-5) lint("DrawArrays: a border strip is not a rectangle of two triangles");
+      BlitRec r = b;
+      for (int k = 0; k < 2; ++k) {
+        const double a0 = lo[k] * 0.5 + 0.5, a1 = hi[k] * 0.5 + 0.5, p0 = a0 * b.vp[2 + k], p1 = a1 * b.vp[2 + k];
+        if (std::fabs(p0 - std::round(p0)) > 1e-3 || std::fabs(p1 - std::round(p1)) > 1e-3) lint("DrawArrays: a border strip that does not end on a pixel's edge");
+        r.vp[k] = b.vp[k] + (int)std::lround(p0);
+        r.vp[2 + k] = (int)std::lround(p1 - p0);
+        r.xf[k] = (float)(b.xf[k] * (a1 - a0));
+        r.xf[2 + k] = (float)(b.xf[2 + k] + b.xf[k] * a0);
+      }
+      g->blits.push_back(r);
+    }
     return;
   }
   DrawRec d;
@@ -285,6 +313,7 @@ inline void s_VertexAttribPointer(GLuint i, GLint n, GLenum type, GLboolean, GLs
   L("VertexAttribPointer");
   if (type != FLOAT) lint("VertexAttribPointer: not FLOAT");
   g->attr[i] = {n, stride, (int)(size_t)at, g->attr[i][3]};
+  g->attr_buf[i] = g->buf;
 }
 inline void s_Viewport(GLint x, GLint y, GLsizei w, GLsizei h) { L("Viewport", {(double)x, (double)y, (double)w, (double)h}); g->vp[0] = x; g->vp[1] = y; g->vp[2] = w; g->vp[3] = h; }
 

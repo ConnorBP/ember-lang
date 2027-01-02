@@ -226,8 +226,9 @@ class DisplayGl : public Sink {
   PassPlan last_;            // what the last draw() drew, for present()
   bool drawn_ = false;
   gl::GLsync begun_ = nullptr;   // begin_now's, until begun_done asks
-  unsigned border_tex_ = 0;
+  unsigned border_tex_ = 0, border_verts_ = 0;
   int border_w_ = 0, border_h_ = 0;
+  int n_border_verts_ = 0, border_at_[6] = {};   // the strips' corners: how many, and the window and picture rect they were made for
   bool has_border_ = false;
   std::vector<uint8_t> scratch_;
   // the look (display.js `pal`, `look`)

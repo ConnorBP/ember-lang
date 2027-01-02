@@ -537,6 +537,8 @@ void DisplayGl::free_all() {
   for (unsigned* t : {&t_idx_, &t_lvl_, &t_lut_, &t_black_, &border_tex_, &cpu_cells_[0], &cpu_cells_[1], &cpu_halo_[0], &cpu_halo_[1], &cs_halo_[0], &cs_halo_[1], &cs_cells_[0], &cs_cells_[1]}) del_tex(*t);
   cells_src_ = halo_src_ = 0;
   if (verts_) { g_.DeleteBuffers(1, &verts_); verts_ = 0; }
+  if (border_verts_) { g_.DeleteBuffers(1, &border_verts_); border_verts_ = 0; }
+  n_border_verts_ = 0;
   if (begun_) { g_.DeleteSync(begun_); begun_ = nullptr; }
   if (cs_buf_) { g_.DeleteBuffers(1, &cs_buf_); cs_buf_ = 0; }
   cs_state_ = 0;
@@ -805,16 +807,34 @@ void DisplayGl::blit(unsigned tex, const float xf[4]) {
   g_.draw(TRIANGLE_STRIP, 0, 4);
 }
 
-// The border texture, only where the picture x, y, w, h is not: four strips, each sampled texel for pixel.
+// The border texture, only where the picture x, y, w, h is not: four strips in one draw (each draw call is 0.12 ms of the main thread on the Mali's driver), sampled texel for
+// pixel. The corners are made when the window or the picture's place changes.
 void DisplayGl::draw_border(int W, int H, int x, int y, int w, int h) {
-  g_.UseProgram(blit_.id);
-  const int strip[4][4] = {{0, 0, W, y}, {0, y + h, W, H - y - h}, {0, y, x, h}, {x + w, y, W - x - w, h}};   // y down
-  for (const auto& r : strip) {
-    if (r[2] <= 0 || r[3] <= 0) continue;
-    g_.Viewport(r[0], H - r[1] - r[3], r[2], r[3]);
-    const float xf[4] = {(float)r[2] / W, -(float)r[3] / H, (float)r[0] / W, (float)(r[1] + r[3]) / H};   // texture row 0 is the window's top
-    blit(border_tex_, xf);
+  const int at[6] = {W, H, x, y, w, h};
+  if (!border_verts_) g_.GenBuffers(1, &border_verts_);
+  g_.BindBuffer(ARRAY_BUFFER, border_verts_);
+  if (!n_border_verts_ || std::memcmp(at, border_at_, sizeof at) != 0) {
+    const int strip[4][4] = {{0, 0, W, y}, {0, y + h, W, H - y - h}, {0, y, x, h}, {x + w, y, W - x - w, h}};   // y down
+    std::vector<float> v;
+    for (const auto& r : strip) {
+      if (r[2] <= 0 || r[3] <= 0) continue;
+      const float l = 2.0f * r[0] / W - 1, t = 1 - 2.0f * r[1] / H, e = 2.0f * (r[0] + r[2]) / W - 1, b = 1 - 2.0f * (r[1] + r[3]) / H;
+      for (const float q : {l, b, e, b, l, t, l, t, e, b, e, t}) v.push_back(q);
+    }
+    g_.BufferData(ARRAY_BUFFER, (GLsizeiptr)(v.size() * sizeof(float)), v.data(), STATIC_DRAW);
+    n_border_verts_ = (int)(v.size() / 2);
+    std::memcpy(border_at_, at, sizeof at);
   }
+  if (n_border_verts_ > 0) {
+    g_.VertexAttribPointer(0, 2, FLOAT, 0, 0, nullptr);
+    g_.UseProgram(blit_.id);
+    bind(0, border_tex_);
+    g_.Uniform1i(blit_.u_tex, 0);
+    g_.Uniform4f(blit_.u_xf, 1, -1, 0, 1);                                    // texture row 0 is the window's top
+    g_.draw(TRIANGLES, 0, n_border_verts_);
+  }
+  g_.BindBuffer(ARRAY_BUFFER, verts_);
+  g_.VertexAttribPointer(0, 2, FLOAT, FALSE_, 16, nullptr);
 }
 
 void DisplayGl::present(unsigned target_fbo, int W, int H, int x, int y, int w, int h, bool nearest) {
