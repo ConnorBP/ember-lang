@@ -11369,27 +11369,30 @@ return (a == 0 && b == 0 && c == 0 && d == 0) || (abs(a + b + c + d) > 3 && ll_f
 }
 
 
+fn ll_far_wet(x: i64, z: i64, b: i64) -> i64 { return ll_far_deck(x, z) ? far(LL_SEA + 3, B_BOARDS) : far(LL_SEA + 1, b == LL_RIME ? B_ICE : B_WATER); }
+fn ll_far_near(x: i64, z: i64, h: i64, b: i64, i: i64) -> i64 {
+let cd: i64 = ll_o_cd;
+if (cd <= 14) { let t: i64 = ll_far_tower(x, z, i, b); if (t != 0) { return t; } }
+if (ll_o_v != 0) { return ll_far_village(x, z, h, b, i); }
+if (cd > 34) { return 0; }
+let fy: i64 = ll_t_fy[i];
+if (b == LL_FEN && cd <= 9) { return far(fy, B_WATER); }
+if (b == LL_RIME && cd <= 11) { if (ll_lake_here(ll_t_ax[i], ll_t_az[i])) { return far(fy, B_ICE); } }
+if (b == LL_SANDS) { return ll_far_sand(x, z, h, i); }
+if (b == LL_KETTLE && abs(x - ll_t_x[i] - LL_POOL_DX) <= 2 && abs(z - ll_t_z[i]) <= 2) { return far(fy, B_WATER); }
+return abs(x - ll_t_x[i]) <= 7 && abs(z - ll_t_z[i]) <= 7 ? 1 : 0;
+}
+fn ll_far_wood(x: i64, z: i64, h: i64) -> bool { return ll_tree(x - 1, z, LL_WOOD, h) || ll_tree(x, z - 1, LL_WOOD, h) || ll_tree(x - 1, z - 1, LL_WOOD, h); }
 @far(2)
 fn ll_far(x: i64, z: i64, rule: i64) -> i64 {
 let h: i64 = ll_ground(x, z); let b: i64 = ll_o_b;
-if (h <= LL_SEA) {
-if (ll_far_deck(x, z)) { return far(LL_SEA + 3, B_BOARDS); }
-return far(LL_SEA + 1, b == LL_RIME ? B_ICE : B_WATER);
+if (h <= LL_SEA) { return ll_far_wet(x, z, b); }
+let near: i64 = ll_plain != 0 ? 0 : ll_far_near(x, z, h, b, ll_o_i);
+if (near > 1) { return near; }
+if (near == 0) {
+if (ll_tree(x >> 2, z >> 2, b, h)) { return far(min(h + 7, 64), b == LL_WOOD ? B_RLEAF : (b == LL_RIME ? B_SNOW : B_LEAF)); }
+if (b == LL_WOOD) { if (ll_far_wood(x >> 2, z >> 2, h)) { return far(h + 6, B_RLEAF); } }
 }
-let mut near: bool = false;
-if (ll_plain == 0) {
-let cd: i64 = ll_o_cd;
-if (cd <= 14) { let t: i64 = ll_far_tower(x, z, ll_o_i, b); if (t != 0) { return t; } }
-if (ll_o_v != 0) { return ll_far_village(x, z, h, b, ll_o_i); }
-let fy: i64 = ll_t_fy[ll_o_i];
-if (b == LL_FEN && cd <= 9) { return far(fy, B_WATER); }
-if (b == LL_RIME && cd <= 11) { if (ll_lake_here(ll_t_ax[ll_o_i], ll_t_az[ll_o_i])) { return far(fy, B_ICE); } }
-if (b == LL_SANDS && cd <= 34) { return ll_far_sand(x, z, h, ll_o_i); }
-if (b == LL_KETTLE && abs(x - ll_t_x[ll_o_i] - LL_POOL_DX) <= 2 && abs(z - ll_t_z[ll_o_i]) <= 2) { return far(fy, B_WATER); }
-near = abs(x - ll_t_x[ll_o_i]) <= 7 && abs(z - ll_t_z[ll_o_i]) <= 7;
-}
-if (!near && ll_tree(x >> 2, z >> 2, b, h)) { return far(min(h + 7, 64), b == LL_WOOD ? B_RLEAF : (b == LL_RIME ? B_SNOW : B_LEAF)); }
-if (b == LL_WOOD && !near && (ll_tree(x >> 2, z >> 2, b, h) || ll_tree((x >> 2) - 1, z >> 2, b, h) || ll_tree(x >> 2, (z >> 2) - 1, b, h) || ll_tree((x >> 2) - 1, (z >> 2) - 1, b, h))) { return far(h + 6, B_RLEAF); }
 if (b == LL_FEN && (hash((x >> 2) + g_ll_seed * 7919, z >> 2) & 1) == 0) { return far(h, B_REEDS); }
 if (b == LL_KETTLE && h % 3 == 0 && ll_kpool(x, z)) { return far(h, ll_far_pool((x >> 2) << 2, (z >> 2) << 2, h) ? B_WATER : B_CRUST); }
 return far(h, ll_top(b, h, x, z));
@@ -11499,9 +11502,8 @@ fn ll_reaches(near: i64, i: i64, dd: i64) -> bool {
 let lx: i64 = ll_t_x[i] - ll_t_x[near]; let lz: i64 = ll_t_z[i] - ll_t_z[near];
 return dd < 146 * (ll_isq(lx * lx + lz * lz) + 1);
 }
-fn ll_gather(x: i64, z: i64) {
-let px: i64 = x >> 4; let pz: i64 = z >> 4;
-if (px == ll_q_px && pz == ll_q_pz && ll_q_s == g_ll_seed) { return; }
+fn ll_gather(x: i64, z: i64) { if ((x >> 4) != ll_q_px || (z >> 4) != ll_q_pz || ll_q_s != g_ll_seed) { ll_gather_new(x >> 4, z >> 4); } }
+fn ll_gather_new(px: i64, pz: i64) {
 ll_q_px = px; ll_q_pz = pz; ll_q_s = g_ll_seed;
 let cx: i64 = px * 16 + 8; let cz: i64 = pz * 16 + 8;
 let mx: i64 = fdiv(cx, LL_MS); let mz: i64 = fdiv(cz, LL_MS);
@@ -14248,7 +14250,7 @@ ck_intro_done = 2;
 
 const CT_KIND: i64 = 11;
 const CT_LEN: i64 = 65536;
-const CT_VMAX: i64 = 7648;
+const CT_VMAX: i64 = 10923;
 const CT_POLE: i64 = 4369;
 const CT_BLOW: i64 = 4369;
 const CT_G: i64 = 64;
@@ -14559,7 +14561,7 @@ if (mine) { ct_jolt = 3; }
 ct_clack += 1;
 if (v < 700 || (ct_clack & 1) != 0) { return; }
 voice(4, mine ? 3 + v / 3800 : 2); tone(110 + v / 90, 60 + v / 160, 26);
-if (mine) { ct_click_t = max(2, 30000 / v); }
+if (mine && v < 9000) { ct_click_t = max(2, 30000 / v); }
 }
 fn ct_step(id: i64) {
 let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
@@ -21784,4 +21786,4 @@ if (g_mt > 90 && btnp(4)) { g_dead_go = true; }
 if (g_dead_go) { ctext(87, C_DIM, "ONE MOMENT"); } else if (g_mt > 90 && ((g_mt >> 5) & 1) == 0) { ctext(87, C_GOOD, kb() ? "PRESS SPACE" : "PRESS A"); }
 if (!wait && (g_mt > 360 || g_dead_go)) { g_dead_go = false; backlight(100); if (g_world == 3) { ll_wake_go(); return; } respawn(); }
 }
-// --- indentation left out (1:0fee9c0f:473b35e178b785e524m510b730e11e426b229e1081b72e73e2e595b241e3581b9b489e3865b69a232e98B2306e) ---
+// --- indentation left out (1:226e767c:473b35e178b785e524m510b730e11e426b229e1081b72e73e2e595b241e3583b9b489e3865b69a232e98B2306e) ---

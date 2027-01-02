@@ -138,6 +138,7 @@ struct Compared {
 
 bool g_no_clear = std::getenv("NOCLEAR") != nullptr;   // for development: the pass with clear blocks left out (glass is a cube with holes again)
 bool g_no_boxes = std::getenv("NOBOXES") != nullptr;   // for development: the second pass of vox_see left out
+int g_vox_rects = 1;   // the host says it can send parts of a piece (ec_vox_rects); 0: whole pieces, as one of before
 int g_vox_budget = 1 << 30;   // bytes of world a frame may upload
 std::pair<std::string, std::string> g_glsl_edit;   // tests only: the first text of the generated GLSL is replaced by the second (a control that leaves a wrap out)
 void edit_glsl(std::pair<std::string, std::string> e) {   // (the edits are written against the long text)
@@ -209,7 +210,8 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
   bool any_vox = false;
   for (int i = 0; i < n; ++i) any_vox = any_vox || (ec_shader_info(ec_shade_info(i, 0), 1) & 16) != 0;
   if (any_vox) {   // the block world: the core plans, the host carries out
-    const int nops = ec_vox_plan(g_vox_budget);
+    ec_vox_rects(g_vox_rects);
+  const int nops = ec_vox_plan(g_vox_budget);
     std::vector<ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
     for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
     ShaderGl::VoxFrame vf;
@@ -361,6 +363,7 @@ struct CopyCheck {
 };
 bool exec_plan(ShaderGl& sg, int budget) {
   if (!ec_vox_info(0)) return true;
+  ec_vox_rects(g_vox_rects);
   const int nops = ec_vox_plan(budget);
   std::vector<ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
   for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
@@ -1975,6 +1978,7 @@ std::string ecart_for(const EPose& p) {
 }
 int plan_exec(ShaderGl& sg, int budget) {   // what a host does with a plan; the number of ops
   if (!ec_vox_info(0)) return 0;
+  ec_vox_rects(g_vox_rects);
   const int nops = ec_vox_plan(budget);
   std::vector<ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
   for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
@@ -1996,8 +2000,13 @@ bool endless_copy_equals(ShaderGl& sg, int copy) {
   for (int px = 0; px < 256; ++px)
     for (int pz = 0; pz < 256; ++pz) {
       const size_t tx = size_t(pz & 31) << 6, ty = size_t(((px & 240) << 3) | ((pz >> 5) << 4) | (px & 15));
-      for (int pl = 0; pl < planes; ++pl)
-        if (std::memcmp(&gpu[(ty + size_t(pl) * 2048) * 2048 + tx], cells + size_t(pl) * 4194304 + (size_t(px) * 256 + size_t(pz)) * 64, 64) != 0) return false;
+      for (int pl = 0; pl < planes; ++pl) {
+        const uint8_t* a = &gpu[(ty + size_t(pl) * 2048) * 2048 + tx];
+        const uint8_t* b = cells + size_t(pl) * 4194304 + (size_t(px) * 256 + size_t(pz)) * 64;
+        if (std::memcmp(a, b, 64) == 0) continue;
+        if (pl != 0 || planes < 2 || !g_vox_rects) return false;
+        for (int y = 0; y < 64; ++y) if ((b[y] & 0x80) ? !(a[y] & 0x80) : a[y] != b[y]) return false;   // (where the light has a plane of its own the cells' plane is sent for blocks only: an air cell's light is not asked of it)
+      }
     }
   if (!sg.read_vox_map(copy, map) || !ec_vox_heights()) return false;
   return map.size() == 256u * 576u * 4u && std::memcmp(map.data(), ec_vox_heights(), map.size()) == 0;
@@ -2608,7 +2617,7 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
   }
   // ---- 4. a walk with a small upload budget: the near view ends where the land is ready ----
   {
-    const int budget = std::getenv("EP_BUDGET") ? std::atoi(std::getenv("EP_BUDGET")) : 500000;
+    const int budget = std::getenv("EP_BUDGET") ? std::atoi(std::getenv("EP_BUDGET")) : 60000;   // (500,000 before a host could send parts of pieces: with them the copy does not lag at that, nor at 100,000)
     EPose p; p.yaw = 300; p.walk = 128;
     const std::string cart = ecart_for(p);
     const int kTicks = 70, kEvery = 5;

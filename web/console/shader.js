@@ -360,6 +360,25 @@
             gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
             voxCalls++; voxBytes += 16384;
           }
+        } else if (o.kind === 4) {                          // the columns x0 .. x1 and z0 .. z1 of a piece: a smaller rectangle out of the same one
+          const qx = (o.row >> 4) & 15, qz = o.row & 15, pl = (o.row >> 8) & 1, x0 = o.rows & 15, x1 = (o.rows >> 4) & 15, z0 = (o.rows >> 8) & 15, z1 = (o.rows >> 12) & 15;
+          if (v.cells && x0 <= x1 && z0 <= z1 && voxTex[o.copy] && voxRows[o.copy] >= 2048 * (pl + 1)) {
+            const off = ((qx * 16 + x0) * 256 + qz * 16 + z0) * 64 + (pl ? 4194304 : 0);
+            gl.bindTexture(gl.TEXTURE_2D, voxTex[o.copy]);
+            gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 16384);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, (qz & 1) * 1024 + z0 * 64, qx * 128 + (qz >> 1) * 16 + pl * 2048 + x0, (z1 - z0 + 1) * 64, x1 - x0 + 1, gl.RED_INTEGER, gl.UNSIGNED_BYTE, v.cells, off);
+            gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+            voxCalls++; voxBytes += (z1 - z0 + 1) * (x1 - x0 + 1) * 64;
+          }
+        } else if (o.kind === 5) {                          // some rows of the map of heights, of each the same run of 16 texels (or more)
+          const n = o.rows & 65535, k = (o.rows >> 16) & 15, m = (o.rows >> 24) & 31;
+          if (v.heights && vhTex[o.copy] && o.row >= 0 && n > 0 && o.row + n <= VH_H && m > 0 && k + m <= 16 && v.heights.length >= (o.row + n) * VH_W * 4) {
+            gl.bindTexture(gl.TEXTURE_2D, vhTex[o.copy]);
+            gl.pixelStorei(gl.UNPACK_ROW_LENGTH, VH_W);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, k * 16, o.row, m * 16, n, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, v.heights, (o.row * VH_W + k * 16) * 4);
+            gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+            vhCalls++; vhBytes += n * m * 64;
+          }
         } else if (o.kind === 2) {                          // rows of the map of heights, 256 texels of 4 bytes a row
           if (v.heights && vhTex[o.copy] && o.row >= 0 && o.rows > 0 && o.row + o.rows <= VH_H && v.heights.length >= (o.row + o.rows) * VH_W * 4) {
             gl.bindTexture(gl.TEXTURE_2D, vhTex[o.copy]);
@@ -1057,6 +1076,7 @@
       const vc = M._ec_shade_vcam ? M._ec_shade_vcam(ci) : 0;
       const sp = typeof M._ec_shade_sun === 'function' ? M._ec_shade_sun(ci) : 0;   // the sun map the call kept (an older module has none)
       if ((M._ec_shader_info(k, 1) & 16) && !state.vox && M._ec_vox_info(0)) {   // the block world, once a frame
+        if (M._ec_vox_rects) M._ec_vox_rects(1);   // this page carries out the ops of kinds 4 and 5 (voxFrame): only what changed is sent
         const nops = M._ec_vox_plan(EPS.voxBudget), ops = [];
         for (let o = 0; o < nops; o++) ops.push({ kind: M._ec_vox_op(o, 0), copy: M._ec_vox_op(o, 1), row: M._ec_vox_op(o, 2), rows: M._ec_vox_op(o, 3) });
         const cp = M._ec_vox_cells(), lp2 = M._ec_vox_look(), rows = M._ec_vox_info(5);

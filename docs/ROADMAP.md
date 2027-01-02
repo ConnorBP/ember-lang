@@ -4332,6 +4332,18 @@ Belts and spouts in the Long Land (`feat/ll-belts`, wave 5, the owner's wish): a
 
 Open points: `TODO.md`, "Cairnlight: belts and spouts".
 
+## Cairnlight: Fast Land (2027-01-01)
+Ten blocks a second on rails, with the horizon made ahead, and a later start that does not read the text again (`feat/ll-fast`, wave 4).
+- **Lesson about a budget that was too small:** the plan had worked out how many far cells a tick are needed on the diagonal and how many units that costs, and asked for more units. The number of cells was the thing to look at: a view is round, the map was filled as a square, and the corners nobody can see were a third of the diagonal's work.
+- **Lesson about order:** nearest first is right for what appears, and wrong for what it costs. A rule that remembers what is near a place wants its questions side by side. By distance alone the round cost more a cell than the square had; in shells of four cells, each along its arc, the same cells cost a tenth less.
+- **Lesson about measuring first:** by units the rule was everything. By the clock two thirds of the far map's time went into a sweep that had no units at all: the shade of far hills, twenty places far apart in memory for every cell. Row by row it costs less than half.
+- **Lesson about what is sent:** the largest waste was not the whole piece for one block but the piece on its way: empty, then with its blocks, then with its light, three times each.
+- **Lesson about a test that was written too late:** the first round map had a hole. Its list ends at 123 cells, and it said "all nearer than 124". Nothing showed it but the check that asks every cell, and that check had been written and not run.
+- **Lesson about trust:** a checksum proves that a file is whole, not who made it. What is run without the front end's checks needs a key that does not lie beside it.
+- **Next:** the handheld's numbers; then the sun map, which is sent whole all day.
+
+Open points: `TODO.md`, "Cairnlight: fast land, carts at ten, a quick later start".
+
 ## Cairnlight: The Voices of the Lands (2027-01-01)
 Each of the eight lands has its own tune, its own sounds and a small creature (`feat/ll-voices`, wave 5): whoever shuts his eyes knows where he stands.
 - **The idea that carries the music:** eight modes of one scale. Every land begins on another note of the same seven, so each has its own colour and every border fits. The tune of the next land waits in the console's queue for a bar line while the lanes sink; nothing is ever cut or begun anew.
