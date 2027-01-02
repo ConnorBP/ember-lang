@@ -220,7 +220,7 @@ console.log('-- the version follows the files');
   fs.cpSync(WEB, path.join(copy, 'web', 'console'), { recursive: true });
   fs.cpSync(path.join(ROOT, 'ai-skills'), path.join(copy, 'ai-skills'), { recursive: true });   // the skills the agent kit's manifest is made from
   const same = versionOf(read(path.join(stage(copy, 'same'), 'sw.js')));
-  fs.appendFileSync(path.join(copy, 'web', 'console', 'display.js'), '\n// one more line\n');
+  fs.appendFileSync(path.join(copy, 'web', 'console', 'display.js'), '\nvoid 1;\n');
   const changed = versionOf(read(path.join(stage(copy, 'changed'), 'sw.js')));
   check(same === stamp, 'the same files give the same version in another checkout');
   check(!!changed && changed !== stamp, 'a changed page file gives a new version (' + stamp + ' -> ' + changed + ')');

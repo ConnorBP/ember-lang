@@ -38,6 +38,9 @@ out=$(cd "$out" && pwd)
     cp "$src/$f" "$out/$f"
   done
 
+# A check may stage the site with a web module it has just built (EMBER_WEB_MODULE_DIR): here, so that everything below is made from that one.
+if [ -n "${EMBER_WEB_MODULE_DIR:-}" ]; then cp "$EMBER_WEB_MODULE_DIR/ember_console.js" "$out/ember_console.js"; fi
+
 # The agent kit's manifest and skills (tools/agent_kit/): before the hash is taken, so the stamp covers them. The kit's files are
 # not part of the offline store (tools/pwa/stage_pwa.py leaves agent/ out of the precache list).
 if [ -f "$src/agent/ember-kit.mjs" ] && [ -d "$root/ai-skills" ]; then   # (the small fake sites of the staging tests have no kit)
@@ -50,6 +53,9 @@ python3 -I "$pwa/stage_program.py" "$out"
 
 # The PWA parts go in before the hash is taken, so that the version of the service worker (the hash) covers them.
 python3 -I "$pwa/stage_pwa.py" before "$out"
+
+# The page's scripts and styles without their comments and indentation: a third of their weight over the line (tools/pwa/thin_scripts.py).
+python3 -I "$pwa/thin_scripts.py" "$out"
 
 # Stamp every local script and stylesheet URL with a hash of the staged files. The hash also goes into
 # <meta name="ember-build">, which app.js's loadScript appends to the lazily loaded files.

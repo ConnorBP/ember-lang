@@ -40,7 +40,7 @@ const site1 = stage(root, 'site1');
 const next = path.join(OUT, 'next_root');
 fs.rmSync(next, { recursive: true, force: true });
 fs.cpSync(path.join(root, 'web', 'console'), path.join(next, 'web', 'console'), { recursive: true });
-fs.appendFileSync(path.join(next, 'web', 'console', 'display.js'), '\n// the next deploy\n');
+fs.appendFileSync(path.join(next, 'web', 'console', 'display.js'), '\nvoid "the next deploy";\n');
 const site2 = stage(next, 'site2');
 const versionOf = (site) => /^const VERSION = '([0-9a-f]+)';$/m.exec(fs.readFileSync(path.join(site, 'sw.js'), 'utf8'))[1];
 const V1 = versionOf(site1), V2 = versionOf(site2);
